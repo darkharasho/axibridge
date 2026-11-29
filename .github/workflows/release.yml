@@ -248,11 +248,11 @@ jobs:
           gh release edit "$tag" --draft=false
 
       - name: Post to Discord
-        if: ${{ vars.DISCORD_WEBHOOK_URL != '' }}
         env:
-          DISCORD_WEBHOOK_URL: ${{ vars.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then echo "::warning::DISCORD_WEBHOOK_URL secret not set; skipping the Discord post"; exit 0; fi
           tag="${GITHUB_REF#refs/tags/}"
           release_url="https://github.com/darkharasho/axibridge/releases/tag/${tag}"
           notes=$(gh release view "$tag" --json body --jq '.body' 2>/dev/null || echo "")
