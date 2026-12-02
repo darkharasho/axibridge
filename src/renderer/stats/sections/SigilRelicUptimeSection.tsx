@@ -6,6 +6,7 @@ import { StatsTableShell } from '../ui/StatsTableShell';
 import { InlineIconLabel } from '../ui/StatsViewShared';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type SigilRelicUptimeSectionProps = {
     hasSigilRelicTables: boolean;
@@ -121,7 +122,7 @@ head={
                                                 onClick={() => setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
                                                 className="axi-action text-right"
                                             >
-                                                Uptime {sortDirection === 'desc' ? '↓' : '↑'}
+                                                Uptime<SortArrow desc={sortDirection === 'desc'} />
                                             </button></th>
 </>
 }

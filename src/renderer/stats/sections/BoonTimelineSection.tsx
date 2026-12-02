@@ -305,11 +305,11 @@ export const BoonTimelineSection = ({
                                     {boons.length} {boons.length === 1 ? 'boon' : 'boons'}
                                 </span>
                             </div>
-                            <div className="max-h-40 overflow-y-auto">
+                            <div className="max-h-56 overflow-y-auto overflow-x-hidden p-1">
                                 {boons.length === 0 ? (
                                     <div className="px-2 py-2 text-xs axi-ink-faint italic">No boons match this filter.</div>
                                 ) : (
-                                    <div className="grid grid-cols-3 gap-1.5">
+                                    <div className="grid grid-cols-2 gap-1.5">
                                         {boons.map((boon) => {
                                             const isActive = activeBoonId === boon.id;
                                             return (
@@ -318,14 +318,15 @@ export const BoonTimelineSection = ({
                                                     type="button"
                                                     onClick={() => { setActiveBoonId(boon.id); setBoonDropdownOpen(false); }}
                                                     aria-pressed={isActive}
-                                                    className="axi-pill axi-pill--sm"
+                                                    className="axi-pill axi-pill--sm w-full min-w-0"
+                                                    title={boon.name}
                                                 >
                                                     {(boon.icon || resolveBuffIcon(boon)) ? (
-                                                        <img src={resolveBuffIcon(boon, boon.icon)} alt="" className="h-3.5 w-3.5 object-contain" loading="lazy" />
+                                                        <img src={resolveBuffIcon(boon, boon.icon)} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" loading="lazy" />
                                                     ) : (
                                                         <Gw2BoonIcon className="h-3.5 w-3.5 axi-ink-meta" />
                                                     )}
-                                                    <span>{boon.name}</span>
+                                                    <span className="truncate">{boon.name}</span>
                                                 </button>
                                             );
                                         })}

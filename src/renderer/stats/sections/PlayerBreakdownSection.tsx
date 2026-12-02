@@ -10,6 +10,7 @@ import { formatTopStatValue } from '../utils/dashboardUtils';
 import type { PlayerSkillBreakdown, PlayerSkillDamageEntry } from '../statsTypes';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type ClassSortKey = 'down' | 'damage' | 'dps' | 'casts';
 
@@ -845,25 +846,25 @@ export const PlayerBreakdownSection = ({
                                                         <th scope="col" aria-sort={classAriaSort('down')}>
                                                             <button type="button" className="axi-table__sort" onClick={() => toggleClassSort('down')}>
                                                                 Down Contrib
-                                                                <span>{classSort.key === 'down' ? (classSort.dir === 'desc' ? '↓' : '↑') : ''}</span>
+                                                                <span>{classSort.key === 'down' && <SortArrow desc={classSort.dir === 'desc'} />}</span>
                                                             </button>
                                                         </th>
                                                         <th scope="col" aria-sort={classAriaSort('damage')}>
                                                             <button type="button" className="axi-table__sort" onClick={() => toggleClassSort('damage')}>
                                                                 Damage
-                                                                <span>{classSort.key === 'damage' ? (classSort.dir === 'desc' ? '↓' : '↑') : ''}</span>
+                                                                <span>{classSort.key === 'damage' && <SortArrow desc={classSort.dir === 'desc'} />}</span>
                                                             </button>
                                                         </th>
                                                         <th scope="col" aria-sort={classAriaSort('dps')}>
                                                             <button type="button" className="axi-table__sort" onClick={() => toggleClassSort('dps')}>
                                                                 DPS
-                                                                <span>{classSort.key === 'dps' ? (classSort.dir === 'desc' ? '↓' : '↑') : ''}</span>
+                                                                <span>{classSort.key === 'dps' && <SortArrow desc={classSort.dir === 'desc'} />}</span>
                                                             </button>
                                                         </th>
                                                         <th scope="col" aria-sort={classAriaSort('casts')}>
                                                             <button type="button" className="axi-table__sort" onClick={() => toggleClassSort('casts')}>
                                                                 Casts
-                                                                <span>{classSort.key === 'casts' ? (classSort.dir === 'desc' ? '↓' : '↑') : ''}</span>
+                                                                <span>{classSort.key === 'casts' && <SortArrow desc={classSort.dir === 'desc'} />}</span>
                                                             </button>
                                                         </th>
                                                     </tr>

@@ -11,6 +11,7 @@ import { StatsTableShell } from '../ui/StatsTableShell';
 import { InlineIconLabel } from '../ui/StatsViewShared';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type SpecialBuffsSectionProps = {
     specialSearch: string;
@@ -107,8 +108,8 @@ export const SpecialBuffsSection = ({
         sortKey !== key ? undefined : sortDirection === 'asc' ? 'ascending' : 'descending';
 
     const sortIndicator = (key: SpecialSortKey) => {
-        if (sortKey !== key) return '';
-        return sortDirection === 'desc' ? ' ↓' : ' ↑';
+        if (sortKey !== key) return null;
+        return <SortArrow desc={sortDirection === 'desc'} />;
     };
 
     return (

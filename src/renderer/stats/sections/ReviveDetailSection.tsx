@@ -5,6 +5,7 @@ import { renderProfessionIcon } from '../ui/StatsViewShared';
 import { PillToggleGroup } from '../ui/PillToggleGroup';
 import { REVIVE_RE_DOWN_BUCKETS_MS } from '../statsTypes';
 import type { ReviveDetailSummary, RevivePlayerRow, ReviveUtilityRow } from '../statsTypes';
+import { SortArrow } from '../ui/SortArrow';
 
 type ReviveDetailSectionProps = {
     reviveDetail: ReviveDetailSummary | null | undefined;
@@ -374,7 +375,7 @@ export const ReviveDetailSection = ({ reviveDetail }: ReviveDetailSectionProps) 
                                                     className={`${col.align === 'right' ? 'axi-table__num' : ''}${sort.key === col.id ? ' axi-table__cell--sorted' : ''}`}
                                                 >
                                                     <button type="button" onClick={() => toggleSort(col.id)} className="axi-table__sort">
-                                                        {col.label}{sort.key === col.id ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                        {col.label}{sort.key === col.id && <SortArrow desc={sort.dir === 'desc'} />}
                                                     </button>
                                                 </th>
                                             ))}

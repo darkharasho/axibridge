@@ -13,6 +13,7 @@ import { InlineIconLabel } from '../ui/StatsViewShared';
 import { useMetricSectionState } from '../hooks/useMetricSectionState';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 
 const MAX_SOURCE_SKILLS = 8;
@@ -425,13 +426,13 @@ head={
                                                 : activeBoonMetric === 'average'
                                                     ? 'Gen/Sec'
                                                     : uptimeLabel}
-                                            {sortState.key === 'value' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                            {sortState.key === 'value' && <SortArrow desc={sortState.dir === 'desc'} />}
                                         </button></th>
 <th scope="col" aria-sort={ariaSort('fightTime')}><button
                                             type="button"
                                             onClick={() => updateSort('fightTime')} className="axi-table__sort"
                                         >
-                                            Fight Time{sortState.key === 'fightTime' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                            Fight Time{sortState.key === 'fightTime' && <SortArrow desc={sortState.dir === 'desc'} />}
                                         </button></th>
 </>
 }

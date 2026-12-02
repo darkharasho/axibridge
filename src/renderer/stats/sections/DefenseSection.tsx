@@ -12,6 +12,7 @@ import { useStatsSharedContext } from '../StatsViewContext';
 import { DEFENSE_METRICS } from '../statsMetrics';
 import { NoEgoMetricSection } from './NoEgoMetricSection';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 // For defense, lower damage taken / fewer downs = better; higher blocks/evades = better
 const DEFENSE_HIGHER_IS_BETTER = new Set([
@@ -434,13 +435,13 @@ head={
                                                     onClick={() => updateSort('value')} className="axi-table__sort"
                                                 >
                                                     {defenseViewMode === 'total' ? 'Total' : defenseViewMode === 'per1s' ? 'Stat/1s' : 'Stat/60s'}
-                                                    {sortState.key === 'value' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    {sortState.key === 'value' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button></th>
 <th scope="col" aria-sort={ariaSort('fightTime')}><button
                                                     type="button"
                                                     onClick={() => updateSort('fightTime')} className="axi-table__sort"
                                                 >
-                                                    Fight Time{sortState.key === 'fightTime' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    Fight Time{sortState.key === 'fightTime' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button></th>
 </>
 }

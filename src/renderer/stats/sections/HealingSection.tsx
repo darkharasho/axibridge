@@ -10,6 +10,7 @@ import { StatsTableShell } from '../ui/StatsTableShell';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { HEALING_METRICS } from '../statsMetrics';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type HealingSectionProps = {
     activeHealingMetric: string;
@@ -377,12 +378,12 @@ export const HealingSection = ({
                                             <th scope="col">Player</th>
                                             <th scope="col" aria-sort={ariaSort('value')}>
                                                 <button type="button" className="axi-table__sort" onClick={() => updateSort('value')}>
-                                                    {metric.label}{sortState.key === 'value' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    {metric.label}{sortState.key === 'value' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button>
                                             </th>
                                             <th scope="col" aria-sort={ariaSort('fightTime')}>
                                                 <button type="button" className="axi-table__sort" onClick={() => updateSort('fightTime')}>
-                                                    Fight Time{sortState.key === 'fightTime' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    Fight Time{sortState.key === 'fightTime' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button>
                                             </th>
                                         </>

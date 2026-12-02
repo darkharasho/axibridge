@@ -10,6 +10,7 @@ import { InlineIconLabel } from '../ui/StatsViewShared';
 import type { ApmPlayerRow, ApmSkillEntry } from '../statsTypes';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type ApmSectionProps = {
     apmSpecAvailable: boolean;
@@ -463,17 +464,17 @@ export const ApmSection = ({
                                                             <th scope="col">Player</th>
                                                             <th scope="col" aria-sort={allSkillsAriaSort('apm')}>
                                                                 <button type="button" className="axi-table__sort" onClick={() => toggleAllSkillsSort('apm')}>
-                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'}{allSkillsSort.key === 'apm' ? (allSkillsSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'}{allSkillsSort.key === 'apm' && <SortArrow desc={allSkillsSort.dir === 'desc'} />}
                                                                 </button>
                                                             </th>
                                                             <th scope="col" aria-sort={allSkillsAriaSort('apmNoAuto')}>
                                                                 <button type="button" className="axi-table__sort" onClick={() => toggleAllSkillsSort('apmNoAuto')}>
-                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'} (No Auto){allSkillsSort.key === 'apmNoAuto' ? (allSkillsSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'} (No Auto){allSkillsSort.key === 'apmNoAuto' && <SortArrow desc={allSkillsSort.dir === 'desc'} />}
                                                                 </button>
                                                             </th>
                                                             <th scope="col" aria-sort={allSkillsAriaSort('apmNoProcs')}>
                                                                 <button type="button" className="axi-table__sort" onClick={() => toggleAllSkillsSort('apmNoProcs')}>
-                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'} (No Procs){allSkillsSort.key === 'apmNoProcs' ? (allSkillsSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                                    {apmView === 'perSecond' ? 'APS' : 'APM'} (No Procs){allSkillsSort.key === 'apmNoProcs' && <SortArrow desc={allSkillsSort.dir === 'desc'} />}
                                                                 </button>
                                                             </th>
                                                         </tr>

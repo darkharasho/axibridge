@@ -12,6 +12,7 @@ import { StatsTableShell } from '../ui/StatsTableShell';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { DAMAGE_MITIGATION_METRICS } from '../statsMetrics';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type DamageMitigationSectionProps = {
     damageMitigationSearch: string;
@@ -416,13 +417,13 @@ head={
                                                         onClick={() => updateSort('value')} className="axi-table__sort"
                                                     >
                                                         {damageMitigationViewMode === 'total' ? 'Total' : damageMitigationViewMode === 'per1s' ? 'Stat/1s' : 'Stat/60s'}
-                                                        {sortState.key === 'value' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                        {sortState.key === 'value' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                     </button></th>
 <th scope="col" aria-sort={ariaSort('fightTime')}><button
                                                         type="button"
                                                         onClick={() => updateSort('fightTime')} className="axi-table__sort"
                                                     >
-                                                        Fight Time{sortState.key === 'fightTime' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                        Fight Time{sortState.key === 'fightTime' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                     </button></th>
 </>
 }

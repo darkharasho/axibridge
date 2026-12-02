@@ -4,6 +4,7 @@ import { GitCompareArrows } from 'lucide-react';
 import { StatsTableShell } from '../ui/StatsTableShell';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type DiffFightRow = {
     id: string;
@@ -142,7 +143,7 @@ export const FightDiffModeSection = () => {
         });
     };
     const sortArrow = (key: TargetSortKey) => (
-        targetSort?.key === key ? (targetSort.direction === 'desc' ? ' ↓' : ' ↑') : ''
+        targetSort?.key === key ? <SortArrow desc={targetSort.direction === 'desc'} /> : null
     );
 
     return (

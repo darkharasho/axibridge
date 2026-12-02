@@ -15,6 +15,7 @@ import {
     type ComparisonContext,
 } from '../utils/comparisonMetrics';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type ComparisonMode = 'head-to-head' | 'vs-average';
 
@@ -385,7 +386,7 @@ const VsAverageView = ({
                                 <button type="button" className="axi-table__sort" onClick={() => onSort(metric.id)}>
                                     {metric.label}
                                     {sortMetric === metric.id && (
-                                        <span>{sortDir === 'desc' ? '▼' : '▲'}</span>
+                                        <SortArrow desc={sortDir === 'desc'} className="ml-0" />
                                     )}
                                 </button>
                             </th>

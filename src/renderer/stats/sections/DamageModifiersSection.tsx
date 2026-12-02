@@ -15,6 +15,7 @@ import {
     type ModTotals,
 } from './damageModifierSummaries';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type DamageModifiersSectionProps = {
     search: string;
@@ -408,28 +409,28 @@ head={
                                         onClick={() => updateCollapsedSort('damageGain')}
                                         className={`axi-action text-right ${collapsedSort.key === 'damageGain' ? 'axi-ink-accent' : ''}`}
                                     >
-                                        Dmg Gain{collapsedSort.key === 'damageGain' ? (collapsedSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                        Dmg Gain{collapsedSort.key === 'damageGain' && <SortArrow desc={collapsedSort.dir === 'desc'} />}
                                     </button></th>
 <th scope="col"><button
                                         type="button"
                                         onClick={() => updateCollapsedSort('pctTotal')}
                                         className={`axi-action text-right ${collapsedSort.key === 'pctTotal' ? 'axi-ink-accent' : ''}`}
                                     >
-                                        % Total{collapsedSort.key === 'pctTotal' ? (collapsedSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                        % Total{collapsedSort.key === 'pctTotal' && <SortArrow desc={collapsedSort.dir === 'desc'} />}
                                     </button></th>
 <th scope="col"><button
                                         type="button"
                                         onClick={() => updateCollapsedSort('hitCoverage')}
                                         className={`axi-action text-right ${collapsedSort.key === 'hitCoverage' ? 'axi-ink-accent' : ''}`}
                                     >
-                                        Hits{collapsedSort.key === 'hitCoverage' ? (collapsedSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                        Hits{collapsedSort.key === 'hitCoverage' && <SortArrow desc={collapsedSort.dir === 'desc'} />}
                                     </button></th>
 <th scope="col"><button
                                         type="button"
                                         onClick={() => updateCollapsedSort('fightTime')}
                                         className={`axi-action text-right ${collapsedSort.key === 'fightTime' ? 'axi-ink-accent' : ''}`}
                                     >
-                                        Fight Time{collapsedSort.key === 'fightTime' ? (collapsedSort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                        Fight Time{collapsedSort.key === 'fightTime' && <SortArrow desc={collapsedSort.dir === 'desc'} />}
                                     </button></th>
 </>
 }

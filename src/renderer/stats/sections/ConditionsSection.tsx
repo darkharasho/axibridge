@@ -11,6 +11,7 @@ import { resolveBuffIcon } from '../../buffIconUtils';
 import { InlineIconLabel, SkillBreakdownTooltip } from '../ui/StatsViewShared';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 type ConditionsSectionProps = {
     conditionSummary: any[];
@@ -405,7 +406,7 @@ export const ConditionsSection = ({
                                     }}
                                     className="axi-table__sort"
                                 >
-                                    Applications {effectiveConditionSort.key === 'applications' ? (effectiveConditionSort.dir === 'desc' ? '↓' : '↑') : ''}
+                                    Applications {effectiveConditionSort.key === 'applications' && <SortArrow desc={effectiveConditionSort.dir === 'desc'} />}
                                 </button>
 </th>
                                 {conditionDirection === 'outgoing' ? (
@@ -420,7 +421,7 @@ export const ConditionsSection = ({
                                         }}
                                         className="axi-table__sort"
                                     >
-                                        Uptime {effectiveConditionSort.key === 'uptime' ? (effectiveConditionSort.dir === 'desc' ? '↓' : '↑') : ''}
+                                        Uptime {effectiveConditionSort.key === 'uptime' && <SortArrow desc={effectiveConditionSort.dir === 'desc'} />}
                                     </button>
 </th>
                                 ) : null}
@@ -437,7 +438,7 @@ export const ConditionsSection = ({
                                         title="Average duration each application stayed on the target. Lower than the skill's nominal duration indicates cleansing or natural expiry."
                                         className="axi-table__sort"
                                     >
-                                        Avg/app {effectiveConditionSort.key === 'avgUptime' ? (effectiveConditionSort.dir === 'desc' ? '↓' : '↑') : ''}
+                                        Avg/app {effectiveConditionSort.key === 'avgUptime' && <SortArrow desc={effectiveConditionSort.dir === 'desc'} />}
                                     </button>
 </th>
                                 ) : null}
@@ -453,7 +454,7 @@ export const ConditionsSection = ({
                                         }}
                                         className="axi-table__sort"
                                     >
-                                        Damage {effectiveConditionSort.key === 'damage' ? (effectiveConditionSort.dir === 'desc' ? '↓' : '↑') : ''}
+                                        Damage {effectiveConditionSort.key === 'damage' && <SortArrow desc={effectiveConditionSort.dir === 'desc'} />}
                                     </button>
 </th>
                                 ) : null}

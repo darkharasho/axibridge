@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { useStatsSharedContext } from '../StatsViewContext';
+import { SortArrow } from '../ui/SortArrow';
 
 type AttendanceClassTime = {
     profession: string;
@@ -166,7 +167,7 @@ export const AttendanceSection = ({
                                             className="axi-action whitespace-nowrap"
                                             style={{ color: sortKey === 'fight' ? 'var(--axi-accent)' : 'var(--axi-text-dim)' }}
                                         >
-                                            Total Fight Time{sortKey === 'fight' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                            Total Fight Time{sortKey === 'fight' && <SortArrow desc={sortDir === 'desc'} />}
                                         </button>
                                     </th>
                                     <th className="sticky top-0 z-20 bg-[color:var(--axi-surface-paint)]">
@@ -176,7 +177,7 @@ export const AttendanceSection = ({
                                             className="axi-action whitespace-nowrap"
                                             style={{ color: sortKey === 'squad' ? 'var(--axi-accent)' : 'var(--axi-text-dim)' }}
                                         >
-                                            Total Squad Time{sortKey === 'squad' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                            Total Squad Time{sortKey === 'squad' && <SortArrow desc={sortDir === 'desc'} />}
                                         </button>
                                     </th>
                                 </tr>

@@ -12,6 +12,7 @@ import { useStatsSharedContext } from '../StatsViewContext';
 import { OFFENSE_METRICS } from '../statsMetrics';
 import { NoEgoMetricSection } from './NoEgoMetricSection';
 import { expandedPaneProps } from './expandedPane';
+import { SortArrow } from '../ui/SortArrow';
 
 // Metrics where lower is better (negatively oriented — your offense being negated)
 const OFFENSE_LOWER_IS_BETTER = new Set(['glanceRate', 'missed', 'evaded', 'blocked', 'invulned']);
@@ -405,12 +406,12 @@ export const OffenseSection = ({
                                             <th scope="col" aria-sort={ariaSort('value')}>
                                                 <button type="button" className="axi-table__sort" onClick={() => updateSort('value')}>
                                                     {offenseViewMode === 'total' ? 'Total' : offenseViewMode === 'per1s' ? 'Stat/1s' : 'Stat/60s'}
-                                                    {sortState.key === 'value' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    {sortState.key === 'value' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button>
                                             </th>
                                             <th scope="col" aria-sort={ariaSort('fightTime')}>
                                                 <button type="button" className="axi-table__sort" onClick={() => updateSort('fightTime')}>
-                                                    Fight Time{sortState.key === 'fightTime' ? (sortState.dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                                                    Fight Time{sortState.key === 'fightTime' && <SortArrow desc={sortState.dir === 'desc'} />}
                                                 </button>
                                             </th>
                                         </>
