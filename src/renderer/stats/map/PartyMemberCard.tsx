@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { getProfessionIconPath } from '../../classIconUtils';
+import { resolveBuffIcon } from '../../buffIconUtils';
 import commanderTagRaw from '../../../../public/svg/commander_tag.svg?raw';
 const COMMANDER_TAG_URI = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(commanderTagRaw)))}`;
 
@@ -55,16 +56,17 @@ const BuffCluster: React.FC<{
         {Array.from({ length: Math.max(capacity, buffs.length) }, (_, i) => {
             const buff = buffs[i];
             const icon = buff ? icons[buff.id] : undefined;
+            const iconSrc = buff && icon ? resolveBuffIcon({ id: buff.id, name: icon.name }, icon.icon) : undefined;
             return (
                 <span key={buff ? buff.id : `slot-${i}`} data-buff-slot
                       style={{ position: 'relative', display: 'inline-block', width: 18, height: 18, flexShrink: 0 }}>
-                    {icon?.icon && (
-                        <img src={icon.icon} alt={icon.name}
-                             title={`${icon.name}${buff!.stacks > 1 ? ` ×${buff!.stacks}` : ''}`}
+                    {iconSrc && (
+                        <img src={iconSrc} alt={icon!.name}
+                             title={`${icon!.name}${buff!.stacks > 1 ? ` ×${buff!.stacks}` : ''}`}
                              width={18} height={18}
                              style={{ display: 'block', width: 18, height: 18, objectFit: 'contain', borderRadius: 3, border: `1px solid ${borderColor}` }} />
                     )}
-                    {icon?.icon && buff!.stacks > 1 && (
+                    {iconSrc && buff!.stacks > 1 && (
                         <span style={{
                             position: 'absolute', bottom: 0, right: 0,
                             fontSize: 7, fontWeight: 700, lineHeight: '9px',
@@ -180,7 +182,7 @@ export const PartyMemberCard: React.FC<PartyMemberCardProps> = ({
                         const icon = skillIcons[skillIds[0]];
                         if (!icon?.icon) return null;
                         return (
-                            <img src={icon.icon} alt={icon.name} title={icon.name}
+                            <img src={icon.icon} alt={icon!.name} title={icon.name}
                                  width={20} height={20}
                                  style={{ width: 20, height: 20, objectFit: 'contain', borderRadius: 3, border: '1px solid var(--axi-meta)', background: 'var(--axi-surface-raised-paint)' }} />
                         );

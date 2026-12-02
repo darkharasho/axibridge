@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { SectionExpandButton } from '../ui/SectionExpandButton';
 import { ChevronRight, Columns, Users } from 'lucide-react';
+import { resolveBuffIcon } from '../../buffIconUtils';
 import { Gw2BoonIcon } from '../../ui/Gw2BoonIcon';
 import { ColumnFilterDropdown } from '../ui/ColumnFilterDropdown';
 import { DenseStatsTable } from '../ui/DenseStatsTable';
@@ -126,7 +127,7 @@ export const BoonOutputSection = ({
     const boonColumnOptions = filteredBoonTables.map((boon: any) => ({
         id: boon.id,
         label: boon.name,
-        icon: boon.icon ? <img src={boon.icon} alt="" className="h-4 w-4 object-contain" /> : undefined
+        icon: resolveBuffIcon(boon, boon.icon) ? <img src={resolveBuffIcon(boon, boon.icon)} alt="" className="h-4 w-4 object-contain" /> : undefined
     }));
     return (
     <div {...expandedPaneProps(expandedSection === 'boon-output', expandedSectionClosing)}>
@@ -339,7 +340,7 @@ export const BoonOutputSection = ({
                                     }}
                                     columns={columnTables.map((boon: any) => ({
                                         id: boon.id,
-                                        label: <InlineIconLabel name={boon.name} iconUrl={boon.icon} iconClassName="h-4 w-4" />,
+                                        label: <InlineIconLabel name={boon.name} iconUrl={resolveBuffIcon(boon, boon.icon)} iconClassName="h-4 w-4" />,
                                         align: 'right',
                                         minWidth: 90
                                     }))}
@@ -389,7 +390,7 @@ export const BoonOutputSection = ({
                                         className="axi-rail__item"
                                         aria-current={activeBoonTab === boon.id ? 'location' : undefined}
                                     >
-                                        <InlineIconLabel name={boon.name} iconUrl={boon.icon} iconClassName="h-3.5 w-3.5" />
+                                        <InlineIconLabel name={boon.name} iconUrl={resolveBuffIcon(boon, boon.icon)} iconClassName="h-3.5 w-3.5" />
                                     </button>
                                 ))
                             )}
