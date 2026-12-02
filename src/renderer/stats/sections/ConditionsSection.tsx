@@ -7,6 +7,7 @@ import { PillToggleGroup } from '../ui/PillToggleGroup';
 import { SearchSelectDropdown, SearchSelectOption } from '../ui/SearchSelectDropdown';
 import { StatsTableLayout } from '../ui/StatsTableLayout';
 import { StatsTableShell } from '../ui/StatsTableShell';
+import { resolveBuffIcon } from '../../buffIconUtils';
 import { InlineIconLabel, SkillBreakdownTooltip } from '../ui/StatsViewShared';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { expandedPaneProps } from './expandedPane';
@@ -77,7 +78,7 @@ export const ConditionsSection = ({
     const conditionColumnOptionsFiltered = filteredConditions.map((entry: any) => ({
         id: entry.name,
         label: entry.name,
-        icon: entry.icon ? <img src={entry.icon} alt="" className="h-4 w-4 object-contain" /> : undefined
+        icon: resolveBuffIcon(entry, entry.icon) ? <img src={resolveBuffIcon(entry, entry.icon)} alt="" className="h-4 w-4 object-contain" /> : undefined
     }));
     const selectedConditionEntries = selectedConditionColumns.length > 0
         ? allConditions.filter((entry: any) => selectedConditionColumns.includes(entry.name))
@@ -278,7 +279,7 @@ export const ConditionsSection = ({
                                             },
                                             ...visibleConditionEntries.map((entry: any) => ({
                                                 id: entry.name,
-                                                label: <InlineIconLabel name={entry.name} iconUrl={entry.icon} iconClassName="h-4 w-4" />,
+                                                label: <InlineIconLabel name={entry.name} iconUrl={resolveBuffIcon(entry, entry.icon)} iconClassName="h-4 w-4" />,
                                                 align: 'right' as const,
                                                 minWidth: 90
                                             }))
@@ -375,7 +376,7 @@ export const ConditionsSection = ({
                                                 className="axi-rail__item"
                                                 aria-current={activeConditionName === entry.name ? 'location' : undefined}
                                             >
-                                                <InlineIconLabel name={entry.name} iconUrl={entry.icon} iconClassName="h-5 w-5" />
+                                                <InlineIconLabel name={entry.name} iconUrl={resolveBuffIcon(entry, entry.icon)} iconClassName="h-5 w-5" />
                                             </button>
                                         ))}
                                     </>

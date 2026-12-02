@@ -4,6 +4,7 @@ import { ChartContainer } from '../ui/ChartContainer';
 import { Maximize2, X, ChevronDown } from 'lucide-react';
 import { PillToggleGroup } from '../ui/PillToggleGroup';
 import { useStatsSharedContext } from '../StatsViewContext';
+import { resolveBuffIcon } from '../../buffIconUtils';
 import { Gw2BoonIcon } from '../../ui/Gw2BoonIcon';
 import { getProfessionColor } from '../../../shared/professionUtils';
 import { ChartTooltipBox } from '../ui/ChartTooltip';
@@ -230,8 +231,8 @@ export const AllBoonsSection = ({
                             onClick={() => setBoonDropdownOpen(!boonDropdownOpen)}
                             className="axi-btn axi-btn--sm"
                         >
-                            {activeBoon?.icon && (
-                                <img src={activeBoon.icon} alt="" className="w-4 h-4" loading="lazy" />
+                            {activeBoon && resolveBuffIcon(activeBoon, activeBoon.icon) && (
+                                <img src={resolveBuffIcon(activeBoon, activeBoon.icon)} alt="" className="w-4 h-4 object-contain" loading="lazy" />
                             )}
                             <span className="axi-ink-dim">{activeBoon?.name || 'Select boon'}</span>
                             <ChevronDown className="w-3 h-3 axi-ink-faint" />
@@ -266,7 +267,7 @@ export const AllBoonsSection = ({
                                                         : 'hover:bg-[color:var(--axi-surface-raised-paint)] axi-ink-dim'
                                                 }`}
                                             >
-                                                {boon.icon && <img src={boon.icon} alt="" className="w-4 h-4" loading="lazy" />}
+                                                {resolveBuffIcon(boon, boon.icon) && <img src={resolveBuffIcon(boon, boon.icon)} alt="" className="w-4 h-4 object-contain" loading="lazy" />}
                                                 <span className="truncate">{boon.name}</span>
                                             </button>
                                         ))}

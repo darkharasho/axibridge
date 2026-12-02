@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bar, Brush, CartesianGrid, Cell, ComposedChart, Line, Tooltip, XAxis, YAxis } from 'recharts';
 import { ChartContainer } from '../ui/ChartContainer';
 import { ChevronDown } from 'lucide-react';
+import { resolveBuffIcon } from '../../buffIconUtils';
 import { Gw2BoonIcon } from '../../ui/Gw2BoonIcon';
 import { Gw2AegisIcon } from '../../ui/Gw2AegisIcon';
 import { getProfessionColor } from '../../../shared/professionUtils';
@@ -282,8 +283,8 @@ export const BoonTimelineSection = ({
                         className="axi-action flex items-center gap-1.5 text-xs axi-ink-dim"
                     >
                         <span className="axi-ink-faint">·</span>
-                        {activeBoon?.icon ? (
-                            <img src={activeBoon.icon} alt="" className="h-3.5 w-3.5 object-contain" />
+                        {activeBoon ? (
+                            <img src={resolveBuffIcon(activeBoon, activeBoon.icon)} alt="" className="h-3.5 w-3.5 object-contain" />
                         ) : (
                             <Gw2BoonIcon className="h-3.5 w-3.5 axi-ink-meta" />
                         )}
@@ -319,8 +320,8 @@ export const BoonTimelineSection = ({
                                                     aria-pressed={isActive}
                                                     className="axi-pill axi-pill--sm"
                                                 >
-                                                    {boon.icon ? (
-                                                        <img src={boon.icon} alt="" className="h-3.5 w-3.5 object-contain" loading="lazy" />
+                                                    {(boon.icon || resolveBuffIcon(boon)) ? (
+                                                        <img src={resolveBuffIcon(boon, boon.icon)} alt="" className="h-3.5 w-3.5 object-contain" loading="lazy" />
                                                     ) : (
                                                         <Gw2BoonIcon className="h-3.5 w-3.5 axi-ink-meta" />
                                                     )}
