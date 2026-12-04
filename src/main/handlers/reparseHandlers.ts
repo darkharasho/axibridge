@@ -17,6 +17,7 @@
 import { ipcMain } from 'electron';
 import * as fs from 'fs';
 import type { AxilogManager } from '../axilogParser';
+import { stampDetailsParseKey } from '../../shared/detailsParseKey';
 import { pruneDetailsForStats, hasUsableFightDetails, attachConditionMetrics } from '../detailsProcessing';
 
 export type ReparseFailure =
@@ -50,6 +51,8 @@ export interface ReparseHandlerOptions {
      * callers and tests that do not care about persistence stay valid.
      */
     persistLogDetails?: (filePath: string, details: any) => Promise<void>;
+    /** The active parse key, stamped on re-parsed details so frames can be keyed by it. */
+    getParseKey?: () => string;
 }
 
 /**
@@ -64,7 +67,7 @@ export async function reparseLogDetails(
     opts: ReparseHandlerOptions,
     filePath: string
 ): Promise<ReparseResult> {
-    const { getAxilogManager, getPruneOptions, setBulkLogDetails, persistLogDetails } = opts;
+    const { getAxilogManager, getPruneOptions, setBulkLogDetails, persistLogDetails, getParseKey } = opts;
     if (!filePath) {
         return { success: false, reason: 'source-missing', error: 'Missing filePath.' };
     }
@@ -99,6 +102,7 @@ export async function reparseLogDetails(
         }
         const pruned = pruneDetailsForStats(details, getPruneOptions());
         details = null;
+        stampDetailsParseKey(pruned, getParseKey?.());
         setBulkLogDetails(filePath, pruned);
         if (persistLogDetails) {
             // Best-effort: a heal that cannot be written to disk is still a

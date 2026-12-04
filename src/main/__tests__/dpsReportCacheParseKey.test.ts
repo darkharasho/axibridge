@@ -16,6 +16,7 @@ import {
     DETAILS_SCHEMA_VERSION,
     DPS_REPORT_CACHE_KEY,
 } from '../dpsReportCache';
+import { readDetailsParseKey } from '../../shared/detailsParseKey';
 
 const makeStore = (initial: Record<string, any> = {}) => {
     const data: Record<string, any> = { ...initial };
@@ -129,6 +130,18 @@ describe('parse key stamping and freshness', () => {
         expect(fs.existsSync(detailsPath)).toBe(true);
         expect(store.data[DPS_REPORT_CACHE_KEY].h3.detailsPath).toBe(detailsPath);
         expect(await readCachedDetailsFile(store, 'h3')).toMatchObject(DETAILS);
+    });
+
+    it('readCachedDetailsFile stamps details with the index entry parse key', async () => {
+        const store = makeStore();
+        await saveDpsReportCacheEntry(store, () => tmpDir, 'k1', { permalink: 'p' } as any, DETAILS, '1.18.0', 'K1');
+        expect(readDetailsParseKey(await readCachedDetailsFile(store, 'k1'))).toBe('K1');
+    });
+
+    it('readCachedDetailsFile leaves an unkeyed entry unstamped', async () => {
+        const store = makeStore();
+        await saveDpsReportCacheEntry(store, () => tmpDir, 'k2', { permalink: 'p' } as any, DETAILS, '1.8.2', null as any);
+        expect(readDetailsParseKey(await readCachedDetailsFile(store, 'k2'))).toBeNull();
     });
 
     it('treats a pre-key entry as stale', async () => {

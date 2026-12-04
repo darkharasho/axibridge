@@ -97,6 +97,7 @@ import { applyImportedSites } from './githubSitesStore';
 import { registerSitesHandlers } from './handlers/githubSitesHandlers';
 import { registerCloudflareHandlers } from './handlers/cloudflareHandlers';
 import { registerParserHandlers } from './handlers/parserHandlers';
+import { stampDetailsParseKey } from '../shared/detailsParseKey';
 import { registerReparseHandlers, reparseLogDetails, type ReparseHandlerOptions } from './handlers/reparseHandlers';
 import { startEventLoopLatenessMonitor, describeLateness } from './eventLoopLateness';
 import { registerShareHandlers } from './handlers/shareHandlers';
@@ -875,6 +876,8 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
             }
             const hasUsableDetails = Boolean(eiJson && !eiJson.error && hasUsableFightDetails(eiJson));
             const prunedDetails = hasUsableDetails ? pruneDetailsForStats(eiJson, statsPruneOptions()) : null;
+            // Stamped before the details are saved or sent, so the gzipped file carries it too.
+            stampDetailsParseKey(prunedDetails, activeDetailsParseKey());
             if (prunedDetails) void accessState.gate?.checkIdentities(recorderIdentities(prunedDetails));
             eiJson = null; // Release full JSON for GC
 
@@ -1066,6 +1069,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
         }
         const hasUsableDetails = Boolean(cachedDetails && hasUsableFightDetails(cachedDetails));
         const prunedDetails = hasUsableDetails ? pruneDetailsForStats(cachedDetails, statsPruneOptions()) : null;
+        stampDetailsParseKey(prunedDetails, cached?.entry?.parseKey);
         if (prunedDetails) void accessState.gate?.checkIdentities(recorderIdentities(prunedDetails));
         cachedDetails = null;
 
@@ -2162,6 +2166,7 @@ if (!gotTheLock) {
             getAxilogManager: () => axilogManager,
             getPruneOptions: statsPruneOptions,
             setBulkLogDetails,
+            getParseKey: activeDetailsParseKey,
             persistLogDetails: async (filePath: string, details: any) => {
                 let hash = getKnownFileHash(filePath);
                 if (!hash) {
