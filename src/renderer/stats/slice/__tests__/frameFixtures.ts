@@ -44,3 +44,10 @@ export const soloFrame = (log: any) => {
     solo.ingestLog(log);
     return solo.exportFrame();
 };
+
+/** Ingest each log with `ingestLog`; returns the aggregator. */
+export const ingestAll = (logs: any[], options: any = {}) => {
+    const agg = new IncrementalAggregator(options);
+    logs.forEach((log) => agg.ingestLog(log));
+    return agg;
+};

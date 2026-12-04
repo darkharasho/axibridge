@@ -183,6 +183,12 @@ function computeTargetFocusSamples(details: any, enemies: SquadMemberMovement[])
     return samples;
 }
 
+/** True when the log's details carry a player roster. */
+export function logHasDetailedRoster(log: any): boolean {
+    const players = Array.isArray(log?.details?.players) ? log.details.players : [];
+    return players.length > 0;
+}
+
 export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
     const details = log?.details;
     if (!details) return null;
@@ -392,6 +398,18 @@ function collectKillEvents(movement: any): ReplayKillEvent[] {
     return events;
 }
 
+/** Replay payload for one fight; null unless the log has a detailed roster. */
+export function buildReplayFightPayloadAt(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
+    return logHasDetailedRoster(log) ? buildReplayFightPayload(log, fightIndex, opts) : null;
+}
+
+/** Replay payloads for a set of logs, built without ingesting them. */
+export function buildReplayFights(entries: Array<{ log: any; index: number }>, opts?: { precisePositions?: boolean }): ReplayFightPayload[] {
+    return entries
+        .map(({ log, index }) => buildReplayFightPayloadAt(log, index, opts))
+        .filter((payload): payload is ReplayFightPayload => payload !== null);
+}
+
 export interface IncrementalAggregatorOptions {
     precomputedStats?: any;
     mvpWeights?: IMvpWeightProfiles | unknown; // carries profiles; legacy/undefined tolerated by the normalizer
@@ -399,6 +417,8 @@ export interface IncrementalAggregatorOptions {
     disruptionMethod?: DisruptionMethod;
     includePlayerSkillMap?: boolean;
     preciseReplay?: boolean;
+    /** Skip building replay payloads during ingest (they are built separately). */
+    omitReplay?: boolean;
 }
 
 // ---- Lightweight per-log metadata stored for sorting/finalize ----
@@ -884,7 +904,9 @@ export class IncrementalAggregator {
         }
 
         // Replay payload
-        const replayPayload = buildReplayFightPayload(log, idx, { precisePositions: this.options.preciseReplay });
+        const replayPayload = this.options.omitReplay
+            ? null
+            : buildReplayFightPayloadAt(log, idx, { precisePositions: this.options.preciseReplay });
         if (replayPayload !== null) this.replayPayloads.push(replayPayload);
 
         // 2. Core player aggregation
@@ -1129,6 +1151,25 @@ export class IncrementalAggregator {
      */
     mergeFrame(rawFrame: SliceFrame, opts?: { log?: any }): void {
         this.mergeFrameState(decodeState(rawFrame) as FrameState, opts);
+    }
+
+    /**
+     * Ingest one log by building its frame in a solo aggregator and merging it,
+     * so the returned snapshot (for the frame cache) and this aggregator agree.
+     * The snapshot is cloned BEFORE the merge: the export aliases live state and
+     * the merge mutates it. Replay is built here, not in the frame.
+     */
+    ingestLogViaFrame(log: any): FrameState {
+        const solo = new IncrementalAggregator({ ...this.options, omitReplay: true });
+        solo.ingestLog(log);
+        const snapshot = structuredClone(solo.exportFrameState());
+        const ordinal = this.logCount;
+        this.mergeFrameState(solo.exportFrameState(), { log });
+        if (!this.options.omitReplay) {
+            const payload = buildReplayFightPayloadAt(log, ordinal, { precisePositions: this.options.preciseReplay });
+            if (payload !== null) this.replayPayloads.push(payload);
+        }
+        return snapshot;
     }
 
     /**
@@ -2073,8 +2114,7 @@ export class IncrementalAggregator {
     }
 
     private hasDetailedRoster(log: any): boolean {
-        const players = Array.isArray(log?.details?.players) ? log.details.players : [];
-        return players.length > 0;
+        return logHasDetailedRoster(log);
     }
 
     private processIncomingDamagePerSecond(log: any, idx: number): void {
