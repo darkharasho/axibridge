@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCallback, useRef, useState } from 'react';
 import { hasPendingDetailsHydration, useDetailsHydration } from '../app/hooks/useDetailsHydration';
 import { DetailsCache } from '../cache/DetailsCache';
+import { DETAILS_CACHE_SCHEMA_VERSION } from '../cache/detailsCacheSchema';
 
 vi.mock('idb-keyval', () => ({
     get: vi.fn().mockResolvedValue(undefined),
@@ -148,7 +149,7 @@ describe('useDetailsHydration', () => {
         const withManifest = async (ids: string[]) => {
             const { get } = await import('idb-keyval');
             (get as any).mockImplementation(async (key: string) => (key === '_details_manifest'
-                ? Object.fromEntries(ids.map((id) => [id, { storedAt: Date.now(), schemaVersion: 2 }]))
+                ? Object.fromEntries(ids.map((id) => [id, { storedAt: Date.now(), schemaVersion: DETAILS_CACHE_SCHEMA_VERSION }]))
                 : undefined));
         };
         afterEach(async () => {

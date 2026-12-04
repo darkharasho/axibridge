@@ -1,13 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DetailsCache } from '../DetailsCache';
+import { DETAILS_CACHE_SCHEMA_VERSION } from '../detailsCacheSchema';
 
-// Mock idb-keyval — tests should not touch real IndexedDB
-vi.mock('idb-keyval', () => ({
-    get: vi.fn().mockResolvedValue(undefined),
-    set: vi.fn().mockResolvedValue(undefined),
-    del: vi.fn().mockResolvedValue(undefined),
-    keys: vi.fn().mockResolvedValue([]),
+// In-memory idb-keyval stand-in — tests should not touch real IndexedDB, but
+// they do need to read back what was written (the manifest in particular).
+const store = new Map<string, any>();
+const installStore = (): void => {
+    const idb = idbMocks();
+    idb.get.mockReset().mockImplementation(async (key: string) => store.get(key));
+    idb.set.mockReset().mockImplementation(async (key: string, value: any) => { store.set(key, structuredClone(value)); });
+    idb.del.mockReset().mockImplementation(async (key: string) => { store.delete(key); });
+    idb.keys.mockReset().mockImplementation(async () => [...store.keys()]);
+};
+const idbMocks = () => mocks;
+const mocks = vi.hoisted(() => ({
+    get: vi.fn(),
+    set: vi.fn(),
+    del: vi.fn(),
+    keys: vi.fn(),
 }));
+vi.mock('idb-keyval', () => mocks);
 
 const mockFetcher = vi.fn().mockResolvedValue(null);
 
@@ -16,6 +28,9 @@ describe('DetailsCache', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        store.clear();
+        installStore();
+        mockFetcher.mockReset().mockResolvedValue(null);
         cache = new DetailsCache({ lruCapacity: 3, fetchDetails: mockFetcher });
     });
 
@@ -70,7 +85,7 @@ describe('DetailsCache', () => {
         it('get reads from IndexedDB on LRU miss', async () => {
             const { get: idbGetMock } = await import('idb-keyval');
             (idbGetMock as any).mockResolvedValueOnce({
-                schemaVersion: 2,
+                schemaVersion: DETAILS_CACHE_SCHEMA_VERSION,
                 details: { id: 'from-idb' },
                 storedAt: Date.now(),
             });
@@ -96,7 +111,7 @@ describe('DetailsCache', () => {
             await cache.put('log-1', { id: 'written' });
             expect(idbSetMock).toHaveBeenCalledWith(
                 'details:log-1',
-                expect.objectContaining({ schemaVersion: 2, details: { id: 'written' } })
+                expect.objectContaining({ schemaVersion: DETAILS_CACHE_SCHEMA_VERSION, details: { id: 'written' } })
             );
         });
 
@@ -158,7 +173,7 @@ describe('DetailsCache', () => {
 
         it('deletes entries older than TTL via manifest', async () => {
             const { get: idbGetMock, del: idbDelMock, keys: idbKeysMock, set: idbSetMock } = await import('idb-keyval');
-            const manifest = { 'old-log': { storedAt: Date.now() - 8 * 24 * 60 * 60 * 1000, schemaVersion: 2 } };
+            const manifest = { 'old-log': { storedAt: Date.now() - 8 * 24 * 60 * 60 * 1000, schemaVersion: DETAILS_CACHE_SCHEMA_VERSION } };
             (idbGetMock as any).mockResolvedValueOnce(manifest); // manifest read
             (idbKeysMock as any).mockResolvedValueOnce(['details:old-log']); // keys for orphan check
             const result = await cache.sweep(TTL);
@@ -169,7 +184,7 @@ describe('DetailsCache', () => {
 
         it('keeps entries within TTL', async () => {
             const { get: idbGetMock, del: idbDelMock, keys: idbKeysMock } = await import('idb-keyval');
-            const manifest = { 'fresh-log': { storedAt: Date.now() - 1 * 24 * 60 * 60 * 1000, schemaVersion: 2 } };
+            const manifest = { 'fresh-log': { storedAt: Date.now() - 1 * 24 * 60 * 60 * 1000, schemaVersion: DETAILS_CACHE_SCHEMA_VERSION } };
             (idbGetMock as any).mockResolvedValueOnce(manifest);
             (idbKeysMock as any).mockResolvedValueOnce(['details:fresh-log']);
             await cache.sweep(TTL);
@@ -198,7 +213,7 @@ describe('DetailsCache', () => {
             const { get: idbGetMock, keys: idbKeysMock } = await import('idb-keyval');
             cache.putSync('old-log', { id: 'in-memory' });
             expect(cache.peek('old-log')).toEqual({ id: 'in-memory' });
-            const manifest = { 'old-log': { storedAt: Date.now() - 8 * 24 * 60 * 60 * 1000, schemaVersion: 2 } };
+            const manifest = { 'old-log': { storedAt: Date.now() - 8 * 24 * 60 * 60 * 1000, schemaVersion: DETAILS_CACHE_SCHEMA_VERSION } };
             (idbGetMock as any).mockResolvedValueOnce(manifest);
             (idbKeysMock as any).mockResolvedValueOnce(['details:old-log']);
             await cache.sweep(TTL);
@@ -218,6 +233,38 @@ describe('DetailsCache', () => {
             const { get: idbGetMock } = await import('idb-keyval');
             (idbGetMock as any).mockRejectedValueOnce(new Error('IDB unavailable'));
             await expect(cache.sweep(TTL)).resolves.toBe(0);
+        });
+    });
+
+    describe('durableEntries', () => {
+        const MANIFEST = '_details_manifest';
+
+        it('records parse key and axilog coverage in the manifest on a durable write', async () => {
+            await cache.putDurable('log-1', undefined, { players: [{}], axibridgeParseKey: 'K', native: { axilog: {} } });
+            expect((await cache.durableEntries()).get('log-1')).toEqual({ parseKey: 'K', hasAxilog: true });
+            expect(store.get(MANIFEST)['log-1']).toMatchObject({ parseKey: 'K', hasAxilog: true });
+        });
+
+        it('reports an unstamped entry with parseKey null', async () => {
+            await cache.putDurable('log-1', undefined, { players: [{}] });
+            expect((await cache.durableEntries()).get('log-1')).toEqual({ parseKey: null, hasAxilog: false });
+        });
+
+        it('omits entries whose last durable write failed', async () => {
+            const { set } = await import('idb-keyval');
+            (set as any).mockRejectedValueOnce(new Error('QuotaExceededError'));
+            await cache.putDurable('log-1', undefined, { players: [{}] });
+            expect((await cache.durableEntries()).has('log-1')).toBe(false);
+        });
+
+        it('treats schema-2 manifest entries as absent', async () => {
+            store.set(MANIFEST, { a: { schemaVersion: 2, storedAt: Date.now() } });
+            expect((await cache.durableEntries()).has('a')).toBe(false);
+        });
+
+        it('treats manifest entries from before the fields existed as parseKey null, no axilog', async () => {
+            store.set(MANIFEST, { a: { schemaVersion: DETAILS_CACHE_SCHEMA_VERSION, storedAt: Date.now() } });
+            expect((await cache.durableEntries()).get('a')).toEqual({ parseKey: null, hasAxilog: false });
         });
     });
 
