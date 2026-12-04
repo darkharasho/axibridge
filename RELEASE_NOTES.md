@@ -1,5 +1,12 @@
 # Release Notes
 
+Version v3.28.0 — December 4, 2026
+
+## Exact hand-revive credit
+- Hand revives now go to the player who was actually channelling on the downed player, read from the revive channels axilog reports. Before, anyone channelling nearby when someone stood up could get the credit.
+- When several players revive the same person, the one who channelled longest gets the revive and the others get assists.
+- Logs recorded before arcdps's May 2026 change don't have channel targets, so they keep the old attribution.
+
 Version v3.27.0 — December 4, 2026
 
 ## axidps's own log folder
