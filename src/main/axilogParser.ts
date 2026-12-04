@@ -17,6 +17,7 @@
 
 import type { ParserSettings } from './parserSettings';
 import { parseDetailsWithNative, type AxilogDetailsBinding } from './axilogDetailsParse';
+import { pairedAxlogPath } from './axlogPair';
 import { parseOffThread, ParsePoolShutDown, ParseWorkerUnavailable, shutdownParseWorker } from './axilogParseHost';
 import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
 import { withVariantLabel } from '@axiapps/bridge-metrics';
@@ -459,16 +460,34 @@ export class AxilogManager {
         // they stop the window presenting frames and freeze the entire app.
         // `parseOffThread` rejects with ParseWorkerUnavailable when the worker
         // could not be used, and only then do we parse here instead.
+        const parseAt = async (target: string): Promise<any> => {
+            try {
+                if (!this.useWorker) throw new ParseWorkerUnavailable('binding was injected');
+                const parsed = await parseOffThread(target, options);
+                this.reportParseErrors(logId, parsed);
+                return parsed.details;
+            } catch (err) {
+                // Quitting: reject rather than parse synchronously while the app closes.
+                if (err instanceof ParsePoolShutDown || !(err instanceof ParseWorkerUnavailable)) throw err;
+                return this.parseInProcess(binding, target, logId, options);
+            }
+        };
+        // An axidps fight has a paired `.axlog` holding its stored results, so
+        // parse that instead. A real failure there falls back to the `.zevtc`;
+        // a ParsePoolShutDown never does (quitting must not start a second parse).
+        const axlogPath = pairedAxlogPath(logPath);
         let details: any;
-        try {
-            if (!this.useWorker) throw new ParseWorkerUnavailable('binding was injected');
-            const parsed = await parseOffThread(logPath, options);
-            details = parsed.details;
-            this.reportParseErrors(logId, parsed);
-        } catch (err) {
-            // Quitting: reject rather than parse synchronously while the app closes.
-            if (err instanceof ParsePoolShutDown || !(err instanceof ParseWorkerUnavailable)) throw err;
-            details = this.parseInProcess(binding, logPath, logId, options);
+        if (axlogPath) {
+            try {
+                details = await parseAt(axlogPath);
+            } catch (err) {
+                if (err instanceof ParsePoolShutDown) throw err;
+                const message = err instanceof Error ? err.message : String(err);
+                this.parseProgressCallback?.(`[axilog] .axlog parse failed for ${logId}, parsed the .zevtc instead: ${message}\n`);
+                details = await parseAt(logPath);
+            }
+        } else {
+            details = await parseAt(logPath);
         }
         // After the carry-set: the shims project native encounter facts onto
         // the legacy EI field names, so they need `details.native` in place.

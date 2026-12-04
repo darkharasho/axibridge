@@ -1,3 +1,6 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 const { ParseWorkerUnavailable, ParsePoolShutDown, parseOffThread } = vi.hoisted(() => ({
@@ -34,5 +37,20 @@ describe('AxilogManager.parseLog during shutdown', () => {
         parseOffThread.mockRejectedValueOnce(new ParseWorkerUnavailable('crash'));
         await m.parseLog('/x.zevtc', 'x');
         expect(m.parseInProcess).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not parse the zevtc after the axlog attempt hits a shut-down pool', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axlog-quit-'));
+        const zevtc = path.join(dir, '20261118-200601_axidps.zevtc');
+        fs.writeFileSync(zevtc, '');
+        fs.writeFileSync(path.join(dir, '20261118-200601.axlog'), '');
+        parseOffThread.mockClear();
+        const m = make();
+        parseOffThread.mockRejectedValueOnce(new ParsePoolShutDown('quit'));
+        await expect(m.parseLog(zevtc, 'x')).rejects.toBeInstanceOf(ParsePoolShutDown);
+        expect(parseOffThread).toHaveBeenCalledTimes(1);
+        expect(parseOffThread.mock.calls[0][0]).toBe(path.join(dir, '20261118-200601.axlog'));
+        expect(m.parseInProcess).not.toHaveBeenCalled();
+        fs.rmSync(dir, { recursive: true, force: true });
     });
 });
