@@ -37,3 +37,10 @@ export const stateFor = (log: any) => {
     solo.ingestLog(log);
     return structuredClone(solo.exportFrameState());
 };
+
+/** The encoded (published sidecar) frame of one log. */
+export const soloFrame = (log: any) => {
+    const solo = new IncrementalAggregator();
+    solo.ingestLog(log);
+    return solo.exportFrame();
+};

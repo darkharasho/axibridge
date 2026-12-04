@@ -48,6 +48,7 @@ import { createControlTimelineAccumulator, ingestLogControlTimeline, extractCont
 import { createRotationTimelineAccumulator, ingestLogRotationTimeline, extractRotationTimelineFrame, mergeRotationTimelineFrame, finalizeRotationTimeline } from './computeRotationTimeline';
 
 import { encodeState, decodeState } from './slice/stateCodec';
+import { patchFrameLogFields, pickFrameLinkSeed, type FrameLinkSeed } from './slice/frameLogFields';
 import { applyLabel, buildFrameLabelSeed, resolveFrameFightLabels, type FrameLabelSeed } from './slice/frameLabels';
 import type { SliceFrame, FrameState } from './slice/sliceTypes';
 
@@ -741,6 +742,7 @@ export class IncrementalAggregator {
      * this pins nothing large in memory and adds no measurable ingest cost.
      */
     private frameLabelSeed: FrameLabelSeed | null = null;
+    private frameLinkSeed: FrameLinkSeed | null = null;
     private replayPayloads: ReplayFightPayload[] = [];
 
     constructor(options: IncrementalAggregatorOptions = {}) {
@@ -800,6 +802,7 @@ export class IncrementalAggregator {
         this.logCount++;
 
         this.frameLabelSeed = buildFrameLabelSeed(log);
+        this.frameLinkSeed = pickFrameLinkSeed(log?.details);
 
         const hasDetail = this.hasDetailedRoster(log);
 
@@ -1093,6 +1096,7 @@ export class IncrementalAggregator {
             logCount: this.logCount,
             validLogCount: this.validLogCount,
             labelSeed: this.frameLabelSeed,
+            linkSeed: this.frameLinkSeed,
             logMetas: this.logMetas,
             timelineEntries: this.timelineEntries,
             fightBreakdowns: this.fightBreakdowns,
@@ -1129,13 +1133,16 @@ export class IncrementalAggregator {
 
     /**
      * Merge an already-decoded frame state. Mutates `state`; pass a fresh copy.
-     * `opts.log` is reserved for log-field patching.
+     * With `opts.log`, the frame's log-level fields (id, names, share links) are
+     * re-read from that current record; without it the frame's own are kept.
      */
     mergeFrameState(state: FrameState, opts?: { log?: any }): void {
-        void opts;
         if (this.options.precomputedStats) {
             throw new Error('mergeFrame is not supported on a precomputed-stats aggregator');
         }
+        // Before ANY write to `this`: a filePath mismatch throws here and must
+        // leave the aggregator exactly as it was.
+        if (opts?.log) patchFrameLogFields(state, opts.log);
         const frame: any = state;
         const index = this.logCount;
         this.logCount += 1;

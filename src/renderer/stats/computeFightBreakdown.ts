@@ -44,6 +44,16 @@ const resolveDpsReportUrl = (details: any, log: any, primary: string): string =>
     return url && url !== primary ? url : '';
 };
 
+/**
+ * Both link columns of a fight row. Reads only `details.{shareUrl,permalink,uploadLinks}`
+ * and the log's own `shareUrl`/`permalink`, so a frame can re-resolve it at merge
+ * time from a small seed instead of the full details object.
+ */
+export const resolveFightLinks = (details: any, log: any): { permalink: string; dpsReportUrl: string } => {
+    const permalink = resolvePermalink(details, log);
+    return { permalink, dpsReportUrl: resolveDpsReportUrl(details, log, permalink) };
+};
+
 const resolveFightDurationLabel = (details: any, log: any): string => {
     // Native first, compared against null rather than truthiness: a real 0-ms
     // encounter must not fall through to the EI value or to the placeholder.
@@ -146,14 +156,14 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
         avgPosition: computeFightAvgPosition(details),
     });
 
-    const permalink = resolvePermalink(details, log);
+    const { permalink, dpsReportUrl } = resolveFightLinks(details, log);
 
     return {
         id: log.filePath || `fight-${fightIndex}`,
         label: log.encounterName || `Fight ${fightIndex + 1}`,
         fullLabel,
         permalink,
-        dpsReportUrl: resolveDpsReportUrl(details, log, permalink),
+        dpsReportUrl,
         timestamp,
         mapName,
         duration: resolveFightDurationLabel(details, log),
