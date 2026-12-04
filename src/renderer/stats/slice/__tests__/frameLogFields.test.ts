@@ -51,4 +51,27 @@ describe('frame log-field patching', () => {
         expect(() => withOne.mergeFrameState(stateFor(built[0]), { log: bad })).toThrow(/different filePath/);
         expect(withOne.finalize()).toEqual(reference.finalize());
     });
+
+    it('re-resolves links from the frame linkSeed when the current record has none', () => {
+        const linked = (l: any) => ({
+            ...l,
+            details: { ...l.details, shareUrl: 'https://share.example/d', permalink: 'https://dps.report/d', uploadLinks: ['https://dps.report/u'] },
+        });
+        const builtL = built.map(linked);
+        const currentL = current.map((c) => ({ ...linked(c), permalink: '', shareUrl: undefined }));
+        const agg = new IncrementalAggregator();
+        builtL.forEach((b, i) => agg.mergeFrameState(stateFor(b), { log: currentL[i] }));
+        const merged = agg.finalize().stats;
+        expect(comparable(merged)).toEqual(comparable(computeStatsSync({ logs: currentL }).stats));
+        expect(merged.fightBreakdown.map((f: any) => f.permalink)).toEqual(currentL.map(() => 'https://share.example/d'));
+        expect(merged.fightBreakdown.map((f: any) => f.dpsReportUrl)).toEqual(currentL.map(() => 'https://dps.report/d'));
+    });
+
+    it('rejects a frame without linkSeed, leaving the aggregator untouched', () => {
+        const state: any = stateFor(built[0]);
+        delete state.linkSeed;
+        const agg = new IncrementalAggregator();
+        expect(() => agg.mergeFrameState(state, { log: current[0] })).toThrow(/linkSeed/);
+        expect(agg.finalize()).toEqual(new IncrementalAggregator().finalize());
+    });
 });

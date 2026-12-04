@@ -31,6 +31,9 @@ export function patchFrameLogFields(state: any, log: any): void {
     if (!seed || typeof seed !== 'object') {
         throw new Error('patchFrameLogFields: frame carries no labelSeed');
     }
+    if (!state.linkSeed || typeof state.linkSeed !== 'object') {
+        throw new Error('patchFrameLogFields: frame carries no linkSeed');
+    }
     if (String(log?.filePath || '') !== seed.filePath) {
         throw new Error('frame was built for a different filePath');
     }
