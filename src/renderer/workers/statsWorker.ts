@@ -243,8 +243,11 @@ const handleFrame = (data: any, state: any) => {
             aggregator.mergeFrameState(state, { log: data.log });
             merged = true;
         } catch (err) {
-            // mergeFrameState throws before writing to the aggregator, so a
-            // failed merge is a plain miss: the log is re-sent as a full log.
+            // Most bad frames throw before mergeFrameState writes anything (the
+            // filePath and personalDamageModKeys checks), but a late throw can
+            // leave the aggregator half-merged. The hook invalidates the stream
+            // token on frameMiss, so no result from this aggregator is shown,
+            // and the restream starts with a reset.
             console.error('[StatsWorker] mergeFrameState threw, treating as a miss:', err);
         }
     }
@@ -294,7 +297,16 @@ const handleReplay = (data: any) => {
     // replayEnd
     replayRequests.delete(data.requestId);
     failedReplayRequests.delete(data.requestId);
-    const replayFights = buildReplayFights(request.entries, { precisePositions: request.preciseReplay });
+    let replayFights;
+    try {
+        replayFights = buildReplayFights(request.entries, { precisePositions: request.preciseReplay });
+    } catch (err) {
+        // Answer the request: on the queued path drainQueue would swallow the
+        // throw, and the caller would wait for a reply forever.
+        console.error('[StatsWorker] buildReplayFights threw:', err);
+        postReplayFailure(request.token, data.requestId, err instanceof Error ? err.message : String(err));
+        return;
+    }
     (self as any).postMessage({
         type: 'replay',
         token: request.token,
@@ -335,10 +347,10 @@ const drainQueue = async () => {
 
 self.onmessage = (event: MessageEvent) => {
     const data = event.data;
-    if (data?.type === 'forget') {
-        handleMessage(data, null);
-        return;
-    }
+    // Keyed payloads are stored on receipt; handleMessage stores them again when
+    // the message drains. A `forget` is NOT applied on receipt while messages
+    // are queued: a queued `ref` log posted before it must still find its
+    // payload, so `forget` keeps FIFO order like every other message.
     if (data?.type === 'log' && typeof data.key === 'string' && data.payload !== undefined) {
         payloadStore.set(data.key, data.payload);
     }
@@ -484,11 +496,14 @@ function handleMessage(data: any, frameState: any) {
         }
         if (data.frameBuild && isFrameEligibleLog(payload)) {
             const snapshot = aggregator.ingestLogViaFrame(payload);
+            // Count the merged log first, so a throw while keying the cache
+            // write can't leave it merged but uncounted.
+            recordIngested(payload);
             writeFrameOnce(payload, data.frameBuild, snapshot);
         } else {
             aggregator.ingestLog(payload);
+            recordIngested(payload);
         }
-        recordIngested(payload);
         return;
     }
     if (data?.type === 'flush') {

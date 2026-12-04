@@ -39,6 +39,19 @@ describe('unencoded frame state', () => {
         expect(comparable(session.finalize().stats)).toEqual(comparable(reference.finalize().stats));
     });
 
+    it('a frame whose personalDamageModKeys is not a Set throws before touching the aggregator', () => {
+        const agg = new IncrementalAggregator();
+        agg.mergeFrameState(stateFor(LOGS[0]));
+        const before = comparable(agg.finalize().stats);
+
+        const target = new IncrementalAggregator();
+        target.mergeFrameState(stateFor(LOGS[0]));
+        const bad: any = stateFor(LOGS[1]);
+        bad.personalDamageModKeys = [...bad.personalDamageModKeys];
+        expect(() => target.mergeFrameState(bad)).toThrow(/personalDamageModKeys is not a Set/);
+        expect(comparable(target.finalize().stats)).toEqual(before);
+    });
+
     it('mergeFrame of an encoded frame still equals ingest', () => {
         const agg = new IncrementalAggregator();
         LOGS.forEach((log) => {

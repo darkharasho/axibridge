@@ -1181,10 +1181,18 @@ export class IncrementalAggregator {
         if (this.options.precomputedStats) {
             throw new Error('mergeFrame is not supported on a precomputed-stats aggregator');
         }
-        // Before ANY write to `this`: a filePath mismatch throws here and must
-        // leave the aggregator exactly as it was.
+        // Before ANY write to `this`: a filePath mismatch or a frame that lost
+        // its Set encoding throws here and must leave the aggregator exactly as
+        // it was.
         if (opts?.log) patchFrameLogFields(state, opts.log);
         const frame: any = state;
+        if (frame.personalDamageModKeys !== undefined && !(frame.personalDamageModKeys instanceof Set)) {
+            // decodeState turns a `__set` payload back into a real Set. Anything
+            // else here means the frame lost its Map/Set encoding somewhere —
+            // most likely a raw `JSON.stringify` that skipped `encodeState` —
+            // and every Set- and Map-shaped section is silently `{}`. Fail loudly.
+            throw new Error('mergeFrame: personalDamageModKeys is not a Set; the frame was not encoded with encodeState');
+        }
         const index = this.logCount;
         this.logCount += 1;
         const labels = resolveFrameFightLabels(frame.labelSeed, index);
@@ -1223,13 +1231,6 @@ export class IncrementalAggregator {
         Object.entries(frame.mergedDamageModMap || {}).forEach(([key, value]) => {
             if (!this.mergedDamageModMap[key]) this.mergedDamageModMap[key] = value as any;
         });
-        if (frame.personalDamageModKeys !== undefined && !(frame.personalDamageModKeys instanceof Set)) {
-            // decodeState turns a `__set` payload back into a real Set. Anything
-            // else here means the frame lost its Map/Set encoding somewhere —
-            // most likely a raw `JSON.stringify` that skipped `encodeState` —
-            // and every Set- and Map-shaped section is silently `{}`. Fail loudly.
-            throw new Error('mergeFrame: personalDamageModKeys is not a Set; the frame was not encoded with encodeState');
-        }
         (frame.personalDamageModKeys as Set<string> | undefined)?.forEach((key: string) => this.personalDamageModKeys.add(key));
         Object.entries(frame.mapCounts || {}).forEach(([name, count]) => {
             this.mapCounts[name] = (this.mapCounts[name] || 0) + Number(count || 0);

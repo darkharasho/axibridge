@@ -31,12 +31,17 @@ const store = vi.hoisted(() => ({
     entries: new Map<string, { detailsKey: string; keyMaterial: string; state: any }>(),
     read: null as null | ((idbKey: string, keyMaterial: string) => Promise<any>),
     write: null as null | ((detailsKey: string, keyMaterial: string, state: any) => Promise<boolean>),
+    keyThrows: false,
 }));
 
 vi.mock('../../cache/FrameStore', async () => {
     const actual = await vi.importActual<any>('../../cache/FrameStore');
     return {
         ...actual,
+        frameIdbKey: (detailsKey: string, keyMaterial: string) => {
+            if (store.keyThrows) throw new Error('key failure');
+            return actual.frameIdbKey(detailsKey, keyMaterial);
+        },
         readFrame: (idbKey: string, keyMaterial: string) => store.read!(idbKey, keyMaterial),
         writeFrame: (detailsKey: string, keyMaterial: string, state: any) => store.write!(detailsKey, keyMaterial, state),
     };
@@ -78,6 +83,7 @@ const sendBuildSession = (send: (d: any) => void, token: number, logs: any[]) =>
 
 beforeEach(() => {
     store.entries.clear();
+    store.keyThrows = false;
     store.read = async (idbKey, keyMaterial) => {
         const entry = store.entries.get(idbKey);
         return entry && entry.keyMaterial === keyMaterial ? structuredClone(entry.state) : null;
@@ -218,6 +224,92 @@ describe('statsWorker frames', () => {
         await vi.waitFor(() => expect(lastResult().token).toBe(2));
         expect(lastResult().logCount).toBe(1);
         expect(lastResult().diagnostics.framesMerged).toBe(1);
+    });
+
+    it('a forget sent while a ref log is queued applies after the log, in order', async () => {
+        const { send, lastResult, posted } = await bootWorker();
+        sendBuildSession(send, 1, [LOGS3[0]]);
+        await vi.waitFor(() => expect(store.entries.size).toBe(1));
+        const [idbKey, entry] = [...store.entries][0];
+
+        let release: () => void = () => {};
+        const gate = new Promise<void>((r) => { release = r; });
+        const realRead = store.read!;
+        store.read = async (k, m) => { await gate; return realRead(k, m); };
+
+        // LOGS3[1]'s payload was stored by an earlier pass; this pass sends a ref.
+        const refKey = LOGS3[1].filePath;
+        send({ type: 'log', token: 1, key: refKey, payload: streamPayload(LOGS3[1]) });
+        send({ type: 'reset', token: 2, totalLogs: 2 });
+        send({ type: 'settings', token: 2, payload: {} });
+        send({ type: 'frame', token: 2, key: 'k', idbKey, keyMaterial: entry.keyMaterial, log: withoutDetails(LOGS3[0]) });
+        send({ type: 'log', token: 2, ref: refKey });
+        send({ type: 'forget', keys: [refKey] });
+        send({ type: 'flush', token: 2 });
+        // A later ref to the forgotten key must miss: forget still applied.
+        send({ type: 'replayStart', token: 2, requestId: 11, preciseReplay: false });
+        send({ type: 'replayLog', token: 2, requestId: 11, index: 0, ref: refKey });
+        send({ type: 'replayEnd', token: 2, requestId: 11 });
+        release();
+        await vi.waitFor(() => expect(lastResult().token).toBe(2));
+        expect(lastResult().logCount).toBe(2);
+        expect(lastResult().diagnostics.framesMerged).toBe(1);
+        expect(lastResult().diagnostics.droppedLogMessages).toBe(0);
+        expect(actualStats(lastResult().result.stats)).toEqual(expectedStats([LOGS3[0], LOGS3[1]]));
+        expect(posted.find((m) => m.type === 'replay' && m.requestId === 11))
+            .toEqual({ type: 'replay', token: 2, requestId: 11, error: expect.any(String) });
+    });
+
+    it('a throw while keying the frame write still counts the merged log', async () => {
+        const { send, lastResult } = await bootWorker();
+        sendBuildSession(send, 1, [LOGS3[0]]);
+        await vi.waitFor(() => expect(store.entries.size).toBe(1));
+        const [idbKey, entry] = [...store.entries][0];
+
+        let release: () => void = () => {};
+        const gate = new Promise<void>((r) => { release = r; });
+        const realRead = store.read!;
+        store.read = async (k, m) => { await gate; return realRead(k, m); };
+
+        send({ type: 'reset', token: 2, totalLogs: 2 });
+        send({ type: 'settings', token: 2, payload: {} });
+        send({ type: 'frame', token: 2, key: 'k', idbKey, keyMaterial: entry.keyMaterial, log: withoutDetails(LOGS3[0]) });
+        send({
+            type: 'log', token: 2, key: LOGS3[1].filePath, payload: streamPayload(LOGS3[1]),
+            frameBuild: { ...APP, detailsKey: String(LOGS3[1].id) },
+        });
+        send({ type: 'flush', token: 2 });
+        store.keyThrows = true;
+        release();
+        await vi.waitFor(() => expect(lastResult().token).toBe(2));
+        expect(lastResult().logCount).toBe(2);
+        expect(actualStats(lastResult().result.stats)).toEqual(expectedStats([LOGS3[0], LOGS3[1]]));
+    });
+
+    it('a buildReplayFights throw at a queued replayEnd replies with a failure', async () => {
+        const { send, posted } = await bootWorker();
+        sendBuildSession(send, 1, [LOGS3[0]]);
+        await vi.waitFor(() => expect(store.entries.size).toBe(1));
+        const [idbKey, entry] = [...store.entries][0];
+
+        let release: () => void = () => {};
+        const gate = new Promise<void>((r) => { release = r; });
+        const realRead = store.read!;
+        store.read = async (k, m) => { await gate; return realRead(k, m); };
+
+        send({ type: 'reset', token: 2, totalLogs: 1 });
+        send({ type: 'settings', token: 2, payload: {} });
+        send({ type: 'frame', token: 2, key: 'k', idbKey, keyMaterial: entry.keyMaterial, log: withoutDetails(LOGS3[0]) });
+        send({ type: 'replayStart', token: 2, requestId: 12, preciseReplay: false });
+        // A payload whose getter throws makes buildReplayFights throw.
+        const poisoned = { ...streamPayload(LOGS3[0]) };
+        Object.defineProperty(poisoned, 'details', { enumerable: true, get() { throw new Error('boom'); } });
+        send({ type: 'replayLog', token: 2, requestId: 12, index: 0, payload: poisoned });
+        send({ type: 'replayEnd', token: 2, requestId: 12 });
+        release();
+        await vi.waitFor(() => expect(posted.some((m) => m.type === 'replay' && m.requestId === 12)).toBe(true));
+        expect(posted.filter((m) => m.type === 'replay' && m.requestId === 12))
+            .toEqual([{ type: 'replay', token: 2, requestId: 12, error: expect.any(String) }]);
     });
 
     it('lazy replay request returns the ingest replay and a key matching the result', async () => {
