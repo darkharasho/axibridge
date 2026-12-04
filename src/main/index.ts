@@ -105,6 +105,9 @@ import { getSkillNameCache, initSkillNameCache } from './skillNameCache';
 import { removeEliteInsights } from './eliteInsightsRemoval';
 import { DEFAULT_PARSER_SETTINGS, PARSER_SETTINGS_STORE_KEY, resolveParserSettings, type ParserSettings } from './parserSettings';
 import { parseCliFlags } from './cliFlags';
+import { createConcurrencyLimiter } from './concurrencyLimiter';
+import { parsePoolSize } from './axilogParseHost';
+import { BULK_PROCESS_CONCURRENCY } from '../shared/constants';
 import { createBootTimeline } from './bootTimeline';
 
 const cliFlags = parseCliFlags(process.argv);
@@ -432,32 +435,19 @@ const getKnownFileHash = (filePath: string): string | null => {
 };
 
 // ─── Local Parse Queue ──────────────────────────────────────────────────────
-// Serialises local parses so only one dotnet process (EI) / native parse
-// (axilog) runs at a time.
-let eiParseQueue: { logPath: string; logId: string; resolve: (json: any) => void; reject: (err: any) => void }[] = [];
-let eiParseActive = false;
+// Lets up to N local parses (EI dotnet process / native axilog) run at once;
+// N comes from parseConcurrency.ts via the parse pool size.
+const parseLimiter = createConcurrencyLimiter(parsePoolSize());
+console.log(`[Main] Parse concurrency: ${parsePoolSize()}`);
 
-async function processEiQueue() {
-    if (eiParseActive || eiParseQueue.length === 0) return;
-    eiParseActive = true;
-    const task = eiParseQueue.shift()!;
-    try {
-        const parser = getActiveParser();
-        if (!parser) throw new Error('No local parser is available');
-        const json = await parser.parseLog(task.logPath, task.logId);
-        task.resolve(json);
-    } catch (err) {
-        task.reject(err);
-    } finally {
-        eiParseActive = false;
-        processEiQueue();
-    }
-}
+// Discord posts and share links keep a width of BULK_PROCESS_CONCURRENCY.
+const outboundLimiter = createConcurrencyLimiter(BULK_PROCESS_CONCURRENCY);
 
 function queueEiParse(logPath: string, logId: string): Promise<any> {
-    return new Promise((resolve, reject) => {
-        eiParseQueue.push({ logPath, logId, resolve, reject });
-        processEiQueue();
+    return parseLimiter.run(async () => {
+        const parser = getActiveParser();
+        if (!parser) throw new Error('No local parser is available');
+        return parser.parseLog(logPath, logId);
     });
 }
 
@@ -923,7 +913,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                 });
             }
 
-            const shareLink = await mintShareLink(prunedDetails, filePath);
+            const shareLink = await outboundLimiter.run(() => mintShareLink(prunedDetails, filePath));
 
             // Discord notifications — must happen before upload-complete to match
             // the dps.report ordering (discord → upload-complete), otherwise the
@@ -980,8 +970,10 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                                 }
                             }
                         }
-                        const mapSlicePng = await mapSliceFor(prunedDetails, prunedDetails?.fightName ?? '');
-                        const sendResults = await discord?.sendLog({ ...syntheticResult, ...shareLink, filePath, mode: 'embed', splitEnemiesByTeam, mapSlicePng }, prunedDetails);
+                        const sendResults = await outboundLimiter.run(async () => {
+                            const mapSlicePng = await mapSliceFor(prunedDetails, prunedDetails?.fightName ?? '');
+                            return discord?.sendLog({ ...syntheticResult, ...shareLink, filePath, mode: 'embed', splitEnemiesByTeam, mapSlicePng }, prunedDetails);
+                        });
                         handleDiscordSendResults(sendResults);
                     }
                 } catch (discordError: any) {
@@ -1119,7 +1111,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
         // A cache hit reaches here with perfectly good details and no link of
         // its own, so it mints one too — that is what heals a re-added log
         // instead of leaving it stuck on a dps.report permalink.
-        const shareLink = await mintShareLink(prunedDetails, filePath);
+        const shareLink = await outboundLimiter.run(() => mintShareLink(prunedDetails, filePath));
 
         const shouldSendDiscord = resolveShouldSendDiscord();
 
@@ -1161,8 +1153,10 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                     }
                     // `prunedDetails` is null when the local parse failed, which
                     // posts the link-only embed rather than nothing at all.
-                    const mapSlicePng = await mapSliceFor(prunedDetails, prunedDetails?.fightName ?? '');
-                    const sendResults = await discord?.sendLog({ ...result, ...shareLink, filePath, mode: 'embed', splitEnemiesByTeam, mapSlicePng }, prunedDetails);
+                    const sendResults = await outboundLimiter.run(async () => {
+                        const mapSlicePng = await mapSliceFor(prunedDetails, prunedDetails?.fightName ?? '');
+                        return discord?.sendLog({ ...result, ...shareLink, filePath, mode: 'embed', splitEnemiesByTeam, mapSlicePng }, prunedDetails);
+                    });
                     handleDiscordSendResults(sendResults);
                 }
             } catch (discordError: any) {
