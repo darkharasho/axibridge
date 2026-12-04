@@ -1,5 +1,14 @@
 # Release Notes
 
+Version v3.27.0 — December 4, 2026
+
+## axidps's own log folder
+- AxiBridge now also watches axidps's log folder, `Documents\Guild Wars 2\axidps\logs`, so fights from axidps 1.2.0-rc.4 and later are picked up without changing your settings.
+- Each fight is counted once, even when both arcdps and axidps saved a log of it. AxiBridge uses axidps's copy, which loads faster.
+
+## Commander from the squad roster
+- When nobody in a fight has the commander tag, AxiBridge now names the squad member who held the commander role longest, read from the squad roster axidps 1.2.0-rc.4 and later save with each fight. A tagged commander still wins, and logs without a roster work as before.
+
 Version v3.26.0 — December 4, 2026
 
 ## Faster imports
