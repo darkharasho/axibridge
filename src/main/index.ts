@@ -10,6 +10,9 @@ import { asAxiTheme, axiThemeFromLegacyGlass } from '../shared/webThemes';
 import { buildFightLabelV2, computeFightAvgPosition } from '../shared/mapUtils';
 import { DEFAULT_DISRUPTION_METHOD, DisruptionMethod } from '../shared/metricsSettings';
 import { LogWatcher } from './watcher'
+import { axidpsLogFolders } from './axidpsFolders'
+import { readFightIdentity } from './fightIdentity'
+import { FightDedupe, duplicateRowUpdate, liveGraceMs } from './fightDedupe'
 import { Uploader, UploadResult } from './uploader'
 import { shareLog } from './shareService'
 import { waitForPermalink } from './permalinkWait'
@@ -314,6 +317,13 @@ let win: BrowserWindow | null
 let tray: Tray | null = null
 let isQuitting = false
 let watcher: LogWatcher | null = null
+/** Watchers on axidps's own log folders, next to `watcher` on `logDirectory`. */
+let axidpsWatchers: LogWatcher[] = []
+/** Bumped when `startLogWatching` gets a different log folder; a grace-delayed log from an older generation is dropped. */
+let watchGeneration = 0
+let watchedLogDirectory: string | null = null
+let axidpsRecheckTimer: ReturnType<typeof setInterval> | null = null
+const AXIDPS_RECHECK_MS = 60_000
 let uploader: Uploader | null = null
 let discord: DiscordNotifier | null = null
 let axilogManager: AxilogManager | null = null
@@ -391,6 +401,8 @@ let autoUpdateRetryAttempts = 0;
 let autoUpdateRetryTimer: NodeJS.Timeout | null = null;
 let resolvedRetryCount = 0;
 const activeUploads = new Set<string>();
+/** Counts a fight once when both arcdps and axidps saved a log of it. */
+const fightDedupe = new FightDedupe();
 
 /**
  * Latest slim log list pushed by the renderer, held in memory so it can outlive
@@ -704,7 +716,34 @@ const mintShareLink = async (
 // The body of `processLogFile`. Split out so the `activeUploads` entry can be
 // released in a single `finally` below, no matter which of the many paths
 // through here returns or throws.
-const runLogFile = async (filePath: string, fileId: string, options?: { retry?: boolean }) => {
+type ProcessLogOptions = {
+    retry?: boolean;
+    /** Detected by a folder watcher: the renderer has no row for it yet. */
+    live?: boolean;
+};
+
+/**
+ * Whether `filePath` is the other logger's copy of a fight already claimed
+ * this session (see `FightDedupe`). A duplicate is skipped before the hash,
+ * cache, parse, upload and Discord post; a row the renderer already shows for
+ * it is finished so it never sits pending.
+ */
+const skipDuplicateFight = async (filePath: string, options?: ProcessLogOptions): Promise<boolean> => {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext !== '.evtc' && ext !== '.zevtc') return false;
+    const identity = await readFightIdentity(filePath);
+    if (!identity) return false;
+    const { duplicateOf } = fightDedupe.claim(filePath, identity);
+    if (!duplicateOf) return false;
+    console.log(`[Dedupe] ${filePath} is the same fight as ${duplicateOf}, skipped`);
+    markUploadRetryResolved(filePath);
+    const rowUpdate = duplicateRowUpdate(filePath, duplicateOf, { rowShown: !options?.live });
+    if (rowUpdate) win?.webContents.send('upload-complete', rowUpdate);
+    return true;
+};
+
+/** Resolves true when the log was handled, false when its run failed (so its fight claim must be released). */
+const runLogFile = async (filePath: string, fileId: string, options?: ProcessLogOptions): Promise<boolean> => {
 
     const ext = path.extname(filePath).toLowerCase();
     if (ext === '.json') {
@@ -766,9 +805,12 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                 status: 'error',
                 error: jsonError?.message || 'Failed to read local JSON file'
             });
+            return false;
         }
-        return;
+        return true;
     }
+
+    if (await skipDuplicateFight(filePath, options)) return true;
 
     if (options?.retry) {
         markUploadRetrying(filePath);
@@ -1021,7 +1063,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                 console.warn(`[Main] dps.report permalink resolution failed for ${filePath}:`, err?.message || err);
             });
 
-            return;
+            return true;
         } catch (eiError: any) {
             // No parse fallback exists any more — dps.report's JSON carries no
             // Axilog data. Fall through only to resolve the permalink and post
@@ -1091,7 +1133,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
             markUploadRetryFailure(filePath, result?.error || 'Unknown upload error', result?.statusCode);
             win?.webContents.send('upload-complete', { ...result, filePath, status: 'error' });
             console.log(`[Main] upload-complete error: ${filePath} msg=${result?.error || 'unknown'}`);
-            return;
+            return false;
         }
 
         if (cached?.entry?.result) {
@@ -1179,7 +1221,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
                 error: `Local parse failed: ${localParseError}`
             });
             console.log(`[Main] upload-complete parse-failure: ${filePath} msg=${localParseError}`);
-            return;
+            return false;
         }
 
         const playerCount = Array.isArray(prunedDetails?.players) ? prunedDetails.players.length : undefined;
@@ -1222,6 +1264,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
             squadGuilds
         });
         console.log(`[Main] upload-complete${bulkUploadMode ? ' (bulk)' : ''}: ${filePath} players=${playerCount ?? 'n/a'}`);
+        return true;
     } catch (error: any) {
         console.error('[Main] Log processing failed:', error?.message || error);
         markUploadRetryFailure(filePath, error?.message || 'Unknown error during processing', error?.statusCode || error?.response?.status);
@@ -1232,6 +1275,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
             error: error?.message || 'Unknown error during processing'
         });
         console.log(`[Main] upload-complete exception: ${filePath} msg=${error?.message || error}`);
+        return false;
     }
 };
 
@@ -1243,7 +1287,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
 // step that can be slow), so the release belongs in one `finally` here rather
 // than being repeated at each of them, where it was previously missed on the
 // local-parse path.
-const processLogFile = async (filePath: string, options?: { retry?: boolean }) => {
+const processLogFile = async (filePath: string, options?: ProcessLogOptions) => {
     const fileId = path.basename(filePath);
     if (activeUploads.has(filePath)) {
         console.log(`[Main] processLogFile skipped (already active): ${filePath}`);
@@ -1251,9 +1295,13 @@ const processLogFile = async (filePath: string, options?: { retry?: boolean }) =
     }
     activeUploads.add(filePath);
     console.log(`[Main] processLogFile start: ${filePath}`);
+    let succeeded = false;
     try {
-        await runLogFile(filePath, fileId, options);
+        succeeded = await runLogFile(filePath, fileId, options);
     } finally {
+        // A failed run gives up its fight claim so a retry (or the other
+        // logger's copy of the fight) is not skipped as a duplicate.
+        if (!succeeded) fightDedupe.release(filePath);
         activeUploads.delete(filePath);
     }
 };
@@ -1456,6 +1504,75 @@ function createTray() {
     });
 }
 
+/**
+ * A folder watcher found a new log. While an axidps folder is watched, other
+ * loggers' logs wait `AXIDPS_GRACE_MS` first so axidps's copy of the same
+ * fight claims it and the later one is the skipped duplicate.
+ */
+const onLiveLogDetected = async (filePath: string) => {
+    const graceMs = liveGraceMs(filePath, axidpsWatchers.length > 0);
+    if (graceMs > 0) {
+        const generation = watchGeneration;
+        console.log(`[Dedupe] Waiting ${graceMs} ms for axidps's copy before ${filePath}`);
+        await new Promise((resolve) => setTimeout(resolve, graceMs));
+        if (generation !== watchGeneration) {
+            console.log(`[Dedupe] Watching restarted during the grace wait, dropping ${filePath}`);
+            return;
+        }
+        if (activeUploads.has(filePath)) return;
+    }
+    await processLogFile(filePath, { live: true });
+};
+
+/** Watch `logDirectory` plus axidps's own log folders (see `axidpsLogFolders`). */
+const startLogWatching = (logDirectory: string) => {
+    // Only a new log folder invalidates logs waiting out their grace period;
+    // a restart because axidps's folder appeared keeps them.
+    if (logDirectory !== watchedLogDirectory) {
+        watchGeneration += 1;
+        watchedLogDirectory = logDirectory;
+    }
+    if (axidpsRecheckTimer) {
+        clearInterval(axidpsRecheckTimer);
+        axidpsRecheckTimer = null;
+    }
+    watcher?.start(logDirectory);
+    for (const axidpsWatcher of axidpsWatchers) {
+        axidpsWatcher.stop();
+        axidpsWatcher.removeAllListeners();
+    }
+    axidpsWatchers = [];
+    if (!watcher) return;
+    let documentsDir: string | null = null;
+    try {
+        documentsDir = app.getPath('documents');
+    } catch (error: any) {
+        console.warn('[Main] No Documents folder for the axidps log folder:', error?.message || error);
+    }
+    const currentFolders = axidpsLogFolders(logDirectory, documentsDir);
+    for (const folder of currentFolders) {
+        const axidpsWatcher = new LogWatcher();
+        axidpsWatcher.on('log-detected', onLiveLogDetected);
+        axidpsWatcher.start(folder);
+        axidpsWatchers.push(axidpsWatcher);
+    }
+    // An axidps folder created after startup (first axidps run) is picked up
+    // by a cheap periodic existence check; watching only restarts on a change.
+    axidpsRecheckTimer = setInterval(() => {
+        let docs: string | null = null;
+        try {
+            docs = app.getPath('documents');
+        } catch {
+            docs = null;
+        }
+        const next = axidpsLogFolders(logDirectory, docs);
+        if (next.length === currentFolders.length && next.every((f, i) => f === currentFolders[i])) return;
+        console.log('[Main] axidps log folders changed, restarting log watching');
+        startLogWatching(logDirectory);
+    }, AXIDPS_RECHECK_MS);
+    axidpsRecheckTimer.unref?.();
+};
+
 let servicesInitialized = false;
 
 function initServices() {
@@ -1508,9 +1625,7 @@ function initServices() {
         uploader.setUserToken(dpsReportToken);
     }
 
-    watcher.on('log-detected', async (filePath: string) => {
-        await processLogFile(filePath);
-    });
+    watcher.on('log-detected', onLiveLogDetected);
 
 }
 
@@ -1972,7 +2087,7 @@ if (!gotTheLock) {
         const applySettings = (settings: { logDirectory?: string | null, discordWebhookUrl?: string | null, discordNotificationType?: 'embed', discordEnemySplitSettings?: { image?: boolean; embed?: boolean; tiled?: boolean }, discordSplitEnemiesByTeam?: boolean, webhooks?: any[], reportWebhooks?: any[], selectedWebhookId?: string | null, enabledWebhookIds?: string[], dpsReportToken?: string | null, dpsReportEnabled?: boolean, closeBehavior?: 'minimize' | 'quit', embedStatSettings?: any, mvpWeights?: any, mvpWeightProfiles?: any, statsViewSettings?: any, disruptionMethod?: DisruptionMethod, colorPalette?: string, axiTheme?: string, glass?: boolean, particlesEnabled?: boolean, githubRepoOwner?: string | null, githubRepoName?: string | null, githubBranch?: string | null, githubPagesBaseUrl?: string | null, githubToken?: string | null, githubLogoPath?: string | null, githubFavoriteRepos?: string[], githubSites?: unknown, walkthroughSeen?: boolean, allowLocalJson?: boolean, r2AccountId?: string | null, r2AccessKeyId?: string | null, r2SecretAccessKey?: string | null, r2BucketName?: string | null, r2PublicUrl?: string | null, r2PreciseReplay?: boolean, r2HostingEnabled?: boolean, r2SliceEnabled?: boolean, reportWebhookSelection?: string[], reportWebhookSeen?: string[] }) => {
             if (settings.logDirectory !== undefined) {
                 store.set('logDirectory', settings.logDirectory);
-                if (settings.logDirectory) watcher?.start(settings.logDirectory);
+                if (settings.logDirectory) startLogWatching(settings.logDirectory);
             }
             if (settings.discordWebhookUrl !== undefined) {
                 store.set('discordWebhookUrl', settings.discordWebhookUrl);
@@ -2184,7 +2299,7 @@ if (!gotTheLock) {
         registerUploadHandlers({
             store,
             getWindow: () => win,
-            getWatcher: () => watcher,
+            getWatcher: () => (watcher ? { start: startLogWatching } : null),
             processLogFile,
             bulkConcurrency: bulkProcessConcurrency(parsePoolSize()),
             setBulkUploadMode: (v) => { bulkUploadMode = v; },
