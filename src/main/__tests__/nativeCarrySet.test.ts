@@ -24,6 +24,7 @@ const report = () => ({
     coverage: { damage: 'present' },
     catalogs: { skills: { 1: 'x' }, buffs: { 2: 'y' }, minions: { 3: 'z' } },
     blocks: { replay: { tracks: [1, 2, 3] }, damage: { big: true } },
+    squad: { members: [], ready_checks: [] },
 });
 
 describe('buildNativeCarrySet', () => {
@@ -52,6 +53,29 @@ describe('buildNativeCarrySet', () => {
         // "ran, found nobody" must stay distinguishable from "never parsed".
         const out = buildNativeCarrySet({ ...report(), entities: [] })!;
         expect(out.entities).toEqual([]);
+    });
+});
+
+describe('carry-set — squad (roster roles)', () => {
+    const squad = {
+        members: [{
+            account: 'Lead.1234', character: 'Lead Char', entity: 0,
+            spans: [{ start_ms: 0, end_ms: 1000 }],
+            subgroups: [{ subgroup: 1, start_ms: 0, end_ms: 1000 }],
+            roles: [{ role: 'commander', start_ms: 0, end_ms: 1000 }],
+            ready: [],
+        }],
+        ready_checks: [],
+    };
+
+    it('carries the top-level squad block the commander fallback reads', () => {
+        const out = buildNativeCarrySet({ axilog: { schema: '1.0' }, squad }) as any;
+        expect(out.squad).toEqual(squad);
+    });
+
+    it('omits squad when axilog omitted it (no SQAD section)', () => {
+        const out = buildNativeCarrySet({ axilog: { schema: '1.0' } }) as any;
+        expect('squad' in out).toBe(false);
     });
 });
 

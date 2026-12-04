@@ -28,7 +28,8 @@ describe('CARRIED_BLOCK_PATHS', () => {
     it('is every carried path under blocks, and only those', () => {
         expect(CARRIED_BLOCK_PATHS).toEqual(CARRIED_PATHS.filter((p) => p.split('.')[0] === 'blocks'));
         // Everything else is an envelope key `parse` keeps whatever `blocks` says.
-        const envelope = ['axilog', 'encounter', 'entities', 'catalogs', 'coverage', 'warnings'];
+        // `squad` joined axilog's always-kept keys in 1.21.0.
+        const envelope = ['axilog', 'encounter', 'entities', 'catalogs', 'coverage', 'warnings', 'squad'];
         for (const path of CARRIED_PATHS.filter((p) => !p.startsWith('blocks.'))) {
             expect(envelope).toContain(path.split('.')[0]);
         }

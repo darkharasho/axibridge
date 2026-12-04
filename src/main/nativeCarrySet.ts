@@ -59,6 +59,13 @@
  * report for that same fight. Its `skills[]` ids resolve through
  * `catalogs.skills`, already carried above for unit 4.
  *
+ * The squad roster adds top-level `squad` (axilog 1.21.0+, only when the
+ * `.axlog` has a `SQAD` section; never for a `.zevtc`). The commander
+ * fallback reads its `members[].roles` when nobody in the squad carries the
+ * tag. It is small: one row per member with a handful of intervals each.
+ * `parse({ blocks })` keeps `squad` like the other top-level keys, so it
+ * needs no projection path.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -76,6 +83,7 @@ export const CARRIED_PATHS = [
     'blocks.conditions',
     'blocks.cc.taken_events',
     'blocks.focus',
+    'squad',
 ] as const;
 
 export type CarriedPath = (typeof CARRIED_PATHS)[number];
@@ -84,7 +92,7 @@ export type CarriedPath = (typeof CARRIED_PATHS)[number];
  * The {@link CARRIED_PATHS} under `blocks`, as axilog `parse` projection paths.
  *
  * `parse({ blocks })` always keeps `axilog`, `encounter`, `entities`,
- * `catalogs`, `coverage` and `warnings`, and drops everything under `blocks`
+ * `catalogs`, `coverage`, `warnings` and (when present) `squad`, and drops everything under `blocks`
  * that no path selects, so these are the only paths it needs. The projection
  * is coarser than this whitelist in two places, so {@link buildNativeCarrySet}
  * still trims its output: `catalogs` comes back whole (only `skills` and

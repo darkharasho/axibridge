@@ -1,6 +1,27 @@
+import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
+import { resolveSquadRoleCommanderAccount } from './squadRoleCommander';
+
+/**
+ * A log's commanders: the squad players carrying the tag, as always. Only when
+ * nobody carries it does the log's `native.squad` roster get a say: the one
+ * member who held the `commander` role longest, matched to `players[]` by
+ * account. Logs without `squad` get exactly the tagged players.
+ */
+const logCommanders = (details: any): any[] => {
+    const players = ((details?.players || []) as any[]).filter((player) => player && !player.notInSquad);
+    const tagged = players.filter((player) => player.hasCommanderTag);
+    if (tagged.length > 0) return tagged;
+    const account = resolveSquadRoleCommanderAccount(details?.native?.squad);
+    if (!account) return [];
+    return players.filter((player) => (
+        typeof player.account === 'string' && normalizeAccountName(player.account.trim()) === account
+    ));
+};
+
 /** Most-frequent commander across a session's logs: votes keyed by account (name fallback),
  *  one per log per account; ties broken alphabetically by first-seen display name.
- *  Returns empty strings when nobody tagged. */
+ *  A log where nobody tagged falls back to its squad roster's longest-held commander role.
+ *  Returns empty strings when nobody tagged and no roster names one. */
 export const computePrimaryCommanderIdentity = (
     detailsList: any[]
 ): { name: string; account: string } => {
@@ -9,13 +30,9 @@ export const computePrimaryCommanderIdentity = (
     const accounts = new Map<string, string>(); // voteKey -> first-seen account name
 
     detailsList.forEach((details) => {
-        const players = (details?.players || []) as any[];
         const seenThisLog = new Set<string>(); // track vote keys seen in this log
 
-        players.forEach((player) => {
-            if (player?.notInSquad) return;
-            if (!player?.hasCommanderTag) return;
-
+        logCommanders(details).forEach((player) => {
             // Vote key is account first, then name; skip if neither
             const voteKey = player?.account || player?.name;
             if (!voteKey) return;

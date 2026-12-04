@@ -30,8 +30,39 @@ export interface NativeEntityLike {
     guild_id?: string;
 }
 
+/** A `[start_ms, end_ms)` interval on the EVTC time base. */
+export interface NativeSquadInterval {
+    start_ms: number;
+    end_ms: number;
+}
+
+/** Squad role names axilog reports (protocol role byte, named). */
+export type NativeSquadRole = 'commander' | 'lieutenant' | 'member' | 'applied' | 'invited' | 'unknown';
+
+/** One squad member from the `SQAD` roster (axilog 1.21.0+). */
+export interface NativeSquadMember {
+    account: string;
+    character: string;
+    /** The squad entity whose account matches; null when never in range. */
+    entity: number | null;
+    spans: NativeSquadInterval[];
+    subgroups: Array<NativeSquadInterval & { subgroup: number }>;
+    roles: Array<NativeSquadInterval & { role: NativeSquadRole }>;
+    ready: NativeSquadInterval[];
+}
+
+/**
+ * axilog's top-level `squad` block, present only when the input `.axlog` has
+ * a `SQAD` section. Every `.zevtc` and older `.axlog` has none.
+ */
+export interface NativeSquad {
+    members: NativeSquadMember[];
+    ready_checks: NativeSquadInterval[];
+}
+
 export interface NativeReportLike {
     entities?: NativeEntityLike[] | null;
+    squad?: NativeSquad | null;
 }
 
 const allEntities = (report: NativeReportLike | null | undefined): NativeEntityLike[] =>

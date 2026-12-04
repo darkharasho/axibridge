@@ -193,3 +193,38 @@ describe('IncrementalAggregator', () => {
         expect(result.stats.tagDistanceDeaths.every((f: any) => f.hasReplayData === false)).toBe(true);
     });
 });
+
+describe('squadCompByFight — commander from squad roles', () => {
+    // Fixture players carry real-looking accounts; the test swaps in made-up ones.
+    const withSquad = (tagged: boolean, squad?: any) => {
+        const details = JSON.parse(JSON.stringify(fixture1));
+        const players = details.players.filter((p: any) => !p.notInSquad);
+        players.forEach((p: any, i: number) => {
+            p.account = `Player.${1000 + i}`;
+            p.name = `Player ${i}`;
+            p.hasCommanderTag = tagged && i === 0;
+        });
+        if (squad) details.native = { ...(details.native ?? {}), squad };
+        return details;
+    };
+    const commanderSquad = {
+        members: [{
+            account: 'Player.1001', character: 'Player 1', entity: null, spans: [], subgroups: [],
+            roles: [{ role: 'commander', start_ms: 0, end_ms: 60_000 }], ready: [],
+        }],
+        ready_checks: [],
+    };
+    const fightOf = (details: any) => computeStatsSync({ logs: makeLogs(details) }).stats.squadCompByFight[0];
+
+    it('records the role commander when no squad player carries the tag', () => {
+        expect(fightOf(withSquad(false, commanderSquad)).roleCommanderAccount).toBe('Player.1001');
+    });
+
+    it('records nothing when a squad player carries the tag', () => {
+        expect(fightOf(withSquad(true, commanderSquad)).roleCommanderAccount).toBeUndefined();
+    });
+
+    it('records nothing for a log without squad', () => {
+        expect(fightOf(withSquad(false)).roleCommanderAccount).toBeUndefined();
+    });
+});
