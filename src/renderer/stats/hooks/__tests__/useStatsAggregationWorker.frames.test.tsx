@@ -18,12 +18,13 @@ import { useStatsAggregationWorker } from '../useStatsAggregationWorker';
 interface Posted { type: string; [k: string]: any }
 const posted: Posted[] = [];
 let worker: StubWorker | null = null;
+const register = (w: StubWorker) => { worker = w; };
 
 class StubWorker {
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: any) => void) | null = null;
     onmessageerror: ((event: any) => void) | null = null;
-    constructor() { worker = this; }
+    constructor() { register(this); }
     postMessage(message: Posted) { posted.push(message); }
     terminate() { /* no-op */ }
     emit(data: any) { this.onmessage?.({ data } as MessageEvent); }
