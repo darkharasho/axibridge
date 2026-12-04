@@ -28,7 +28,7 @@ import type { AxilogParseOptions } from './axilogParser';
 import { resolveParseConcurrency } from './parseConcurrency';
 import { createParsePool, type NativeParseResult, type PoolWorker } from './parsePool';
 
-export { ParseWorkerUnavailable } from './parsePool';
+export { ParseWorkerUnavailable, ParsePoolShutDown } from './parsePool';
 export type { NativeParseResult } from './parsePool';
 
 const WORKER_PATH = path.join(__dirname, 'axilogParseWorker.js');

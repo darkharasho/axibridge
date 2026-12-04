@@ -10,7 +10,8 @@
  * for, whatever the code) disables the whole pool: the failed job and the
  * queue reject with {@link ParseWorkerUnavailable}, jobs running on healthy
  * workers finish normally, and those workers are then terminated. Shutdown is
- * terminal the same way, except running jobs are rejected too.
+ * terminal the same way, except running jobs are rejected too, with
+ * {@link ParsePoolShutDown} (no in-process fallback while quitting).
  *
  * The worker itself is injected (`spawn`), so this module has no
  * `worker_threads` dependency and is tested with fakes.
@@ -29,6 +30,13 @@ export interface NativeParseResult {
 
 /** Thrown when the worker is unusable; the caller must parse in-process. */
 export class ParseWorkerUnavailable extends Error {}
+
+/**
+ * Thrown for jobs cut off by (or submitted after) shutdown. Deliberately not a
+ * ParseWorkerUnavailable: the app is quitting, so callers must not fall back
+ * to an in-process parse.
+ */
+export class ParsePoolShutDown extends Error {}
 
 export interface PoolWorker {
     postMessage(req: AxilogParseRequest): void;
@@ -73,6 +81,7 @@ export function createParsePool(opts: {
     const queue: Job[] = [];
     let nextId = 1;
     let disabled = false;
+    let shutDown = false;
 
     const clearIdle = (slot: Slot) => {
         if (slot.idleTimer) clearTimeout(slot.idleTimer);
@@ -91,11 +100,16 @@ export function createParsePool(opts: {
     const disable = (reason: string) => {
         if (disabled) return;
         disabled = true;
-        opts.onDisable?.(reason);
         const err = new ParseWorkerUnavailable(reason);
         queue.splice(0).forEach((job) => job.reject(err));
         // Busy workers finish their job first; see onMessage.
         slots.filter((slot) => !slot.job).forEach((slot) => void retire(slot));
+        // Last, so a throwing callback cannot strand the queue.
+        try {
+            opts.onDisable?.(reason);
+        } catch (hookErr) {
+            console.warn('[parsePool] onDisable threw:', hookErr);
+        }
     };
 
     const fail = (slot: Slot, reason: string) => {
@@ -172,6 +186,7 @@ export function createParsePool(opts: {
     return {
         size,
         parse(logPath, options) {
+            if (shutDown) return Promise.reject(new ParsePoolShutDown('parse pool shut down'));
             if (disabled) return Promise.reject(new ParseWorkerUnavailable('parse worker disabled'));
             return new Promise<NativeParseResult>((resolve, reject) => {
                 queue.push({ req: { id: nextId++, logPath, options }, resolve, reject });
@@ -181,7 +196,8 @@ export function createParsePool(opts: {
         async shutdown() {
             // Terminal, and not a crash: onDisable is reserved for failures.
             disabled = true;
-            const err = new ParseWorkerUnavailable('parse worker shut down');
+            shutDown = true;
+            const err = new ParsePoolShutDown('parse pool shut down');
             const live = slots.slice();
             const pending = [...live.map((slot) => slot.job), ...queue.splice(0)];
             live.forEach((slot) => { slot.job = null; });

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createParsePool, IDLE_WORKER_TTL_MS, ParseWorkerUnavailable, type PoolWorker } from '../parsePool';
+import { createParsePool, IDLE_WORKER_TTL_MS, ParsePoolShutDown, ParseWorkerUnavailable, type PoolWorker } from '../parsePool';
 import type { AxilogParseOptions } from '../axilogParser';
 import type { AxilogParseRequest } from '../axilogParseWorker';
 
@@ -134,6 +134,21 @@ describe('createParsePool', () => {
         expect(pool.stats()).toMatchObject({ spawned: 0, busy: 0, queued: 0, disabled: true });
     });
 
+    it('a throwing onDisable still rejects the queue, and is called once', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const { pool, workers, onDisable, parse } = setup(1);
+            onDisable.mockImplementation(() => { throw new Error('hook failed'); });
+            const jobs = ['j0', 'j1', 'j2'].map((p) => settle(parse(p)));
+            workers[0].crash(new Error('segfault'));
+            for (const job of jobs) await expect(job).rejects.toBeInstanceOf(ParseWorkerUnavailable);
+            expect(onDisable).toHaveBeenCalledTimes(1);
+            expect(pool.stats()).toMatchObject({ queued: 0, disabled: true });
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     it('an unrequested exit with code 0 is a crash', async () => {
         const { pool, workers, onDisable, parse } = setup(1);
         const job = settle(parse('a'));
@@ -193,14 +208,17 @@ describe('createParsePool', () => {
         const { pool, workers, onDisable, parse } = setup(2);
         const jobs = ['a', 'b', 'c'].map((p) => settle(parse(p)));
         await pool.shutdown();
-        for (const job of jobs) await expect(job).rejects.toBeInstanceOf(ParseWorkerUnavailable);
+        for (const job of jobs) {
+            await expect(job).rejects.toBeInstanceOf(ParsePoolShutDown);
+            await expect(job).rejects.not.toBeInstanceOf(ParseWorkerUnavailable);
+        }
         expect(workers.map((w) => w.terminated)).toEqual([1, 1]);
         expect(onDisable.mock.calls.length).toBeLessThanOrEqual(1);
         expect(pool.stats()).toMatchObject({ spawned: 0, busy: 0, queued: 0, disabled: true });
 
         // A late reply from a terminated worker is ignored, and the pool stays shut.
         workers[0].reply();
-        await expect(parse('after')).rejects.toBeInstanceOf(ParseWorkerUnavailable);
+        await expect(parse('after')).rejects.toBeInstanceOf(ParsePoolShutDown);
     });
 
     it('size 1 behaves like today\'s single worker', async () => {

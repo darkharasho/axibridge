@@ -106,6 +106,7 @@ import { removeEliteInsights } from './eliteInsightsRemoval';
 import { DEFAULT_PARSER_SETTINGS, PARSER_SETTINGS_STORE_KEY, resolveParserSettings, type ParserSettings } from './parserSettings';
 import { parseCliFlags } from './cliFlags';
 import { createConcurrencyLimiter } from './concurrencyLimiter';
+import { createManifestUpdater } from './manifestWriter';
 import { parsePoolSize } from './axilogParseHost';
 import { bulkProcessConcurrency } from './parseConcurrency';
 import { BULK_PROCESS_CONCURRENCY } from '../shared/constants';
@@ -591,24 +592,16 @@ const loadPersistedLogDetails = async (filePath: string): Promise<any | null> =>
     }
 };
 
-const globalManifest: Array<any> = [];
 const globalManifestPath = () => path.join(process.cwd(), 'dev', 'manifest.json');
 
-const updateGlobalManifest = async (details: any, filePath: string) => {
-    try {
-        const entry = buildManifestEntry(details, filePath, globalManifest.length);
-        const existingIndex = globalManifest.findIndex((item) => item.filePath === filePath);
-        if (existingIndex >= 0) {
-            globalManifest[existingIndex] = { ...globalManifest[existingIndex], ...entry };
-        } else {
-            globalManifest.push(entry);
-        }
+// Serialized: several parses finish together and share one file.
+const updateGlobalManifest = createManifestUpdater({
+    buildEntry: buildManifestEntry,
+    write: async (logs) => {
         await fs.promises.mkdir(path.dirname(globalManifestPath()), { recursive: true });
-        await fs.promises.writeFile(globalManifestPath(), JSON.stringify({ updatedAt: new Date().toISOString(), logs: globalManifest }, null, 2), 'utf-8');
-    } catch (err: any) {
-        console.warn('[Main] Failed to update global manifest:', err?.message || err);
-    }
-};
+        await fs.promises.writeFile(globalManifestPath(), JSON.stringify({ updatedAt: new Date().toISOString(), logs }, null, 2), 'utf-8');
+    },
+});
 const GITHUB_PROTOCOL = 'axibridge';
 const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL'] || 'http://localhost:5177';
 

@@ -17,7 +17,7 @@ vi.mock('../detailsProcessing', () => ({
 
 import { registerUploadHandlers } from '../handlers/uploadHandlers';
 
-const run = async (paths: string[], bulkConcurrency?: number) => {
+const run = async (paths: string[], bulkConcurrency?: number, failPath?: string) => {
     let inFlight = 0;
     let peak = 0;
     const processed: string[] = [];
@@ -34,6 +34,7 @@ const run = async (paths: string[], bulkConcurrency?: number) => {
             peak = Math.max(peak, inFlight);
             await Promise.resolve();
             await new Promise((resolve) => setTimeout(resolve, 5));
+            if (p === failPath) { inFlight--; throw new Error('bad log'); }
             processed.push(p);
             inFlight--;
         },
@@ -72,6 +73,18 @@ describe('manual-upload-batch', () => {
     it("defaults to today's width", async () => {
         const { peak } = await run(tenPaths);
         expect(peak).toBe(3);
+    });
+
+    it('one rejecting log does not stop the batch or leave bulk mode on', async () => {
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        try {
+            const { processed, modes } = await run(tenPaths, 2, tenPaths[3]);
+            expect([...processed].sort()).toEqual(tenPaths.filter((p) => p !== tenPaths[3]).sort());
+            expect(modes).toEqual([true, false]);
+            expect(errSpy).toHaveBeenCalled();
+        } finally {
+            errSpy.mockRestore();
+        }
     });
 
     it('logs the batch duration', async () => {
