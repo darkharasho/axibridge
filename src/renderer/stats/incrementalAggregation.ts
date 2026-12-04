@@ -1055,8 +1055,11 @@ export class IncrementalAggregator {
 
     /**
      * The same state as `exportFrame`, left unencoded (Sets stay Sets) for
-     * structured-clone storage. Read-only on the aggregator and repeatable; the
-     * result shares references with live accumulators, so clone before mutating.
+     * structured-clone storage. Read-only on the aggregator and repeatable, but
+     * it returns LIVE references to the aggregator's state: repeat calls alias
+     * each other, and `mergeFrameState` mutates what it is given. A caller that
+     * keeps a copy while also merging an export must `structuredClone` the kept
+     * one first.
      */
     exportFrameState(): FrameState {
         if (this.options.precomputedStats) {

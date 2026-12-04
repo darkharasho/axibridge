@@ -23,14 +23,20 @@ describe('unencoded frame state', () => {
         expect(comparable(agg.finalize().stats)).toEqual(expected());
     });
 
-    it('exportFrameState is repeatable and the first result is not disturbed by the second call', () => {
+    it('a cloned export stays a valid frame after the live export is merged', () => {
         const solo = new IncrementalAggregator();
         solo.ingestLog(LOGS[0]);
-        const first = solo.exportFrameState();
-        const snapshot = structuredClone(first);
-        const second = solo.exportFrameState();
-        expect(second).toEqual(first);
-        expect(first).toEqual(snapshot);
+        const kept = structuredClone(solo.exportFrameState());
+        const session = new IncrementalAggregator();
+        session.mergeFrameState(solo.exportFrameState());
+
+        const fresh = new IncrementalAggregator();
+        fresh.ingestLog(LOGS[0]);
+        expect(kept).toEqual(fresh.exportFrameState());
+
+        const reference = new IncrementalAggregator();
+        reference.ingestLog(LOGS[0]);
+        expect(comparable(session.finalize().stats)).toEqual(comparable(reference.finalize().stats));
     });
 
     it('mergeFrame of an encoded frame still equals ingest', () => {
