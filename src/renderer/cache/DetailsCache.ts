@@ -69,6 +69,23 @@ export class DetailsCache {
         return null;
     }
 
+    /** Ids whose details are durably in IndexedDB at the current schema.
+     *  Reads only the manifest, never a detail blob, so asking about many logs
+     *  costs one small read. `idbPut` writes the manifest entry after the blob
+     *  and `sweep` removes both, so a listed id has a readable blob. */
+    async durableIds(): Promise<Set<string>> {
+        try {
+            const manifest = await idbGet<Manifest>(MANIFEST_KEY) ?? {};
+            return new Set(
+                Object.entries(manifest)
+                    .filter(([id, meta]) => meta?.schemaVersion === SCHEMA_VERSION && !this.failedWrites.has(id))
+                    .map(([id]) => id),
+            );
+        } catch {
+            return new Set();
+        }
+    }
+
     /** Async — checks LRU → IndexedDB → IPC fallback. */
     async get(logId: string): Promise<any | null> {
         // Tier 1: memory LRU

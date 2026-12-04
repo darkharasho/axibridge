@@ -141,6 +141,52 @@ describe('useDetailsHydration', () => {
         expect((window as any).electronAPI.getLogDetails).not.toHaveBeenCalled();
     });
 
+    describe('after a crash restore', () => {
+        // The replacement renderer has an empty LRU. Re-fetching every
+        // restored log from main at once pinned it for minutes (2026-12-03);
+        // details already durable in IndexedDB must be adopted instead.
+        const withManifest = async (ids: string[]) => {
+            const { get } = await import('idb-keyval');
+            (get as any).mockImplementation(async (key: string) => (key === '_details_manifest'
+                ? Object.fromEntries(ids.map((id) => [id, { storedAt: Date.now(), schemaVersion: 2 }]))
+                : undefined));
+        };
+        afterEach(async () => {
+            const { get } = await import('idb-keyval');
+            (get as any).mockReset();
+            (get as any).mockResolvedValue(undefined);
+        });
+        const runPass = async (result: any) => {
+            act(() => { result.current.scheduleDetailsHydration(); });
+            await act(async () => { await vi.runAllTimersAsync(); });
+        };
+
+        it('marks a restored log loaded from IndexedDB without fetching from main', async () => {
+            await withManifest(['ei-1']);
+            const { result } = renderHydration([makeLog({ detailsStatus: 'idle', restoredAfterCrash: true })], cacheWith({}));
+            await runPass(result);
+            expect((window as any).electronAPI.getLogDetails).not.toHaveBeenCalled();
+            expect(result.current.logs[0].detailsStatus).toBe('loaded');
+            expect(result.current.logs[0].restoredAfterCrash).toBeUndefined();
+        });
+
+        it('still fetches a restored log whose details are not in IndexedDB', async () => {
+            await withManifest(['some-other-log']);
+            const { result } = renderHydration([makeLog({ detailsStatus: 'idle', restoredAfterCrash: true })], cacheWith({}));
+            await runPass(result);
+            expect((window as any).electronAPI.getLogDetails).toHaveBeenCalledTimes(1);
+            expect(result.current.logs[0].detailsStatus).toBe('loaded');
+        });
+
+        it('does not let a fresh (non-restored) log adopt an IndexedDB copy', async () => {
+            // A re-import must not pick up an older parse cached under the same id.
+            await withManifest(['ei-1']);
+            const { result } = renderHydration([makeLog({ detailsStatus: 'idle' })], cacheWith({}));
+            await runPass(result);
+            expect((window as any).electronAPI.getLogDetails).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it('still fetches details for an available log on a cache miss', async () => {
         const log = makeLog({});
         const cache = cacheWith({});

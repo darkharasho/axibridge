@@ -58,8 +58,27 @@ describe('buildReplayFightPayload — event arrays', () => {
         expect(hit!.timeMs).toBeLessThanOrEqual(7_000);
     });
 
+    // Target focus reads native per-target series (cumulative), keyed by
+    // target entity id; targetIndex is a position in the replay's enemy list.
+    const raw = (data: number[]) => ({ enc: 'raw', len: data.length, data });
+    const withPerTarget = (perTarget: Record<string, number[]>) => {
+        const fight = baseFight();
+        fight.details.native.blocks.series = {
+            by_entity: {
+                '1': {
+                    per_target: Object.fromEntries(
+                        Object.entries(perTarget).map(([id, data]) => [id, { damage: raw(data) }]),
+                    ),
+                },
+            },
+        };
+        return fight;
+    };
+    const FOO = [0, 1_000, 2_000, 3_000, 4_000, 5_000, 55_000, 60_000, 65_000, 70_000, 75_000];
+    const BAR = [0, 4_000, 8_000, 12_000, 16_000, 20_000, 20_000, 20_000, 20_000, 20_000, 20_000];
+
     it('computes target-focus samples pointing at the most-damaged enemy in the last 2s', () => {
-        const payload = buildReplayFightPayload(baseFight(), 0)!;
+        const payload = buildReplayFightPayload(withPerTarget({ '2': FOO, '3': BAR }), 0)!;
         expect(payload.targetFocusSamples.length).toBeGreaterThan(0);
         const lateSamples = payload.targetFocusSamples.filter(s => s.timeMs >= 7000);
         expect(lateSamples.length).toBeGreaterThan(0);
@@ -67,5 +86,23 @@ describe('buildReplayFightPayload — event arrays', () => {
             expect(s.memberKey).toBe('Alice.0001');
             expect(s.targetIndex).toBe(0);
         }
+    });
+
+    it('indexes the replay enemy list, not the per-target key order', () => {
+        // The early window favours bar (id 3), the second enemy.
+        const payload = buildReplayFightPayload(withPerTarget({ '2': FOO, '3': BAR }), 0)!;
+        const early = payload.targetFocusSamples.filter(s => s.timeMs >= 2000 && s.timeMs <= 5000);
+        expect(early.length).toBeGreaterThan(0);
+        for (const s of early) expect(s.targetIndex).toBe(1);
+    });
+
+    it('ignores targets that are not replay enemies (NPCs, siege)', () => {
+        const npc = FOO.map((v) => v * 10);
+        const payload = buildReplayFightPayload(withPerTarget({ '99': npc, '3': BAR }), 0)!;
+        for (const s of payload.targetFocusSamples) expect(s.targetIndex).toBe(1);
+    });
+
+    it('produces no samples without native per-target series', () => {
+        expect(buildReplayFightPayload(baseFight(), 0)!.targetFocusSamples).toEqual([]);
     });
 });

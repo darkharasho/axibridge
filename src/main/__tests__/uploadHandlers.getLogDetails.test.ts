@@ -68,7 +68,7 @@ describe('get-log-details', () => {
 
         const result = await invoke({ filePath: '/logs/a.zevtc' });
 
-        expect(result).toEqual({ success: true, details: DETAILS });
+        expect(result).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
         expect(loadPersistedLogDetails).not.toHaveBeenCalled();
     });
 
@@ -79,7 +79,7 @@ describe('get-log-details', () => {
 
         const result = await invoke({ filePath: '/logs/a.zevtc' });
 
-        expect(result).toEqual({ success: true, details: DETAILS });
+        expect(result).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
     });
 
     it('coalesces concurrent rehydrations of the same log', async () => {
@@ -93,8 +93,8 @@ describe('get-log-details', () => {
         const second = invoke({ filePath: '/logs/a.zevtc' });
         resolveRead(DETAILS);
 
-        expect(await first).toEqual({ success: true, details: DETAILS });
-        expect(await second).toEqual({ success: true, details: DETAILS });
+        expect(await first).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
+        expect(await second).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
         expect(loadPersistedLogDetails).toHaveBeenCalledTimes(1);
     });
 
@@ -105,7 +105,7 @@ describe('get-log-details', () => {
         const { invoke } = setup({ loadPersistedLogDetails });
 
         expect((await invoke({ filePath: '/logs/a.zevtc' })).success).toBe(false);
-        expect(await invoke({ filePath: '/logs/a.zevtc' })).toEqual({ success: true, details: DETAILS });
+        expect(await invoke({ filePath: '/logs/a.zevtc' })).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
         expect(loadPersistedLogDetails).toHaveBeenCalledTimes(2);
     });
 
@@ -144,7 +144,7 @@ describe('get-log-details last-resort re-parse', () => {
         const reparseLogDetails = vi.fn(async () => DETAILS);
         const { invoke } = setup({ reparseLogDetails });
 
-        expect(await invoke({ filePath: logPath })).toEqual({ success: true, details: DETAILS });
+        expect(await invoke({ filePath: logPath })).toEqual({ success: true, detailsJson: JSON.stringify(DETAILS) });
         expect(reparseLogDetails).toHaveBeenCalledWith(logPath);
     });
 

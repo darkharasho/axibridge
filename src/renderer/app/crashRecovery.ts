@@ -84,9 +84,11 @@ export const restoreFromCrashSnapshot = (snapshot: readonly unknown[] | null | u
         if (!entry || typeof entry !== 'object') return [];
         const record = entry as Partial<ILogData>;
         if (typeof record.id !== 'string' || typeof record.filePath !== 'string') return [];
-        const detailsStatus: LogDetailsStatus = IN_MEMORY_DETAIL_STATUSES.has(record.detailsStatus as LogDetailsStatus)
-            ? 'idle'
-            : (record.detailsStatus ?? 'idle');
-        return [{ ...record, detailsStatus } as ILogData];
+        const wasInMemory = IN_MEMORY_DETAIL_STATUSES.has(record.detailsStatus as LogDetailsStatus);
+        const detailsStatus: LogDetailsStatus = wasInMemory ? 'idle' : (record.detailsStatus ?? 'idle');
+        // `restoredAfterCrash` lets hydration accept the IndexedDB copy rather
+        // than pulling every log's details back from main at once. That bulk
+        // re-fetch froze the replacement renderer for minutes (2026-12-03).
+        return [{ ...record, detailsStatus, ...(wasInMemory ? { restoredAfterCrash: true } : {}) } as ILogData];
     });
 };

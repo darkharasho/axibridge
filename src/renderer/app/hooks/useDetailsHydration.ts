@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { DetailsCache } from '../../cache/DetailsCache';
 import { shareIdentity } from '../../../shared/shareIdentity';
+import { fetchLogDetailsFromMain } from '../logDetailsIpc';
 
 /** Logs the hydration pass still needs to visit. 'available' always counts —
  *  cache misses need a fetch, and cache hits need their mark flipped to
@@ -91,9 +92,7 @@ export function useDetailsHydration({
         });
         let timeoutId: number | null = null;
         const result = await Promise.race([
-            window.electronAPI.getLogDetails({
-                filePath: log.filePath
-            }),
+            fetchLogDetailsFromMain(log.filePath),
             new Promise<{ success: boolean; details?: any; error?: string; terminal?: boolean }>((resolve) => {
                 timeoutId = window.setTimeout(() => resolve({ success: false, error: 'Details request timed out.' }), 12000);
             })
@@ -192,6 +191,35 @@ export function useDetailsHydration({
                     if (aTime !== bTime) return aTime - bTime;
                     return (a.filePath || '').localeCompare(b.filePath || '');
                 });
+            // Crash-restored logs whose details are already durable in
+            // IndexedDB need no fetch: mark them 'loaded' (the worker reads
+            // via getLocal) and drop them from this pass. Without this, a
+            // restore re-fetched every log's details from main in one go and
+            // pinned the replacement renderer for minutes.
+            const restoredCandidates = rawCandidates.filter((log) => log.restoredAfterCrash && !detailsCache?.peek(log.id));
+            if (restoredCandidates.length > 0 && detailsCache) {
+                const durable = await detailsCache.durableIds();
+                const adoptedPaths = new Set(
+                    restoredCandidates
+                        .filter((log) => durable.has(log.id))
+                        .map((log) => String(log.filePath || '')),
+                );
+                if (adoptedPaths.size > 0) {
+                    for (let i = rawCandidates.length - 1; i >= 0; i -= 1) {
+                        if (adoptedPaths.has(String(rawCandidates[i].filePath || ''))) rawCandidates.splice(i, 1);
+                    }
+                    setLogsDeferred((currentLogs) => {
+                        let changed = false;
+                        const next = currentLogs.map((entry) => {
+                            if (!adoptedPaths.has(String(entry.filePath || ''))) return entry;
+                            if (entry.detailsStatus === 'loaded' && !entry.restoredAfterCrash) return entry;
+                            changed = true;
+                            return { ...entry, detailsStatus: 'loaded' as const, restoredAfterCrash: undefined, detailsGap: undefined };
+                        });
+                        return changed ? next : currentLogs;
+                    });
+                }
+            }
             // Exit the 'available' dead state for cache-resident logs. The
             // fetch path below only runs on cache misses (or stale hits with a
             // permalink), so an 'available' log whose details were prewarmed
@@ -264,6 +292,7 @@ export function useDetailsHydration({
                             // The gap is closed; a stale cause would keep the
                             // banner explaining a failure that no longer exists.
                             detailsGap: undefined,
+                            restoredAfterCrash: undefined,
                             // Don't force status — aggregation pipeline controls
                             // calculating → success promotion.
                         };
@@ -285,9 +314,7 @@ export function useDetailsHydration({
                     try {
                         let timeoutId: number | null = null;
                         const result = await Promise.race([
-                            window.electronAPI.getLogDetails({
-                                filePath
-                            }),
+                            fetchLogDetailsFromMain(filePath),
                             new Promise<{ success: boolean; details?: any; error?: string; terminal?: boolean }>((resolve) => {
                                 timeoutId = window.setTimeout(() => resolve({ success: false, error: 'Details request timed out.' }), 12000);
                             })

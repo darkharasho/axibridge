@@ -165,6 +165,17 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
      * hundred milliseconds nobody notices. Reported failures are now only the
      * ones a user could not have fixed by clicking that button either.
      */
+    /*
+     * Details go to the renderer as a JSON string, not an object graph. The
+     * renderer sits behind contextBridge, which copies an `invoke` result one
+     * object at a time in native code. A full log is hundreds of thousands of
+     * objects, so that copy pinned the renderer's main thread for minutes
+     * after a crash restore re-fetched 22 logs at once. A string crosses the
+     * bridge as one copy and `JSON.parse` on the page side is far faster.
+     * The on-disk cache is JSON already, so the round-trip loses nothing a
+     * cache hit would not.
+     */
+    const detailsReply = (details: unknown) => ({ success: true as const, detailsJson: JSON.stringify(details) });
     ipcMain.handle('get-log-details', async (_event, payload: { filePath: string }) => {
         const filePath = payload?.filePath;
         if (!filePath) {
@@ -173,7 +184,7 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
         }
         const details = getBulkLogDetails(filePath);
         if (details && hasUsableFightDetails(details)) {
-            return { success: true, details };
+            return detailsReply(details);
         }
         let rehydrate = inFlightRehydrations.get(filePath);
         if (!rehydrate) {
@@ -184,7 +195,7 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
         }
         const persisted = await rehydrate;
         if (persisted && hasUsableFightDetails(persisted)) {
-            return { success: true, details: persisted };
+            return detailsReply(persisted);
         }
         if (reparseLogDetails && fs.existsSync(filePath)) {
             let heal = inFlightReparses.get(filePath);
@@ -197,7 +208,7 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
             }
             const healed = await heal;
             if (healed && hasUsableFightDetails(healed)) {
-                return { success: true, details: healed };
+                return detailsReply(healed);
             }
         }
         const now = Date.now();

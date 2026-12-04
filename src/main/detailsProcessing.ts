@@ -115,7 +115,50 @@ const PLAYER_DENY = [
     'deathRecap',
     'conditionDamage1S',
     'conditionDamageTaken1S',
+    // Per-target power split of targetDamage1S; nothing reads it. It is
+    // players x targets x seconds: ~60 MB of a 45 MB log's details.
+    'targetPowerDamage1S',
 ];
+
+const sumCumulativeTargets = (targetSeries: unknown[]): number[] => {
+    const maxLen = targetSeries.reduce<number>((len, series) => Math.max(len, Array.isArray(series) ? series.length : 0), 0);
+    const summed = new Array<number>(maxLen).fill(0);
+    for (const series of targetSeries) {
+        if (!Array.isArray(series)) continue;
+        for (let i = 0; i < maxLen; i += 1) summed[i] += Number(series[i] || 0);
+    }
+    return summed;
+};
+
+/**
+ * Collapse a player's `targetDamage1S` (`[target][phase][second]`, cumulative)
+ * to the single all-targets phase-0 series, kept in the same nesting
+ * (`[[series]]`, one "target" with one phase).
+ *
+ * The per-target split is players x targets x seconds: on a 45 MB WvW log
+ * (68 players, 154 targets) it was ~60 MB of the details on its own, held in
+ * main's cache and again in the renderer. The only readers (StatsView's DPS
+ * series) sum across targets, using the same rules (and the same two shape
+ * branches) as here, so they see an identical series.
+ * Returns undefined where those readers would find nothing either, which
+ * sends them to their `damage1S` fallback exactly as before.
+ */
+export const collapseTargetDamage1S = (targetDamage1S: unknown): number[][][] | undefined => {
+    if (!Array.isArray(targetDamage1S) || targetDamage1S.length === 0) return undefined;
+    const first = targetDamage1S[0];
+    if (!Array.isArray(first) || !Array.isArray(first[0])) return undefined;
+    if (Array.isArray(first[0][0])) {
+        // StatsView's "shape A" branch, mirrored so both agree on every input.
+        const summed = sumCumulativeTargets(first);
+        return summed.length > 0 ? [[summed]] : undefined;
+    }
+    // [target][phase][second]: each target's phase 0.
+    const phaseSeries = targetDamage1S
+        .map((target) => (Array.isArray(target) && Array.isArray(target[0]) ? target[0] : null))
+        .filter((series): series is unknown[] => Array.isArray(series) && series.length > 0);
+    if (phaseSeries.length === 0) return undefined;
+    return [[sumCumulativeTargets(phaseSeries)]];
+};
 
 /**
  * Count boon applications from a `boonsStates` timeline — an array of
@@ -136,6 +179,39 @@ export const countBoonApplications = (boonsStates: any): number => {
         prev = value;
     }
     return applied;
+};
+
+/**
+ * Apply only the per-target time-series compaction (collapse `targetDamage1S`,
+ * drop `targetPowerDamage1S`) to already-pruned details. Unlike
+ * `pruneDetailsForStats` it is safe to run twice: the full prune derives
+ * `boonsAppliedCount` from `boonsStates`, which an earlier prune removed. Used
+ * on details read back from the disk cache, which may predate the compaction.
+ * Returns the same object when there was nothing to compact.
+ */
+export const compactPlayerTimeSeries = (details: any): any => {
+    if (!details || !Array.isArray(details.players)) return details;
+    let changed = false;
+    const players = details.players.map((player: any) => {
+        if (!player || typeof player !== 'object') return player;
+        const hasPower = 'targetPowerDamage1S' in player;
+        const t = player.targetDamage1S;
+        // `[[series]]` is the collapsed form (and what a one-target,
+        // one-phase log already is), so there is nothing to do for it.
+        const alreadyCollapsed = Array.isArray(t) && t.length === 1 && Array.isArray(t[0])
+            && t[0].length === 1 && Array.isArray(t[0][0]) && !Array.isArray(t[0][0][0]);
+        const needsCollapse = t !== undefined && !alreadyCollapsed;
+        if (!hasPower && !needsCollapse) return player;
+        const collapsed = needsCollapse ? collapseTargetDamage1S(t) : undefined;
+        changed = true;
+        const { targetPowerDamage1S: _power, ...rest } = player;
+        if (needsCollapse) {
+            if (collapsed) rest.targetDamage1S = collapsed;
+            else delete rest.targetDamage1S;
+        }
+        return rest;
+    });
+    return changed ? { ...details, players } : details;
 };
 
 export interface PruneDetailsOptions {
@@ -187,6 +263,11 @@ export const pruneDetailsForStats = (details: any, options: PruneDetailsOptions 
                 ...omit(player, PLAYER_DENY),
                 boonsAppliedCount: countBoonApplications(player?.boonsStates),
             };
+            if (out.targetDamage1S !== undefined) {
+                const collapsed = collapseTargetDamage1S(out.targetDamage1S);
+                if (collapsed) out.targetDamage1S = collapsed;
+                else delete out.targetDamage1S;
+            }
             // Drop the heavy per-player replay positions in coarse mode. The
             // distToCom/stackDist scalars in statsAll are untouched, so Closest to
             // Tag still resolves (just without precise per-tick distance). The

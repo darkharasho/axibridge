@@ -467,7 +467,8 @@ export interface IElectronAPI {
     onConsoleLog: (callback: (log: { type: 'info' | 'error', message: string, timestamp: string }) => void) => () => void;
     onConsoleLogHistory: (callback: (logs: Array<{ type: 'info' | 'error', message: string, timestamp: string }>) => void) => () => void;
     setConsoleLogForwarding: (enabled: boolean) => void;
-    getLogDetails: (payload: { filePath: string }) => Promise<{ success: boolean; details?: any; error?: string; terminal?: boolean }>;
+    /** Details arrive as `detailsJson`; call `fetchLogDetailsFromMain` instead of this directly. */
+    getLogDetails: (payload: { filePath: string }) => Promise<{ success: boolean; details?: any; detailsJson?: string; error?: string; terminal?: boolean }>;
     /** Re-parse the original `.zevtc` with axilog so the details regain Axilog data. */
     reparseLogAxilog: (payload: { filePath: string }) => Promise<{
         success: boolean;
@@ -643,6 +644,11 @@ declare global {
          *  instead of blaming the cache read for every gap. Cleared the moment
          *  the log hydrates. */
         detailsGap?: import('./stats/utils/axilogCoverage').AxilogGapCause;
+        /** Set by crash recovery on logs whose details were in memory when the
+         *  renderer died. Hydration may then take IndexedDB's copy as proof the
+         *  details are back instead of re-fetching every log from main. Only
+         *  restored logs qualify: a fresh import must not adopt an older parse. */
+        restoredAfterCrash?: boolean;
         /** Where the details came from. Only 'axilog' carries the Axilog data
          *  the migrated stats readers need; the rest render those views empty.
          *  Absent on logs persisted before this field existed. */
