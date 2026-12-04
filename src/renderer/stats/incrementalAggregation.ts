@@ -67,6 +67,7 @@ import { collectBoonSourceSkills } from '@axiapps/bridge-metrics/nativeBoons';
 import { resolveMapFromDetails, computeFightAvgPosition, buildFightLabelV2 } from '../../shared/mapUtils';
 import { findNearestLandmark } from '../../shared/wvwLandmarks';
 import { TRACKED_REPLAY_STATE_IDS } from '../../shared/replayBuffs';
+import { resolveSquadRoleCommanderAccount } from './utils/squadRoleCommander';
 import type { ReplayFightPayload, ReplayDpsSample, ReplayKillEvent, DamageSpikeEvent, RallyEvent, TargetFocusSample, CcTakenEvent, ReplayTickRate } from './map/replayTypes';
 
 function memberKey(p: any): string {
@@ -2179,6 +2180,11 @@ export class IncrementalAggregator {
             row.players.push({ account, characterName, profession, isCommander });
             row.classCounts[profession] = (row.classCounts[profession] || 0) + 1;
         });
+        // Nobody tagged: let the squad roster name who led (see
+        // `resolveFightCommander`). Logs without `native.squad` get nothing.
+        const roleCommanderAccount = players.some((player: any) => player?.hasCommanderTag)
+            ? null
+            : resolveSquadRoleCommanderAccount(details?.native?.squad);
         const partyRows = Array.from(parties.values())
             .map(({ seenAccounts: _seen, ...row }) => ({
                 ...row,
@@ -2203,7 +2209,8 @@ export class IncrementalAggregator {
                 timestamp: resolveFightTimestamp(details, log),
                 mapName: resolveMapName(details, log),
                 duration: formatDurationMs(Number(details?.durationMS || 0)),
-                parties: partyRows
+                parties: partyRows,
+                ...(roleCommanderAccount ? { roleCommanderAccount } : {}),
             }
         });
     }

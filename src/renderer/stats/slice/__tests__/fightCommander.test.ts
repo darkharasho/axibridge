@@ -49,3 +49,37 @@ describe('resolveFightCommander', () => {
         expect(resolveFightCommander(null)).toBeUndefined();
     });
 });
+
+describe('resolveFightCommander — commander from squad roles', () => {
+    const withRole = (players: Array<{ characterName: string; account: string; isCommander?: boolean }>, roleCommanderAccount?: string) => ({
+        id: 'f1',
+        ...(roleCommanderAccount !== undefined ? { roleCommanderAccount } : {}),
+        parties: [{ party: 1, players: players.map((p) => ({ ...p, profession: 'Guardian' })) }],
+    });
+
+    it('keeps the tagged commander when one exists', () => {
+        expect(resolveFightCommander(withRole([
+            { characterName: 'Lead Char', account: 'Lead.1234' },
+            { characterName: 'Other Char', account: 'Other.5678', isCommander: true },
+        ], 'Lead.1234'))).toBe('Other Char');
+    });
+
+    it('uses the role commander, matched by account, when nobody tagged', () => {
+        expect(resolveFightCommander(withRole([
+            { characterName: 'Other Char', account: 'Other.5678' },
+            { characterName: 'Lead Char', account: 'Lead.1234' },
+        ], 'Lead.1234'))).toBe('Lead Char');
+    });
+
+    it('returns undefined without a tag and without a role commander', () => {
+        expect(resolveFightCommander(withRole([
+            { characterName: 'Lead Char', account: 'Lead.1234' },
+        ]))).toBeUndefined();
+    });
+
+    it('returns undefined when the role commander is not in the fight roster', () => {
+        expect(resolveFightCommander(withRole([
+            { characterName: 'Other Char', account: 'Other.5678' },
+        ], 'Lead.1234'))).toBeUndefined();
+    });
+});

@@ -87,3 +87,64 @@ describe('computePrimaryCommanderIdentity', () => {
         expect(computePrimaryCommanderIdentity(logs).name).toBe(computePrimaryCommander(logs));
     });
 });
+
+describe('computePrimaryCommanderIdentity — commander from squad roles', () => {
+    const role = (r: string, start_ms: number, end_ms: number) => ({ role: r, start_ms, end_ms });
+    const member = (account: string, roles: Array<ReturnType<typeof role>>) => ({
+        account, character: `${account} Char`, entity: null, spans: [], subgroups: [], roles, ready: [],
+    });
+    const squadLog = (players: any[], members?: any[]) => ({
+        players,
+        ...(members ? { native: { squad: { members, ready_checks: [] } } } : {}),
+    });
+    const lead = { name: 'Lead Char', account: 'Lead.1234' };
+    const other = { name: 'Other Char', account: 'Other.5678' };
+
+    it('keeps the tagged commander even when squad roles name someone else', () => {
+        const details = squadLog(
+            [{ ...lead }, { ...other, hasCommanderTag: true }],
+            [member('Lead.1234', [role('commander', 0, 60_000)])],
+        );
+        expect(computePrimaryCommanderIdentity([details])).toEqual({ name: 'Other Char', account: 'Other.5678' });
+    });
+
+    it('uses the one longest-held commander when nobody carries the tag', () => {
+        const details = squadLog(
+            [{ ...lead }, { ...other }],
+            [
+                member('Lead.1234', [role('commander', 0, 40_000), role('member', 40_000, 50_000), role('commander', 50_000, 60_000)]),
+                member('Other.5678', [role('commander', 40_000, 50_000), role('lieutenant', 0, 40_000)]),
+            ],
+        );
+        expect(computePrimaryCommanderIdentity([details])).toEqual({ name: 'Lead Char', account: 'Lead.1234' });
+    });
+
+    it('matches the squad account to the player list by account', () => {
+        // The roster member's account may carry the leading colon arcdps uses.
+        const details = squadLog([{ ...other }, { ...lead }], [member(':Lead.1234', [role('commander', 0, 1000)])]);
+        expect(computePrimaryCommanderIdentity([details])).toEqual({ name: 'Lead Char', account: 'Lead.1234' });
+    });
+
+    it('stays empty without a tag and without squad', () => {
+        expect(computePrimaryCommanderIdentity([squadLog([{ ...lead }, { ...other }])])).toEqual({ name: '', account: '' });
+    });
+
+    it('stays empty when two members tie on commander time', () => {
+        const details = squadLog(
+            [{ ...lead }, { ...other }],
+            [
+                member('Lead.1234', [role('commander', 0, 30_000)]),
+                member('Other.5678', [role('commander', 30_000, 60_000)]),
+            ],
+        );
+        expect(computePrimaryCommanderIdentity([details])).toEqual({ name: '', account: '' });
+    });
+
+    it('ignores a role commander who is not a squad player in the log', () => {
+        const details = squadLog(
+            [{ ...lead, notInSquad: true }, { ...other }],
+            [member('Lead.1234', [role('commander', 0, 1000)])],
+        );
+        expect(computePrimaryCommanderIdentity([details])).toEqual({ name: '', account: '' });
+    });
+});
