@@ -16,7 +16,7 @@
  */
 
 import type { ParserSettings } from './parserSettings';
-import { buildNativeCarrySet } from './nativeCarrySet';
+import { parseDetailsWithNative, type AxilogDetailsBinding } from './axilogDetailsParse';
 import { parseOffThread, ParseWorkerUnavailable, shutdownParseWorker } from './axilogParseHost';
 import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
 import { withVariantLabel } from '@axiapps/bridge-metrics';
@@ -372,11 +372,7 @@ export const applyEiCompatShims = (details: any, _logPath: string): any => {
 // ─── Manager ──────────────────────────────────────────────────────────────────
 
 /** The slice of `@axiapps/axilog` this module needs; injectable for tests. */
-export interface AxilogBinding {
-    parseFileEi: (path: string, opts?: AxilogParseOptions) => any;
-    /** Native `ReportV1` parse. Optional so existing test doubles stay valid. */
-    parseFile?: (path: string, opts?: AxilogParseOptions) => unknown;
-}
+export type AxilogBinding = AxilogDetailsBinding;
 
 let cachedBinding: AxilogBinding | null | undefined;
 
@@ -468,9 +464,7 @@ export class AxilogManager {
             if (!this.useWorker) throw new ParseWorkerUnavailable('binding was injected');
             const parsed = await parseOffThread(logPath, options);
             details = parsed.details;
-            if (parsed.nativeError) {
-                this.parseProgressCallback?.(`[axilog] native parse failed for ${logId}: ${parsed.nativeError}\n`);
-            }
+            this.reportParseErrors(logId, parsed);
         } catch (err) {
             if (!(err instanceof ParseWorkerUnavailable)) throw err;
             details = this.parseInProcess(binding, logPath, logId, options);
@@ -501,15 +495,20 @@ export class AxilogManager {
         logId: string,
         options: AxilogParseOptions
     ): any {
-        const details = binding.parseFileEi(logPath, options) as any;
-        if (typeof binding.parseFile === 'function') {
-            try {
-                const carry = buildNativeCarrySet(binding.parseFile(logPath, options));
-                if (carry) details.native = carry;
-            } catch (err) {
-                this.parseProgressCallback?.(`[axilog] native parse failed for ${logId}: ${String(err)}\n`);
-            }
+        const parsed = parseDetailsWithNative(binding, logPath, options);
+        this.reportParseErrors(logId, parsed);
+        return parsed.details;
+    }
+
+    private reportParseErrors(
+        logId: string,
+        parsed: { nativeError: string | null; singleParseError: string | null }
+    ): void {
+        if (parsed.singleParseError) {
+            this.parseProgressCallback?.(`[axilog] one-call parse failed for ${logId}, parsed twice instead: ${parsed.singleParseError}\n`);
         }
-        return details;
+        if (parsed.nativeError) {
+            this.parseProgressCallback?.(`[axilog] native parse failed for ${logId}: ${parsed.nativeError}\n`);
+        }
     }
 }

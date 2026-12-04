@@ -1,8 +1,8 @@
 /**
  * Re-parse a log so its details regain Axilog data.
  *
- * `buildNativeCarrySet` runs in exactly one place — {@link AxilogManager.parseLog} —
- * so a log whose details came from dps.report, from an Elite Insights parse or
+ * `buildNativeCarrySet` runs only in axilog's own parse
+ * (`parseDetailsWithNative`, behind {@link AxilogManager.parseLog}), so a log whose details came from dps.report, from an Elite Insights parse or
  * from a build that predates the cutover has no `.native`, and every migrated
  * reader renders it empty. The only thing that can fix that is parsing the
  * original `.zevtc` again with axilog; no refresh of the cached or remote copy
