@@ -58,6 +58,7 @@ import { buildMovementData, type SquadMemberMovement } from '../../shared/moveme
 import { getArena, replayCanvas } from '@axiapps/bridge-metrics/nativePositioning';
 import {
     readSquadSeries, readSquadSumOfEntitySeries, readEntitySeries, SERIES_INTERVAL_MS,
+    decodeSeries, type NativeSeries,
     hasCcTakenEvents, readCcTakenEvents,
 } from '@axiapps/bridge-metrics/nativeSeries';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
@@ -128,39 +129,51 @@ function computeDamageSpikeEvents(details: any): DamageSpikeEvent[] {
     return events;
 }
 
-function computeTargetFocusSamples(details: any): TargetFocusSample[] {
+/**
+ * Who each squad member was hitting hardest, per second (2 s window).
+ *
+ * Reads native `series.by_entity[id].per_target`, keyed by target entity id,
+ * and reports `targetIndex` as a position in the replay's enemy list
+ * (`movement.members` filtered to `isEnemy`) — the list `EventOverlay` indexes.
+ *
+ * This used to read EI `targetDamage1S[0]`, which is `[target][phase][second]`,
+ * i.e. target 0's PHASES, so every sample named target 0; and its target
+ * indices were EI `targets[]` positions, a different list from the overlay's.
+ * Targets that are not replay enemies (NPCs, siege) are ignored. Logs without
+ * native per-target series produce no samples.
+ */
+function computeTargetFocusSamples(details: any, enemies: SquadMemberMovement[]): TargetFocusSample[] {
     const samples: TargetFocusSample[] = [];
-    const players = details?.players ?? [];
-    const numSeconds = Math.max(
-        0,
-        ...players.map((p: any) => {
-            const series: number[][] | undefined = p?.targetDamage1S?.[0];
-            if (!series?.length) return 0;
-            return Math.max(...series.map((s: number[]) => s?.length ?? 0));
-        }),
-    );
-    if (numSeconds === 0) return samples;
+    if (enemies.length === 0) return samples;
+    const enemyIndexById = new Map<string, number>(enemies.map((m, i) => [String(m.id), i]));
+    const byEntity = details?.native?.blocks?.series?.by_entity;
+    if (!byEntity) return samples;
 
     const WINDOW_S = 2;
-    for (const p of players) {
-        if (p?.isFake || p?.notInSquad) continue;
-        const series: number[][] | undefined = p?.targetDamage1S?.[0];
-        if (!series?.length) continue;
-        const key = memberKey(p);
+    for (const e of squadEntities(details.native)) {
+        const perTarget = byEntity[String((e as any).id)]?.per_target;
+        if (!perTarget) continue;
+        const key = String((e as any).account || (e as any).character || (e as any).name || '');
+        const series: Array<{ index: number; values: number[] }> = [];
+        for (const [targetId, entry] of Object.entries<any>(perTarget)) {
+            const index = enemyIndexById.get(targetId);
+            if (index === undefined) continue;
+            const values = decodeSeries(entry?.damage as NativeSeries | undefined);
+            if (values.length > 0) series.push({ index, values });
+        }
+        const numSeconds = series.reduce((n, s) => Math.max(n, s.values.length), 0);
         for (let t = WINDOW_S; t < numSeconds; t++) {
             let bestTarget = -1;
             let bestDamage = 0;
-            for (let ti = 0; ti < series.length; ti++) {
-                const arr = series[ti];
-                if (!arr || arr.length <= t) continue;
-                const start = Math.max(0, t - WINDOW_S);
-                const delta = Math.max(0, arr[t] - (arr[start] ?? 0));
+            for (const { index, values } of series) {
+                if (values.length <= t) continue;
+                const delta = Math.max(0, values[t] - (values[t - WINDOW_S] ?? 0));
                 if (delta > bestDamage) {
                     bestDamage = delta;
-                    bestTarget = ti;
+                    bestTarget = index;
                 }
             }
-            if (bestTarget >= 0 && bestDamage > 0) {
+            if (bestTarget >= 0) {
                 samples.push({ timeMs: t * 1000, memberKey: key, targetIndex: bestTarget });
             }
         }
@@ -220,7 +233,7 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
     const killEvents: ReplayKillEvent[] = collectKillEvents(movement);
     const rallyEvents = computeRallyEvents(movement.members);
     const damageSpikeEvents = computeDamageSpikeEvents(details);
-    const targetFocusSamples = computeTargetFocusSamples(details);
+    const targetFocusSamples = computeTargetFocusSamples(details, movement.members.filter(m => m.isEnemy));
 
     return {
         fightId,

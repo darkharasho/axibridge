@@ -3,6 +3,8 @@ import {
     resolveTimestampSeconds,
     resolveDetailsUploadTime,
     pruneDetailsForStats,
+    collapseTargetDamage1S,
+    compactPlayerTimeSeries,
     countBoonApplications,
     buildDashboardSummaryFromDetails,
     buildManifestEntry,
@@ -608,5 +610,56 @@ describe('isDetailsPermalinkNotFound', () => {
 
     it('is case-insensitive for the error string', () => {
         expect(isDetailsPermalinkNotFound({ error: 'DETAILS-HTTP-ERROR', statusCode: 404 })).toBe(true);
+    });
+});
+
+describe('targetDamage1S collapse', () => {
+    it('sums every target\'s phase 0 into one [[series]] (axilog [target][phase][second])', () => {
+        const t1 = [0, 10, 20, 30];
+        const t2 = [0, 5, 5];
+        expect(collapseTargetDamage1S([[t1, [9, 9]], [t2]])).toEqual([[[0, 15, 25, 30]]]);
+    });
+
+    it('returns undefined where readers would fall back to damage1S anyway', () => {
+        expect(collapseTargetDamage1S(undefined)).toBeUndefined();
+        expect(collapseTargetDamage1S([])).toBeUndefined();
+        expect(collapseTargetDamage1S([[[]]])).toBeUndefined();
+    });
+
+    it('is applied by pruneDetailsForStats, which also drops targetPowerDamage1S', () => {
+        const details = {
+            players: [{
+                name: 'a',
+                targetDamage1S: [[[0, 1, 2]], [[0, 2, 4]]],
+                targetPowerDamage1S: [[[0, 1, 2]], [[0, 2, 4]]],
+            }],
+        };
+        const pruned = pruneDetailsForStats(details);
+        expect(pruned.players[0].targetDamage1S).toEqual([[[0, 3, 6]]]);
+        expect(pruned.players[0]).not.toHaveProperty('targetPowerDamage1S');
+        // The caller's copy is untouched.
+        expect(details.players[0].targetDamage1S).toHaveLength(2);
+    });
+});
+
+describe('compactPlayerTimeSeries (disk-cache read)', () => {
+    it('compacts details pruned before the collapse existed, keeping derived fields', () => {
+        const details = {
+            players: [{
+                name: 'a',
+                boonsAppliedCount: 7,
+                targetDamage1S: [[[0, 1, 2]], [[0, 2, 4]]],
+                targetPowerDamage1S: [[[0, 1, 2]]],
+            }],
+        };
+        const out = compactPlayerTimeSeries(details);
+        expect(out.players[0]).toEqual({ name: 'a', boonsAppliedCount: 7, targetDamage1S: [[[0, 3, 6]]] });
+    });
+
+    it('returns the same object when already compact (idempotent)', () => {
+        const details = { players: [{ name: 'a', targetDamage1S: [[[0, 3, 6]]] }, { name: 'b' }] };
+        expect(compactPlayerTimeSeries(details)).toBe(details);
+        const once = compactPlayerTimeSeries({ players: [{ targetDamage1S: [[[0, 1]], [[0, 1]]] }] });
+        expect(compactPlayerTimeSeries(once)).toBe(once);
     });
 });

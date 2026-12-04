@@ -45,6 +45,7 @@ import {
 import {
     resolveDetailsUploadTime,
     pruneDetailsForStats,
+    compactPlayerTimeSeries,
     buildDashboardSummaryFromDetails,
     extractSquadGuilds,
     buildManifestEntry,
@@ -573,8 +574,11 @@ const loadPersistedLogDetails = async (filePath: string): Promise<any | null> =>
             hash = await computeFileHash(filePath);
             rememberFileHash(filePath, hash);
         }
-        const details = await readCachedDetailsFileFn(store, hash);
-        if (!details || details.error || !hasUsableFightDetails(details)) return null;
+        const cachedDetails = await readCachedDetailsFileFn(store, hash);
+        if (!cachedDetails || cachedDetails.error || !hasUsableFightDetails(cachedDetails)) return null;
+        // Caches written before the per-target compaction still carry the
+        // full players x targets x seconds arrays.
+        const details = compactPlayerTimeSeries(cachedDetails);
         if (bulkLogDetailsCache.size < BULK_LOG_DETAILS_CACHE_FLOOR
             || process.memoryUsage().heapUsed < BULK_LOG_DETAILS_HEAP_BUDGET_BYTES) {
             setBulkLogDetails(filePath, details);
