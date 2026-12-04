@@ -107,6 +107,7 @@ import { DEFAULT_PARSER_SETTINGS, PARSER_SETTINGS_STORE_KEY, resolveParserSettin
 import { parseCliFlags } from './cliFlags';
 import { createConcurrencyLimiter } from './concurrencyLimiter';
 import { parsePoolSize } from './axilogParseHost';
+import { bulkProcessConcurrency } from './parseConcurrency';
 import { BULK_PROCESS_CONCURRENCY } from '../shared/constants';
 import { createBootTimeline } from './bootTimeline';
 
@@ -2187,6 +2188,7 @@ if (!gotTheLock) {
             getWindow: () => win,
             getWatcher: () => watcher,
             processLogFile,
+            bulkConcurrency: bulkProcessConcurrency(parsePoolSize()),
             setBulkUploadMode: (v) => { bulkUploadMode = v; },
             getActiveUploads: () => activeUploads,
             getUploadRetryQueuePayload,
