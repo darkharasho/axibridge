@@ -747,7 +747,6 @@ export function mergeCommanderStatsInto(
     target: Map<string, CommanderEntry>,
     source: Map<string, CommanderEntry>,
     labels: FrameFightLabels,
-    opts?: { ownsSource?: boolean },
 ): void {
     // `ingestLogCommanderStats` bakes the running log ordinal into every fight
     // row's `id` / `shortLabel` / `fullLabel`, and `finalizeCommanderStats` only
@@ -763,11 +762,10 @@ export function mergeCommanderStatsInto(
     source.forEach((incoming, account) => {
         const existing = target.get(account);
         if (!existing) {
-            // An owned source is handed over, so its entry moves in as is.
-            // Otherwise: CommanderEntry is plain data (no Infinity/-Infinity/NaN
-            // seeds, no functions), so structuredClone is safe here and also
-            // gives us real Map/Set clones instead of shallow references.
-            target.set(account, opts?.ownsSource ? incoming : structuredClone(incoming));
+            // CommanderEntry is plain data (no Infinity/-Infinity/NaN seeds,
+            // no functions), so structuredClone is safe here and also gives
+            // us real Map/Set clones instead of shallow references.
+            target.set(account, structuredClone(incoming));
             return;
         }
 
