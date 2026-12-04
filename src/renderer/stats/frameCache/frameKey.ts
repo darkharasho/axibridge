@@ -2,21 +2,30 @@ import { getEncounterDurationMs } from '@axiapps/bridge-metrics';
 import { readDetailsParseKey } from '../../../shared/detailsParseKey';
 import { DETAILS_CACHE_SCHEMA_VERSION } from '../../cache/detailsCacheSchema';
 import { resolveFightTimestamp } from '../utils/timestampUtils';
+import { digestString } from '../slice/sliceSettingsHash';
 
 /** Bumped whenever the frame's stored shape or the way it is built changes. */
-export const FRAME_VERSION = 1;
+export const FRAME_VERSION = 2;
 
 export interface FrameKeyInput {
     parseKey: string;
     filePath: string;
     settingsHash: string;
     appVersion: string;
+    /** The log record's `dashboardSummary`. Fight breakdowns read its
+     *  `enemyCount`, so a frame is only valid for the summary it was built with. */
+    dashboardSummary: unknown;
 }
 
+/** A stable digest of a log's `dashboardSummary` (absent and null agree). */
+export const digestDashboardSummary = (summary: unknown): string =>
+    digestString(JSON.stringify(summary ?? null) ?? 'null');
+
 /** Everything a stored frame's validity depends on. The file path is part of
- *  it because frames carry file-derived fields. */
-export const buildFrameKeyMaterial = ({ parseKey, filePath, settingsHash, appVersion }: FrameKeyInput): string =>
-    `frame=${FRAME_VERSION};details-schema=${DETAILS_CACHE_SCHEMA_VERSION};app=${appVersion};parse=${parseKey};file=${filePath};settings=${settingsHash}`;
+ *  it because frames carry file-derived fields; the dashboard summary because
+ *  it is read from the log record, not the details. */
+export const buildFrameKeyMaterial = ({ parseKey, filePath, settingsHash, appVersion, dashboardSummary }: FrameKeyInput): string =>
+    `frame=${FRAME_VERSION};details-schema=${DETAILS_CACHE_SCHEMA_VERSION};app=${appVersion};parse=${parseKey};file=${filePath};settings=${settingsHash};summary=${digestDashboardSummary(dashboardSummary)}`;
 
 /** The key a log's details are stored under. */
 export const frameDetailsKey = (log: any): string | null => String(log?.id || log?.filePath || '') || null;

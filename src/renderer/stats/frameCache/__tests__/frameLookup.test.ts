@@ -13,8 +13,8 @@ import { listFrameIdbKeys, frameIdbKey } from '../../../cache/FrameStore';
 import { buildFrameKeyMaterial, getFrameAppVersion } from '../frameKey';
 import { loadFrameLookup, resolveFrameHit, type FrameLookup } from '../frameLookup';
 
-const material = (parseKey: string, filePath: string) =>
-    buildFrameKeyMaterial({ parseKey, filePath, settingsHash: 'h1', appVersion: '1.2.3' });
+const material = (parseKey: string, filePath: string, dashboardSummary?: unknown) =>
+    buildFrameKeyMaterial({ parseKey, filePath, settingsHash: 'h1', appVersion: '1.2.3', dashboardSummary });
 
 const makeLookup = (frameKeys: string[] = []): FrameLookup => ({
     entries: new Map([['log-1', { parseKey: 'pk', hasAxilog: true }], ['log-2', { parseKey: null, hasAxilog: false }]]),
@@ -49,6 +49,15 @@ describe('resolveFrameHit', () => {
         expect(resolveFrameHit(log, makeLookup([]), new Set())).toBeNull();
         // rejected key
         expect(resolveFrameHit(log, lookup, new Set([idbKey]))).toBeNull();
+    });
+
+    it('a record whose dashboardSummary changed since the frame was built is a miss', () => {
+        const summary = { enemyCount: 3 };
+        const built = frameIdbKey('log-1', material('pk', '/logs/a.zevtc', summary));
+        const lookup = makeLookup([built]);
+        expect(resolveFrameHit({ ...log, dashboardSummary: { enemyCount: 3 } }, lookup, new Set())?.idbKey).toBe(built);
+        expect(resolveFrameHit({ ...log, dashboardSummary: { enemyCount: 7 } }, lookup, new Set())).toBeNull();
+        expect(resolveFrameHit(log, lookup, new Set())).toBeNull();
     });
 });
 

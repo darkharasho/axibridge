@@ -5,7 +5,7 @@ import { buildFrameKeyMaterial, frameDetailsKey, isFrameEligibleLog, FRAME_VERSI
 import { DETAILS_CACHE_SCHEMA_VERSION } from '../../../cache/detailsCacheSchema';
 import { stampDetailsParseKey } from '../../../../shared/detailsParseKey';
 
-const base = { parseKey: 'P', filePath: '/a.zevtc', settingsHash: 'S', appVersion: '3.25.3' };
+const base = { parseKey: 'P', filePath: '/a.zevtc', settingsHash: 'S', appVersion: '3.25.3', dashboardSummary: { enemyCount: 4 } as unknown };
 
 const fixtureDir = resolve(process.cwd(), 'test-fixtures/native');
 const fixtureNames = readdirSync(fixtureDir).filter((f) => f.endsWith('.json'));
@@ -28,6 +28,16 @@ describe('frame key', () => {
         for (const k of Object.keys(base)) expect(buildFrameKeyMaterial({ ...base, [k]: 'x' })).not.toBe(m);
         expect(m).toContain(`frame=${FRAME_VERSION}`);
         expect(m).toContain(`details-schema=${DETAILS_CACHE_SCHEMA_VERSION}`);
+    });
+
+    it('key material changes with the dashboard summary', () => {
+        const m = buildFrameKeyMaterial(base);
+        expect(buildFrameKeyMaterial({ ...base, dashboardSummary: { enemyCount: 5 } })).not.toBe(m);
+        expect(buildFrameKeyMaterial({ ...base, dashboardSummary: undefined })).not.toBe(m);
+        expect(buildFrameKeyMaterial({ ...base, dashboardSummary: { enemyCount: 4 } })).toBe(m);
+        // Absent and null are the same summary.
+        expect(buildFrameKeyMaterial({ ...base, dashboardSummary: undefined }))
+            .toBe(buildFrameKeyMaterial({ ...base, dashboardSummary: null }));
     });
 
     it('key material includes filePath', () => {

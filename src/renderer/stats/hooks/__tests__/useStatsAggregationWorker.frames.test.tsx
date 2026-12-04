@@ -32,7 +32,7 @@ class StubWorker {
 
 const SETTINGS_HASH = hashSliceSettings(undefined, undefined, undefined);
 const keyFor = (log: any, settingsHash = SETTINGS_HASH) =>
-    frameIdbKey(log.id, buildFrameKeyMaterial({ parseKey: 'pk', filePath: log.filePath, settingsHash, appVersion: '9.9.9' }));
+    frameIdbKey(log.id, buildFrameKeyMaterial({ parseKey: 'pk', filePath: log.filePath, settingsHash, appVersion: '9.9.9', dashboardSummary: log.dashboardSummary }));
 
 const makeLogs = (count: number, extra: any = {}) =>
     Array.from({ length: count }, (_, i) => ({

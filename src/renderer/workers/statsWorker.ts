@@ -215,7 +215,8 @@ const writeFrameOnce = (payload: any, frameBuild: any, snapshot: any) => {
         parseKey: readDetailsParseKey(payload.details)!,
         filePath: payload.filePath,
         settingsHash: String(frameBuild.settingsHash),
-        appVersion: String(frameBuild.appVersion)
+        appVersion: String(frameBuild.appVersion),
+        dashboardSummary: payload.dashboardSummary
     });
     const idbKey = frameIdbKey(detailsKey, keyMaterial);
     if (writtenFrameKeys.has(idbKey)) return;

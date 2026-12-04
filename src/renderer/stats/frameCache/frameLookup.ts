@@ -50,6 +50,7 @@ export function resolveFrameHit(log: any, lookup: FrameLookup, rejected: Readonl
         filePath: log.filePath,
         settingsHash: lookup.settingsHash,
         appVersion: lookup.appVersion,
+        dashboardSummary: log?.dashboardSummary,
     });
     const idbKey = frameIdbKey(detailsKey, keyMaterial);
     if (!lookup.frameKeys.has(idbKey) || rejected.has(idbKey)) return null;
