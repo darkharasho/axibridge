@@ -20,10 +20,13 @@
  * path, where Phase A slices the logs before aggregation, and it must keep
  * working under a slice.
  */
-export const isReplayUnsliceable = ({ replayFights, excludedFightCount }: {
+export const isReplayUnsliceable = ({ replayFights, excludedFightCount, replayLazy }: {
     replayFights: unknown;
     excludedFightCount: number;
+    /** The result is a sliced desktop aggregation whose replay is built on demand. */
+    replayLazy?: boolean;
 }): boolean => {
+    if (replayLazy) return false;
     if (excludedFightCount <= 0) return false;
     return !(Array.isArray(replayFights) && replayFights.length > 0);
 };

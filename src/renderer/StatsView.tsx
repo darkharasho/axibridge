@@ -17,6 +17,7 @@ import { useStatsStore } from './stats/statsStore';
 import { isReplayUnsliceable } from './stats/slice/replaySlicing';
 import { statsLogKey } from './stats/utils/statsLogKey';
 import { selectSlicedLogs } from './app/selectSlicedLogs';
+import { useLazyReplayTrigger } from './stats/hooks/useLazyReplayTrigger';
 import { useStatsUploads } from './stats/hooks/useStatsUploads';
 import { useStatsAggregationWorker, type AggregationDiagnosticsState, type AggregationProgressState } from './stats/hooks/useStatsAggregationWorker';
 import { isReplayElided } from './workers/replayTransfer';
@@ -453,6 +454,13 @@ export const StatsView = memo(function StatsView({ logs, onBack: _onBack, mvpWei
     const replayUnsliceable = isReplayUnsliceable({
         replayFights: (stats as any)?.replayFights,
         excludedFightCount: excludedFightKeys.size,
+        replayLazy: Boolean((stats as any)?.replayFightsLazy),
+    });
+    const { replayLoading } = useLazyReplayTrigger({
+        embedded: Boolean(embedded),
+        stats,
+        activeCategory,
+        requester: useStatsStore((s) => s.replayRequester),
     });
 
     const replaySliceNotice = (
@@ -4594,7 +4602,7 @@ type SpikeFight = {
                         replaySliceNotice
                     ) : (
                         <div style={{ display: 'contents' }}>
-                            {r2ReplayStatus === 'loading' && (
+                            {(r2ReplayStatus === 'loading' || replayLoading) && (
                                 <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10, pointerEvents: 'none' }}>
                                     <span className="text-sm axi-ink-dim">Loading replay data...</span>
                                 </div>
@@ -5632,7 +5640,7 @@ type SpikeFight = {
                         ])}
 
                         {renderGroup('replay', [
-                            { id: 'replay', element: <div style={{ height: '88vh', minHeight: 500, maxHeight: 1000, display: 'flex', width: '100%' }}>{replayUnsliceable ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>{replaySliceNotice}</div> : r2ReplayStatus === 'loading' ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', fontSize: '0.875rem', color: '#9ca3af' }}>Loading replay data...</div> : r2ReplayStatus === 'error' ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', fontSize: '0.875rem', color: '#fb7185' }}>Failed to load replay data.</div> : <ReplaySection fights={getReplayFights()} />}</div> },
+                            { id: 'replay', element: <div style={{ height: '88vh', minHeight: 500, maxHeight: 1000, display: 'flex', width: '100%' }}>{replayUnsliceable ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>{replaySliceNotice}</div> : (r2ReplayStatus === 'loading' || replayLoading) ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', fontSize: '0.875rem', color: '#9ca3af' }}>Loading replay data...</div> : r2ReplayStatus === 'error' ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', fontSize: '0.875rem', color: '#fb7185' }}>Failed to load replay data.</div> : <ReplaySection fights={getReplayFights()} />}</div> },
                         ])}
                     </>
                 )}

@@ -125,6 +125,9 @@ export interface StatsStoreState {
     setActiveCategory: (categoryId: string) => void;
     setActiveSectionId: (sectionId: string) => void;
     clearResult: () => void;
+    /** Asks the aggregation worker hook for the replay of the current result. Set by App. */
+    replayRequester: (() => Promise<any[] | null>) | null;
+    setReplayRequester: (fn: (() => Promise<any[] | null>) | null) => void;
     setSelectedReplayFight: (fightId: string | null) => void;
     setReplayPlayhead: (patch: Partial<{ timeMs: number; playing: boolean; speed: number }>) => void;
     setReplayViewport: (patch: Partial<{ scale: number; tx: number; ty: number }>) => void;
@@ -210,6 +213,8 @@ export const useStatsStore = create<StatsStoreState>()((set) => ({
     setActiveCategory: (categoryId) => set({ activeCategory: categoryId }),
     setActiveSectionId: (sectionId) => set({ activeSectionId: sectionId }),
     clearResult: () => set({ result: null, inputsHash: null }),
+    replayRequester: null,
+    setReplayRequester: (fn) => set({ replayRequester: fn }),
     setSelectedReplayFight: (fightId) => set((state) => ({
         selectedReplayFightId: fightId,
         replayPlayhead: { ...state.replayPlayhead, timeMs: 0, playing: false },

@@ -178,7 +178,7 @@ export const useStatsUploads = ({
 
     const buildReportMeta = () => buildReportMetaFromDetails(collectDetails());
 
-    const buildReportStats = () => {
+    const buildReportStats = (replayFights?: any[]) => {
         const baseStats = {
             ...stats,
             skillUsageData,
@@ -186,6 +186,9 @@ export const useStatsUploads = ({
         };
         // Never publish the transient elision marker as report content.
         delete (baseStats as any).replayFightsElided;
+        // A lazy marker is never report content; fetched fights replace it.
+        delete (baseStats as any).replayFightsLazy;
+        if (replayFights) (baseStats as any).replayFights = replayFights;
         if (Array.isArray(baseStats.fightDiffMode) && baseStats.fightDiffMode.length > 0) {
             return baseStats;
         }
@@ -210,6 +213,19 @@ export const useStatsUploads = ({
         return baseStats;
     };
 
+    // Lazy results carry no replay; fetch it before publishing. Returns undefined
+    // when the result is not lazy, the fights when ready, null when the upload
+    // must be abandoned (replay not ready or failed). Never publishes empty.
+    const resolveLazyReplay = async (label: string): Promise<any[] | undefined | null> => {
+        if (!(stats as any)?.replayFightsLazy) return undefined;
+        const fights = await useStatsStore.getState().replayRequester?.();
+        if (!Array.isArray(fights)) {
+            console.warn(`[StatsView] ${label} deferred: combat replay data could not be built yet. Wait for stats to finish, then upload again.`);
+            return null;
+        }
+        return fights;
+    };
+
     const runWebUpload = async (repoFullName?: string, reportWebhookIds?: string[]) => {
         if (embedded) return;
         if (!onWebUpload) return;
@@ -230,9 +246,11 @@ export const useStatsUploads = ({
             console.warn('[StatsView] Web upload deferred: combat replay data is still computing. Wait for stats to finish, then upload again.');
             return;
         }
+        const lazyFights = await resolveLazyReplay('Web upload');
+        if (lazyFights === null) return;
         try {
             const meta = buildReportMeta();
-            const uploadStats = buildReportStats();
+            const uploadStats = buildReportStats(lazyFights);
             const normalizedRepoFullName = typeof repoFullName === 'string' ? repoFullName.trim() : '';
             const repoParts = normalizedRepoFullName.split('/').map((part) => part.trim()).filter(Boolean);
             // Persist the picker choice so the next publish pre-checks it; `seen`
@@ -329,10 +347,12 @@ export const useStatsUploads = ({
     const handleDevMockUpload = async () => {
         // @ts-ignore
         if (embedded || !window.electronAPI?.mockWebReport) return;
+        const lazyFights = await resolveLazyReplay('Local report');
+        if (lazyFights === null) return;
         setDevMockUploadState({ uploading: true, message: 'Preparing local report...', url: null });
         try {
             const meta = buildReportMeta();
-            const uploadStats = buildReportStats();
+            const uploadStats = buildReportStats(lazyFights);
             // @ts-ignore
             const result = await window.electronAPI.mockWebReport({
                 meta,
