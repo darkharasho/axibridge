@@ -1,5 +1,6 @@
 /**
- * DPS report upload result cache — index CRUD, TTL expiry, and filesystem management.
+ * DPS report upload result cache — index CRUD, parse-key freshness, disk
+ * eviction and filesystem management.
  *
  * Store-dependent functions accept a `StoreAdapter` so they can be unit-tested
  * without a real electron-store or any Electron API.
@@ -9,11 +10,22 @@
 
 import fs from 'fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import zlib from 'node:zlib';
+import { promisify } from 'node:util';
+import { createHash, randomBytes } from 'node:crypto';
 import type { StoreAdapter } from './uploadRetryQueue';
 import type { UploadResult } from './uploader';
 import { applyEiCompatShims } from './axilogParser';
-import { compareVersion, parseVersion } from './versionUtils';
+
+const gzip = promisify(zlib.gzip);
+/**
+ * Level 4, not zlib's default 6: on a 4 MB details file it compresses to 679 KB
+ * in 20 ms against 607 KB in 40 ms (27 MB: 4.7 MB in 136 ms vs 4.3 MB in
+ * 324 ms). The work is on the thread pool either way, but it is awaited before
+ * the index entry is saved, so it adds to every ingest's latency.
+ */
+const GZIP_LEVEL = 4;
+const gunzip = promisify(zlib.gunzip);
 
 // ─── Extended adapter (needed for store.delete in clearDpsReportCache) ────────
 
@@ -32,20 +44,43 @@ export type DpsReportCacheEntry = {
     detailsSchemaVersion?: number | null;
     /**
      * The axilog version that produced `detailsPath`, or absent on an entry
-     * written before this was stamped. Read by {@link cachedParserVersionIsStale}.
+     * written before this was stamped. Informational; freshness is decided by
+     * {@link DpsReportCacheEntry.parseKey}, which includes it.
      */
     parserVersion?: string | null;
+    /**
+     * {@link buildDetailsParseKey} for the parse behind `detailsPath`. With the
+     * file hash (the index key) it identifies the parse exactly: when it no
+     * longer matches the current key, a fresh parse would differ. Absent on
+     * entries written before it was stamped, which therefore count as stale.
+     */
+    parseKey?: string | null;
 };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 export const DPS_REPORT_CACHE_KEY = 'dpsReportCacheIndex';
-export const DPS_REPORT_DETAILS_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Upper bound on the details files kept on disk. Past it, the least recently
+ * used files are deleted (see {@link enforceDpsReportCacheDiskBudget}); an
+ * evicted log costs one re-parse the next time it is needed.
+ *
+ * Details used to expire 24 h after they were written, which re-parsed every
+ * log re-ingested the next day even though nothing about the parse had
+ * changed — and still never deleted a file whose log was not re-ingested.
+ * Freshness is now the parse key and size is bounded here instead.
+ */
+export const DPS_REPORT_DETAILS_CACHE_MAX_BYTES = 1024 * 1024 * 1024;
+
+/** File suffix of details written by this build: gzipped JSON. */
+export const DETAILS_FILE_SUFFIX = '.json.gz';
 
 /**
  * Increment this when the pruned-details schema changes in a way that makes
  * old cached files incompatible (e.g. new fields preserved in pruning).
- * Entries written with an older version are treated as expired and re-fetched.
+ * Part of {@link buildDetailsParseKey}, so entries written with an older
+ * version are treated as stale and re-parsed.
  *
  * History:
  *   1 → 2: target combatReplayData.positions now preserved (enemy replay data)
@@ -53,45 +88,95 @@ export const DPS_REPORT_DETAILS_TTL_MS = 24 * 60 * 60 * 1000;
 export const DETAILS_SCHEMA_VERSION = 2;
 
 /**
- * The oldest axilog whose parse output is still worth serving from cache.
+ * What a cached details file depends on besides the log itself, as one
+ * comparable string. Together with the file hash it is the cache key: an entry
+ * whose stamped key differs from the current one would parse differently now,
+ * so it is re-parsed rather than served.
  *
- * Distinct from {@link DETAILS_SCHEMA_VERSION}, which tracks OUR pruning
- * shape; this tracks the parser's. A field the parser never emitted cannot be
- * pruned back in, so an older parse is stale no matter how our own code moves.
- *
- * History:
- *   1.9.0 — per-entity `cc_taken` / `strips_taken` series. Without them the
- *           replay's incoming-CC lane and per-player CC marks render empty,
- *           and nothing in a re-read of the cached file can fill them.
- *  1.12.0 — `blocks.focus.casts_drawn_minions`. 1.11.0 discarded enemy casts
- *           aimed at squad minions, so Enemy Attention's "At Minions" column
- *           reads a flat "—" off an older cache — indistinguishable from the
- *           enemy genuinely never having aimed at a pet.
- *  1.17.0 — the Revenant damage-modifier catalog (Rite of the Great Dwarf,
- *           Demonic Resistance, Vengeful Hammers, ...). An older parse has no
- *           rows for them at all, so Incoming Damage Modifiers silently omits
- *           Rite even after the user re-imports the log to pick it up.
- *  1.18.0 — `sources` on `blocks.boons` rows (the per-skill boon estimate).
- *           An older parse has none, so Boon Output rows stay non-expandable
- *           even for post-rework logs.
+ * - `parserVersion`: the axilog package version. Any change invalidates, which
+ *   subsumes the old `MIN_PARSER_VERSION` floor (1.9.0 cc/strips lanes, 1.12.0
+ *   minion casts, 1.17.0 Revenant modifiers, 1.18.0 boon sources): a parse
+ *   from an older axilog can never carry what a newer one added.
+ * - `parseOptions`: the axilog `ParseOptions` the parse ran with
+ *   (`mapParserSettingsToAxilogOptions`), so toggling timeline arrays or
+ *   damage modifiers re-parses instead of serving a copy with/without them.
+ * - `pruneOptions`: `pruneDetailsForStats` options; coarse mode drops replay
+ *   positions that cannot be pruned back in.
+ * - {@link DETAILS_SCHEMA_VERSION}: our own pruning shape.
  */
-export const MIN_PARSER_VERSION = '1.18.0';
+export interface DetailsParseKeyInput {
+    parserVersion: string | null | undefined;
+    parseOptions?: Record<string, unknown> | null;
+    pruneOptions?: { keepReplayPositions?: boolean } | null;
+}
+
+const stableOptions = (options: Record<string, unknown> | null | undefined): string =>
+    Object.keys(options ?? {})
+        .sort()
+        .map((key) => `${key}:${JSON.stringify((options as Record<string, unknown>)[key])}`)
+        .join(',');
+
+export const buildDetailsParseKey = ({ parserVersion, parseOptions, pruneOptions }: DetailsParseKeyInput): string => [
+    `axilog=${parserVersion || 'unknown'}`,
+    `schema=${DETAILS_SCHEMA_VERSION}`,
+    `parse=${stableOptions(parseOptions)}`,
+    // pruneDetailsForStats keeps positions unless told otherwise.
+    `keepReplayPositions=${pruneOptions?.keepReplayPositions !== false}`,
+].join(';');
 
 /**
- * Whether a cached entry's details were produced by a parser too old to trust.
- *
- * An absent stamp counts as stale: it means the entry predates stamping, so
- * the producing version is unknowable, and "unknown" includes every version
- * this check exists to reject. The cost of being wrong is one re-parse; the
- * cost of guessing fresh is a fight that silently renders without the lanes.
- * Self-healing either way — the re-parse writes a stamp.
+ * Whether an entry's details came from the parse `currentParseKey` describes.
+ * An unstamped entry predates the key, so what produced it is unknowable and
+ * it counts as stale: the cost of being wrong is one re-parse, which stamps it.
  */
-export const cachedParserVersionIsStale = (entry: Pick<DpsReportCacheEntry, 'parserVersion'>): boolean => {
-    const stamped = parseVersion(entry?.parserVersion);
-    if (!stamped) return true;
-    const minimum = parseVersion(MIN_PARSER_VERSION);
-    if (!minimum) return false;
-    return compareVersion(stamped, minimum) < 0;
+export const detailsParseKeyIsCurrent = (
+    entry: Pick<DpsReportCacheEntry, 'parseKey'> | null | undefined,
+    currentParseKey: string,
+): boolean => Boolean(entry?.parseKey) && entry!.parseKey === currentParseKey;
+
+// ─── Details file encoding ────────────────────────────────────────────────────
+
+/**
+ * Read a details file: gzipped JSON (`.json.gz`, written by this build) or the
+ * plain `.json` older builds wrote. Decompression runs on libuv's thread pool;
+ * only the final `JSON.parse` runs on the calling thread (see the note on
+ * {@link readCachedDetailsFile} for why that stays put).
+ */
+export const readDetailsFile = async (detailsPath: string): Promise<any> => {
+    const raw = await fs.promises.readFile(detailsPath);
+    const text = detailsPath.endsWith('.gz') ? (await gunzip(raw)).toString('utf8') : raw.toString('utf8');
+    return JSON.parse(text);
+};
+
+/**
+ * Write `jsonDetails` gzipped to `<cacheDir>/<hash>.json.gz`, via a temp file
+ * and a rename so a concurrent reader never sees half a file (a truncated gzip
+ * fails to read, and a failed read drops the entry's details).
+ */
+const writeDetailsFile = async (cacheDir: string, hash: string, jsonDetails: any): Promise<string> => {
+    const detailsPath = path.join(cacheDir, `${hash}${DETAILS_FILE_SUFFIX}`);
+    const tmpPath = `${detailsPath}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
+    const compressed = await gzip(Buffer.from(JSON.stringify(jsonDetails), 'utf8'), { level: GZIP_LEVEL });
+    try {
+        await fs.promises.writeFile(tmpPath, compressed);
+        await fs.promises.rename(tmpPath, detailsPath);
+    } catch (err) {
+        await fs.promises.unlink(tmpPath).catch(() => undefined);
+        throw err;
+    }
+    return detailsPath;
+};
+
+/** Mark a details file as just used, for {@link enforceDpsReportCacheDiskBudget}'s LRU order. */
+const touchDetailsFile = (detailsPath: string) => {
+    const now = new Date();
+    fs.promises.utimes(detailsPath, now, now).catch(() => undefined);
+};
+
+/** Delete a details file that a newer write for the same hash has superseded. */
+const unlinkSupersededDetails = (previousPath: string | null | undefined, currentPath: string | null | undefined) => {
+    if (!previousPath || previousPath === currentPath) return;
+    fs.promises.unlink(previousPath).catch(() => undefined);
 };
 
 // ─── Pure helpers (no store I/O) ──────────────────────────────────────────────
@@ -274,7 +359,17 @@ export const invalidateDpsReportCacheEntry = (store: StoreAdapter, hash: string,
     saveDpsReportCacheIndex(store, index);
 };
 
-export const loadDpsReportCacheEntry = async (store: StoreAdapter, hash: string) => {
+/**
+ * Load an entry and, when they are still current, its details.
+ *
+ * `currentParseKey` is {@link buildDetailsParseKey} for the parse a cache miss
+ * would run now. Details stamped with a different key (or none) are not read
+ * at all — they would be thrown away for a re-parse anyway — and come back as
+ * `jsonDetails: null` with `detailsStale: true`. The file is left in place:
+ * the re-parse overwrites it, and until then {@link readCachedDetailsFile}
+ * may still need it. Omitting `currentParseKey` skips the check.
+ */
+export const loadDpsReportCacheEntry = async (store: StoreAdapter, hash: string, currentParseKey?: string) => {
     const prunedIndex = await withDpsReportCacheIndexLock(() => {
         const index = loadDpsReportCacheIndex(store);
         if (shouldRunPruneSweep() && pruneDpsReportCacheIndex(index)) {
@@ -289,28 +384,21 @@ export const loadDpsReportCacheEntry = async (store: StoreAdapter, hash: string)
     let jsonDetails: any | null = null;
     /** Applied to a freshly re-read index, never to the snapshot above. */
     let invalidateDetails = false;
-    const detailsCachedAt = Number(entry.detailsCachedAt || entry.createdAt || 0);
-    const detailsExpired = detailsCachedAt > 0 && Date.now() - detailsCachedAt > DPS_REPORT_DETAILS_TTL_MS;
-    if (entry.detailsPath) {
-        if (detailsExpired) {
-            try {
-                fs.unlinkSync(entry.detailsPath);
-            } catch {
-                // Ignore file cleanup errors.
-            }
+    const detailsStale = Boolean(entry.detailsPath)
+        && currentParseKey !== undefined
+        && !detailsParseKeyIsCurrent(entry, currentParseKey);
+    if (entry.detailsPath && !detailsStale) {
+        try {
+            // Re-shimmed for the same reason as readCachedDetailsFile: without
+            // the old 24 h expiry a cached file can outlive the build that
+            // wrote it, and the shims are app code, not part of the parse key.
+            jsonDetails = applyEiCompatShims(await readDetailsFile(entry.detailsPath), entry.detailsPath);
+            touchDetailsFile(entry.detailsPath);
+        } catch {
+            jsonDetails = null;
             entry.detailsPath = null;
             entry.detailsCachedAt = null;
             invalidateDetails = true;
-        } else {
-            try {
-                const raw = await fs.promises.readFile(entry.detailsPath, 'utf8');
-                jsonDetails = JSON.parse(raw);
-            } catch {
-                jsonDetails = null;
-                entry.detailsPath = null;
-                entry.detailsCachedAt = null;
-                invalidateDetails = true;
-            }
         }
     }
     if (invalidateDetails) {
@@ -325,7 +413,7 @@ export const loadDpsReportCacheEntry = async (store: StoreAdapter, hash: string)
         });
     }
 
-    return { entry, jsonDetails };
+    return { entry, jsonDetails, detailsStale };
 };
 
 export const saveDpsReportCacheEntry = async (
@@ -334,7 +422,8 @@ export const saveDpsReportCacheEntry = async (
     hash: string,
     result: UploadResult,
     jsonDetails: any | null,
-    parserVersion?: string | null
+    parserVersion?: string | null,
+    parseKey?: string | null
 ) => {
     const cacheDir = getCacheDir();
     try {
@@ -351,29 +440,33 @@ export const saveDpsReportCacheEntry = async (
         detailsCachedAt: null,
         detailsSchemaVersion: DETAILS_SCHEMA_VERSION,
         parserVersion: parserVersion ?? null,
+        parseKey: null,
     };
 
     // The details file is keyed by hash, so no two concurrent callers can
     // collide on it — only the index needs the lock, and it is taken after
     // this write rather than across it.
     if (jsonDetails) {
-        const detailsPath = path.join(cacheDir, `${hash}.json`);
         try {
-            await fs.promises.writeFile(detailsPath, JSON.stringify(jsonDetails));
-            entry.detailsPath = detailsPath;
+            entry.detailsPath = await writeDetailsFile(cacheDir, hash, jsonDetails);
             entry.detailsCachedAt = Date.now();
+            entry.parseKey = parseKey ?? null;
         } catch {
             entry.detailsPath = null;
             entry.detailsCachedAt = null;
         }
     }
 
+    let superseded: string | null | undefined = null;
     await withDpsReportCacheIndexLock(() => {
         const index = loadDpsReportCacheIndex(store);
+        superseded = index[hash]?.detailsPath;
         index[hash] = entry;
         if (shouldRunPruneSweep()) pruneDpsReportCacheIndex(index);
         saveDpsReportCacheIndex(store, index);
     });
+    if (entry.detailsPath) unlinkSupersededDetails(superseded, entry.detailsPath);
+    scheduleDiskBudgetSweep(store, getCacheDir);
 };
 
 export const updateDpsReportCacheDetails = async (
@@ -381,7 +474,8 @@ export const updateDpsReportCacheDetails = async (
     getCacheDir: () => string,
     hash: string,
     jsonDetails: any,
-    parserVersion?: string | null
+    parserVersion?: string | null,
+    parseKey?: string | null
 ) => {
     const cacheDir = getCacheDir();
     try {
@@ -392,39 +486,45 @@ export const updateDpsReportCacheDetails = async (
 
     if (!loadDpsReportCacheIndex(store)[hash]) return;
 
-    const detailsPath = path.join(cacheDir, `${hash}.json`);
+    let detailsPath: string;
     try {
-        await fs.promises.writeFile(detailsPath, JSON.stringify(jsonDetails));
+        detailsPath = await writeDetailsFile(cacheDir, hash, jsonDetails);
     } catch {
         return; // Ignore cache write errors.
     }
     // Re-read inside the lock: the snapshot taken before the write above is
     // stale by now, and writing it back would drop every entry a concurrent
     // ingest added in the meantime.
+    let superseded: string | null | undefined = null;
     await withDpsReportCacheIndexLock(() => {
         const index = loadDpsReportCacheIndex(store);
         const entry = index[hash];
         if (!entry) return;
+        superseded = entry.detailsPath;
         entry.detailsPath = detailsPath;
         entry.detailsCachedAt = Date.now();
         entry.detailsSchemaVersion = DETAILS_SCHEMA_VERSION;
-        // Follows the details, not the entry: this path replaces the file an
-        // older parser wrote, so the stamp has to move with it.
+        // Follow the details, not the entry: this path replaces the file an
+        // older parser wrote, so the stamps have to move with it.
         entry.parserVersion = parserVersion ?? null;
+        entry.parseKey = parseKey ?? null;
         index[hash] = entry;
         saveDpsReportCacheIndex(store, index);
     });
+    // A `.json` from an older build is replaced by this `.json.gz`.
+    unlinkSupersededDetails(superseded, detailsPath);
+    scheduleDiskBudgetSweep(store, getCacheDir);
 };
 
 /**
- * Read a cached details file straight off disk, ignoring the freshness TTL.
+ * Read a cached details file straight off disk, whatever its parse key.
  *
  * This is the rehydration path, not the upload path. `loadDpsReportCacheEntry`
- * treats an entry older than `DPS_REPORT_DETAILS_TTL_MS` as expired and deletes
- * the file so the next upload re-fetches it — correct when a fresher copy can
- * be obtained, wrong here, where the alternative to a stale copy is no fight at
- * all. Callers only reach this after the in-memory cache has missed, so a
- * day-old parse still beats an empty row. Never mutates the index.
+ * skips details whose parse key is no longer current so the upload path
+ * re-parses them — correct when a fresher copy can be obtained, wrong here,
+ * where the alternative to a stale copy is no fight at all (or a re-parse the
+ * caller does itself). Callers only reach this after the in-memory cache has
+ * missed, so an older parse still beats an empty row. Never mutates the index.
  *
  * The EI compat shims are re-applied on the way out. They run once, at parse
  * time, so a details file written before a given shim existed keeps the
@@ -435,6 +535,14 @@ export const updateDpsReportCacheDetails = async (
  * a player or entity then render one person as two. The shims are idempotent
  * and fill only absent fields, so re-running them costs a walk of `players[]`
  * and heals every future shim addition the same way.
+ *
+ * The read and the gunzip are asynchronous (libuv thread pool); the
+ * `JSON.parse` stays on the calling thread on purpose. The caller needs the
+ * object here — for the in-memory cache and for the IPC reply — and handing a
+ * parsed object back from a worker costs the receiving thread a structured
+ * clone deserialize, which measured 1.2–2.8x slower than the `JSON.parse` it
+ * would replace (29 ms vs 10 ms on a 3 MB details file, 303 ms vs 109 ms on
+ * 27 MB).
  */
 export const readCachedDetailsFile = async (store: StoreAdapter, hash: string): Promise<any | null> => {
     if (!hash) return null;
@@ -442,8 +550,129 @@ export const readCachedDetailsFile = async (store: StoreAdapter, hash: string): 
     const detailsPath = index[hash]?.detailsPath;
     if (!detailsPath) return null;
     try {
-        return applyEiCompatShims(JSON.parse(await fs.promises.readFile(detailsPath, 'utf8')), detailsPath);
+        const details = applyEiCompatShims(await readDetailsFile(detailsPath), detailsPath);
+        touchDetailsFile(detailsPath);
+        return details;
     } catch {
         return null;
     }
+};
+
+// ─── Disk budget (LRU eviction) ───────────────────────────────────────────────
+
+/** Temp/orphan files older than this are swept; younger ones may be mid-write. */
+const ORPHAN_GRACE_MS = 60 * 60 * 1000;
+const DISK_BUDGET_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+let lastDiskBudgetSweepAt = 0;
+let diskBudgetSweepRunning = false;
+
+/**
+ * Test hook — set when the last disk budget sweep ran. The default lets the
+ * next write sweep again; `Date.now()` holds the automatic sweep off.
+ */
+export const resetDpsReportCacheDiskBudgetThrottle = (lastSweepAt = 0) => {
+    lastDiskBudgetSweepAt = lastSweepAt;
+};
+
+/**
+ * Keep the details directory under `maxBytes`, deleting least recently used
+ * files first. Recency is the file's mtime, which every write sets and every
+ * read bumps (`touchDetailsFile`) — so the LRU order costs no index writes.
+ *
+ * Files no index entry points at (a `.json` an older build wrote and a newer
+ * write superseded, a temp file a crash left behind) are deleted outright
+ * once they are older than {@link ORPHAN_GRACE_MS}. Entries whose file is
+ * evicted keep their permalink; only their `detailsPath` is cleared, which is
+ * the same state a missing file already self-heals to (re-parse on demand).
+ *
+ * All filesystem work is asynchronous; the index is touched once, under the
+ * lock, and only if an evicted file was referenced.
+ */
+export const enforceDpsReportCacheDiskBudget = async (
+    store: StoreAdapter,
+    getCacheDir: () => string,
+    maxBytes: number = DPS_REPORT_DETAILS_CACHE_MAX_BYTES
+): Promise<{ evictedFiles: number; evictedBytes: number; totalBytes: number }> => {
+    const cacheDir = getCacheDir();
+    let names: string[];
+    try {
+        names = await fs.promises.readdir(cacheDir);
+    } catch {
+        return { evictedFiles: 0, evictedBytes: 0, totalBytes: 0 };
+    }
+    const referenced = new Set(
+        Object.values(loadDpsReportCacheIndex(store))
+            .map((entry) => entry?.detailsPath)
+            .filter((p): p is string => Boolean(p))
+            .map((p) => path.resolve(p))
+    );
+    const files: Array<{ filePath: string; size: number; mtimeMs: number; orphan: boolean }> = [];
+    for (const name of names) {
+        const filePath = path.resolve(cacheDir, name);
+        try {
+            const stats = await fs.promises.stat(filePath);
+            if (!stats.isFile()) continue;
+            files.push({ filePath, size: stats.size, mtimeMs: stats.mtimeMs, orphan: !referenced.has(filePath) });
+        } catch {
+            // Vanished between readdir and stat.
+        }
+    }
+
+    const now = Date.now();
+    let totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    let evictedFiles = 0;
+    let evictedBytes = 0;
+    const evictedPaths = new Set<string>();
+    const evict = async (file: { filePath: string; size: number }) => {
+        try {
+            await fs.promises.unlink(file.filePath);
+        } catch {
+            return;
+        }
+        evictedPaths.add(file.filePath);
+        evictedFiles += 1;
+        evictedBytes += file.size;
+        totalBytes -= file.size;
+    };
+
+    for (const file of files) {
+        if (file.orphan && now - file.mtimeMs > ORPHAN_GRACE_MS) await evict(file);
+    }
+    if (totalBytes > maxBytes) {
+        const byAge = files
+            .filter((file) => !evictedPaths.has(file.filePath) && !(file.orphan && now - file.mtimeMs <= ORPHAN_GRACE_MS))
+            .sort((a, b) => a.mtimeMs - b.mtimeMs);
+        for (const file of byAge) {
+            if (totalBytes <= maxBytes) break;
+            await evict(file);
+        }
+    }
+
+    if (evictedPaths.size > 0) {
+        await withDpsReportCacheIndexLock(() => {
+            const index = loadDpsReportCacheIndex(store);
+            let changed = false;
+            for (const entry of Object.values(index)) {
+                if (entry?.detailsPath && evictedPaths.has(path.resolve(entry.detailsPath))) {
+                    entry.detailsPath = null;
+                    entry.detailsCachedAt = null;
+                    changed = true;
+                }
+            }
+            if (changed) saveDpsReportCacheIndex(store, index);
+        });
+        console.log(`[Cache] Evicted ${evictedFiles} details file(s) (${(evictedBytes / 1024 / 1024).toFixed(1)} MB); ${(totalBytes / 1024 / 1024).toFixed(1)} MB remain.`);
+    }
+    return { evictedFiles, evictedBytes, totalBytes };
+};
+
+/** Fire-and-forget, throttled {@link enforceDpsReportCacheDiskBudget} after a write. */
+const scheduleDiskBudgetSweep = (store: StoreAdapter, getCacheDir: () => string) => {
+    const now = Date.now();
+    if (diskBudgetSweepRunning || now - lastDiskBudgetSweepAt < DISK_BUDGET_SWEEP_INTERVAL_MS) return;
+    lastDiskBudgetSweepAt = now;
+    diskBudgetSweepRunning = true;
+    enforceDpsReportCacheDiskBudget(store, getCacheDir)
+        .catch((err) => console.warn('[Cache] Disk budget sweep failed:', err?.message || err))
+        .finally(() => { diskBudgetSweepRunning = false; });
 };

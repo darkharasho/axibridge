@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LogWatcher } from '../watcher';
+import { LogWatcher, isAtomicallyWrittenLog } from '../watcher';
 
 // Real filesystem and a real recursive fs.watch: the bug this guards against
 // lived in how the watcher talks to the OS, which a mocked fs cannot show.
@@ -110,6 +110,49 @@ describe('LogWatcher', () => {
         expect(peakLateMs).toBeLessThan(1000);
         expect(detected).toEqual([log]);
     }, 20_000);
+
+    describe('atomically written axidps logs', () => {
+        // A stability window long enough that only a skipped wait can report
+        // within the test's settle time.
+        const LONG_STABILITY_MS = 5000;
+        let slowWatcher: LogWatcher;
+        let slowDetected: string[];
+
+        beforeEach(() => {
+            slowDetected = [];
+            slowWatcher = new LogWatcher({ stabilityMs: LONG_STABILITY_MS, maxDepth: 2 });
+            slowWatcher.on('log-detected', (filePath: string) => slowDetected.push(filePath));
+        });
+
+        afterEach(() => slowWatcher.stop());
+
+        it('recognises only *_axidps.zevtc names', () => {
+            expect(isAtomicallyWrittenLog(path.join(root, '20261203-200000_axidps.zevtc'))).toBe(true);
+            expect(isAtomicallyWrittenLog(path.join(root, '20261203-200000_AXIDPS.ZEVTC'))).toBe(true);
+            expect(isAtomicallyWrittenLog(path.join(root, '20261203-200000.zevtc'))).toBe(false);
+            expect(isAtomicallyWrittenLog(path.join(root, '20261203-200000_axidps.evtc'))).toBe(false);
+            expect(isAtomicallyWrittenLog(path.join(root, '20261203-200000_axidps.zevtc.tmp'))).toBe(false);
+        });
+
+        it('reports an axidps log renamed into place without the stability wait', async () => {
+            slowWatcher.start(root);
+            await settle(50);
+            const tmp = path.join(root, '20261203-200000_axidps.zevtc.tmp');
+            const log = path.join(root, '20261203-200000_axidps.zevtc');
+            fs.writeFileSync(tmp, 'evtc');
+            fs.renameSync(tmp, log);
+            await settle(500);
+            expect(slowDetected).toEqual([log]);
+        });
+
+        it('still waits for any other log to settle', async () => {
+            slowWatcher.start(root);
+            await settle(50);
+            fs.writeFileSync(path.join(root, '20261203-200000.zevtc'), 'evtc');
+            await settle(500);
+            expect(slowDetected).toEqual([]);
+        });
+    });
 
     it('stops reporting after stop()', async () => {
         watcher.start(root);

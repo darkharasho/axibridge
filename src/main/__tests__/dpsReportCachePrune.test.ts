@@ -7,8 +7,7 @@ import {
     resetDpsReportCachePruneThrottle,
     saveDpsReportCacheEntry,
     readCachedDetailsFile,
-    DPS_REPORT_CACHE_KEY,
-    DPS_REPORT_DETAILS_TTL_MS
+    DPS_REPORT_CACHE_KEY
 } from '../dpsReportCache';
 
 const makeStore = (initial: Record<string, any> = {}) => {
@@ -93,17 +92,17 @@ describe('readCachedDetailsFile', () => {
         tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'axibridge-rehydrate-test-'));
     });
 
-    it('returns details past the TTL and leaves the file in place', async () => {
-        // The rehydration path has no fresher source to fall back on: expiring
+    it('returns details from a stale parse and leaves the file in place', async () => {
+        // The rehydration path has no fresher source to fall back on: refusing
         // a details file here means the log renders as no fight at all, so the
         // stale copy wins. `loadDpsReportCacheEntry` deliberately does the
         // opposite, and that difference is the point of this function.
         const detailsPath = path.join(tmpDir, 'old.json');
         fs.writeFileSync(detailsPath, JSON.stringify({ players: [{ account: 'a.1234' }] }));
-        const staleAt = Date.now() - DPS_REPORT_DETAILS_TTL_MS - 1000;
+        const staleAt = Date.now() - 7 * 24 * 60 * 60 * 1000;
         const store = makeStore({
             [DPS_REPORT_CACHE_KEY]: {
-                old: { hash: 'old', createdAt: staleAt, result: { permalink: 'p' }, detailsPath, detailsCachedAt: staleAt }
+                old: { hash: 'old', createdAt: staleAt, result: { permalink: 'p' }, detailsPath, detailsCachedAt: staleAt, parseKey: 'axilog=1.0.0' }
             }
         });
 
