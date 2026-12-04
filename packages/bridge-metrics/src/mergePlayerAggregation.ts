@@ -367,10 +367,16 @@ const clonePlayerSkillEntry = (entry: PlayerSkillDamageEntry): PlayerSkillDamage
     min: asMinSentinel(entry.min),
 });
 
-const clonePlayerBreakdownRow = <T extends { skills: Map<string, PlayerSkillDamageEntry> }>(row: T): T => ({
-    ...cloneDeep(row),
-    skills: new Map([...row.skills].map(([id, entry]) => [id, clonePlayerSkillEntry(entry)])),
-});
+/** Copied key by key so `skills` is cloned once, and key order is kept. */
+const clonePlayerBreakdownRow = <T extends { skills: Map<string, PlayerSkillDamageEntry> }>(row: T): T => {
+    const out: any = {};
+    Object.entries(row).forEach(([key, value]) => {
+        out[key] = key === 'skills'
+            ? new Map([...row.skills].map(([id, entry]) => [id, clonePlayerSkillEntry(entry)]))
+            : cloneDeep(value);
+    });
+    return out;
+};
 
 const mergePlayerSkillEntryInto = (existing: PlayerSkillDamageEntry, incoming: PlayerSkillDamageEntry): void => {
     existing.name = upgradeSkillName(existing.name, incoming.name);
