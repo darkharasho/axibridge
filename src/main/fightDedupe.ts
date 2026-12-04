@@ -1,0 +1,87 @@
+import type { FightIdentity } from './fightIdentity';
+
+/**
+ * A player running both arcdps and axidps saves two logs of every fight:
+ * arcdps's `.zevtc` and axidps's `_axidps.zevtc`. They differ byte for byte,
+ * so the file-hash cache cannot tell them apart; {@link FightDedupe} does, from
+ * the fight's identity, so the fight is counted, uploaded and posted once.
+ */
+
+/** How far apart two copies' `LOG_START`s may be and still be one fight. */
+export const SAME_FIGHT_START_TOLERANCE_S = 15;
+
+/**
+ * On live watching, how long a non-axidps log waits before it is processed so
+ * axidps's copy of the same fight (complete the moment it appears) claims first.
+ */
+export const AXIDPS_GRACE_MS = 15000;
+
+const DEFAULT_MAX_CLAIMS = 2000;
+
+const baseName = (filePath: string) => filePath.split(/[\\/]/).pop() ?? filePath;
+
+/** axidps's own names: `<stem>_axidps.zevtc` or `<stem>_axidps_<n>.zevtc`. */
+export const isAxidpsLog = (filePath: string): boolean =>
+    /_axidps(?:_\d+)?\.z?evtc$/i.test(baseName(filePath));
+
+/** The delay before a live-detected log is processed. */
+export const liveGraceMs = (filePath: string, axidpsFolderWatched: boolean): number =>
+    axidpsFolderWatched && !isAxidpsLog(filePath) ? AXIDPS_GRACE_MS : 0;
+
+const sameFight = (a: FightIdentity, b: FightIdentity): boolean => {
+    if (a.pov === null || a.pov !== b.pov) return false;
+    const samePlace = a.mapId !== null && b.mapId !== null ? a.mapId === b.mapId : a.bossId === b.bossId;
+    if (!samePlace) return false;
+    if (a.startUnix === null || b.startUnix === null) return false;
+    return Math.abs(a.startUnix - b.startUnix) <= SAME_FIGHT_START_TOLERANCE_S;
+};
+
+export class FightDedupe {
+    /** Insertion-ordered, so the first key is the oldest claim. */
+    private readonly claims = new Map<string, FightIdentity>();
+
+    constructor(private readonly maxClaims = DEFAULT_MAX_CLAIMS) {}
+
+    /**
+     * Claim `filePath`'s fight. Returns the log that already claimed it when
+     * this one is the other logger's copy of the same fight; such a duplicate
+     * is not recorded, so it stays a duplicate if it comes back. Only an
+     * arcdps/axidps pair can match: two logs from the same logger never do.
+     */
+    claim(filePath: string, identity: FightIdentity): { duplicateOf: string | null } {
+        if (this.claims.has(filePath)) return { duplicateOf: null };
+        const axidps = isAxidpsLog(filePath);
+        for (const [claimedPath, claimed] of this.claims) {
+            if (isAxidpsLog(claimedPath) === axidps) continue;
+            if (sameFight(claimed, identity)) return { duplicateOf: claimedPath };
+        }
+        this.claims.set(filePath, identity);
+        while (this.claims.size > this.maxClaims) {
+            const oldest = this.claims.keys().next().value;
+            if (oldest === undefined) break;
+            this.claims.delete(oldest);
+        }
+        return { duplicateOf: null };
+    }
+}
+
+/**
+ * The `upload-complete` payload that finishes a skipped duplicate's row, or
+ * null when the renderer was never told about the file (a live-watched log
+ * has no row until processing reports on it, so it simply never appears).
+ * Batch imports and retries create the row up front; finishing it keeps the
+ * row from sitting in "pending" and lets a bulk import count it as done.
+ */
+export const duplicateRowUpdate = (
+    filePath: string,
+    duplicateOf: string,
+    { rowShown }: { rowShown: boolean },
+): { id: string; filePath: string; status: 'error'; error: string } | null => {
+    if (!rowShown) return null;
+    return {
+        id: baseName(filePath),
+        filePath,
+        status: 'error',
+        error: `Same fight as ${baseName(duplicateOf)}, skipped so it is only counted once.`,
+    };
+};
