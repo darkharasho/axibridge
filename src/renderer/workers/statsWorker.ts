@@ -43,6 +43,23 @@ interface ReplayRequest {
     ownedIds: string[];
 }
 const replayRequests = new Map<number, ReplayRequest>();
+// Requests that already got a failure reply; their remaining replayLog
+// messages are dropped silently (replayEnd still replies, it is the last one).
+const failedReplayRequests = new Set<number>();
+
+const postReplayFailure = (token: unknown, requestId: number, error: string) => {
+    (self as any).postMessage({ type: 'replay', token, requestId, error });
+};
+
+const failReplayRequest = (token: unknown, requestId: number, error: string) => {
+    replayRequests.delete(requestId);
+    failedReplayRequests.add(requestId);
+    postReplayFailure(token, requestId, error);
+};
+
+const failAllReplayRequests = (error: string) => {
+    [...replayRequests].forEach(([requestId, request]) => failReplayRequest(request.token, requestId, error));
+};
 
 const hasMismatchedToken = (data: any) =>
     typeof data?.token === 'number' && data.token !== currentToken;
@@ -251,13 +268,21 @@ const handleReplay = (data: any) => {
         return;
     }
     const request = replayRequests.get(data.requestId);
-    if (!request) return;
+    if (!request) {
+        if (data.type === 'replayEnd') {
+            failedReplayRequests.delete(data.requestId);
+            postReplayFailure(data.token, data.requestId, 'unknown replay request');
+        } else if (!failedReplayRequests.has(data.requestId)) {
+            failReplayRequest(data.token, data.requestId, 'unknown replay request');
+        }
+        return;
+    }
     if (data.type === 'replayLog') {
         // A payload is used once and never stored; a ref reads the payload store.
         const payload = data.payload !== undefined ? data.payload : payloadStore.get(data.ref);
         if (payload === undefined) {
             console.error('[StatsWorker] Missing payload for replay ref:', data.ref);
-            replayRequests.delete(data.requestId);
+            failReplayRequest(request.token, data.requestId, 'missing payload for replay ref');
             return;
         }
         const id = String(payload?.filePath || payload?.id || `idx-${request.ids.length + 1}`);
@@ -268,6 +293,7 @@ const handleReplay = (data: any) => {
     }
     // replayEnd
     replayRequests.delete(data.requestId);
+    failedReplayRequests.delete(data.requestId);
     const replayFights = buildReplayFights(request.entries, { precisePositions: request.preciseReplay });
     (self as any).postMessage({
         type: 'replay',
@@ -330,6 +356,9 @@ self.onmessage = (event: MessageEvent) => {
 
 function handleMessage(data: any, frameState: any) {
     if (data?.type === 'reset') {
+        // Abandoned replay requests would leak their payloads and leave the
+        // caller waiting; answer them with a failure.
+        failAllReplayRequests('replay request cancelled by reset');
         aggregator = new IncrementalAggregator();
         ingestedLogCount = 0;
         ingestedLogIds = [];
@@ -367,7 +396,14 @@ function handleMessage(data: any, frameState: any) {
     if (data?.type === 'log' && typeof data.key === 'string' && data.payload !== undefined) {
         payloadStore.set(data.key, data.payload);
     }
-    if (hasMismatchedToken(data)) return;
+    if (hasMismatchedToken(data)) {
+        if (typeof data?.type === 'string' && data.type.startsWith('replay') && typeof data.requestId === 'number') {
+            if (data.type === 'replayEnd') failedReplayRequests.delete(data.requestId);
+            replayRequests.delete(data.requestId);
+            postReplayFailure(data.token, data.requestId, 'stale token');
+        }
+        return;
+    }
     if (data?.type === 'settings') {
         aggregator = new IncrementalAggregator({
             precomputedStats: data.payload?.precomputedStats,

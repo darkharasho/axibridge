@@ -261,4 +261,47 @@ describe('statsWorker frames', () => {
         expect(lastResult().diagnostics.framesMerged).toBe(0);
         expect(lastResult().replayKey).toBe(buildReplayKey(LOGS3.map((l) => l.filePath), false, []));
     });
+
+    describe('replay failure replies', () => {
+        const failures = (posted: any[]) => posted.filter((m) => m.type === 'replay');
+
+        it('an unknown ref replies with a failure and never a later success', async () => {
+            const { send, posted } = await bootWorker();
+            send({ type: 'reset', token: 1, totalLogs: 1 });
+            send({ type: 'replayStart', token: 1, requestId: 3, preciseReplay: false });
+            send({ type: 'replayLog', token: 1, requestId: 3, index: 0, ref: 'nope' });
+            send({ type: 'replayLog', token: 1, requestId: 3, index: 1, payload: streamPayload(LOGS3[0]) });
+            send({ type: 'replayEnd', token: 1, requestId: 3 });
+            const replies = failures(posted);
+            expect(replies[0]).toEqual({ type: 'replay', token: 1, requestId: 3, error: expect.any(String) });
+            expect(replies.every((m) => m.error && m.replayFights === undefined && m.replayKey === undefined)).toBe(true);
+        });
+
+        it('replayEnd for an unknown requestId replies with a failure', async () => {
+            const { send, posted } = await bootWorker();
+            send({ type: 'reset', token: 1, totalLogs: 1 });
+            send({ type: 'replayEnd', token: 1, requestId: 99 });
+            expect(failures(posted)).toEqual([{ type: 'replay', token: 1, requestId: 99, error: expect.any(String) }]);
+        });
+
+        it('a stale-token replayEnd replies with a failure on its own token', async () => {
+            const { send, posted } = await bootWorker();
+            send({ type: 'reset', token: 5, totalLogs: 1 });
+            send({ type: 'replayEnd', token: 4, requestId: 8 });
+            expect(failures(posted)).toEqual([{ type: 'replay', token: 4, requestId: 8, error: expect.any(String) }]);
+        });
+
+        it('reset mid-request fails the request, and a later replayEnd fails too', async () => {
+            const { send, posted } = await bootWorker();
+            send({ type: 'reset', token: 1, totalLogs: 1 });
+            send({ type: 'replayStart', token: 1, requestId: 4, preciseReplay: false });
+            send({ type: 'replayLog', token: 1, requestId: 4, index: 0, payload: streamPayload(LOGS3[0]) });
+            send({ type: 'reset', token: 2, totalLogs: 1 });
+            expect(failures(posted)).toEqual([{ type: 'replay', token: 1, requestId: 4, error: expect.any(String) }]);
+            send({ type: 'replayEnd', token: 1, requestId: 4 });
+            const replies = failures(posted);
+            expect(replies).toHaveLength(2);
+            expect(replies.every((m) => m.error && m.replayFights === undefined)).toBe(true);
+        });
+    });
 });
