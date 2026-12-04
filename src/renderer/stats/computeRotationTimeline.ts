@@ -246,6 +246,23 @@ export function extractRotationTimelineFrame(
 }
 
 /**
+ * The ids of `target.fights`, kept beside the accumulator so a merge doesn't
+ * rebuild the set from every fight. Ingest pushes fights directly, so the set
+ * catches up from the count it last saw; a shrunk array is rebuilt.
+ */
+const seenFightIdsByAcc = new WeakMap<RotationTimelineAccumulator, { ids: Set<string>; count: number }>();
+const seenFightIds = (target: RotationTimelineAccumulator): { ids: Set<string>; count: number } => {
+    let seen = seenFightIdsByAcc.get(target);
+    if (!seen || seen.count > target.fights.length) {
+        seen = { ids: new Set(), count: 0 };
+        seenFightIdsByAcc.set(target, seen);
+    }
+    for (let i = seen.count; i < target.fights.length; i += 1) seen.ids.add(target.fights[i].id);
+    seen.count = target.fights.length;
+    return seen;
+};
+
+/**
  * Merge a frame into the target accumulator. Worker frames can be replayed
  * (a re-flush resends a log), so merge is idempotent per fight id rather than
  * a blind concat.
@@ -256,12 +273,13 @@ export function mergeRotationTimelineFrame(
 ): void {
     if (!frame) return;
     // Dedup by fight id, first-write-wins.
-    const seen = new Set(target.fights.map((f) => f.id));
+    const seen = seenFightIds(target);
     for (const fight of frame.fights || []) {
-        if (seen.has(fight.id)) continue;
-        seen.add(fight.id);
+        if (seen.ids.has(fight.id)) continue;
+        seen.ids.add(fight.id);
         target.fights.push(fight);
     }
+    seen.count = target.fights.length;
     // Only set recorded to true if frame has it; do not turn it off.
     if (frame.recorded) target.recorded = true;
 }
