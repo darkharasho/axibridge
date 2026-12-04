@@ -1740,7 +1740,7 @@ git commit -m "feat(map-slice): attach the slice to fight-report embeds"
 
 ### Task 9: Allow `image` on bridged embeds (axitools repo)
 
-**This task is in a different repository:** `/home/mstephens/Documents/GitHub/axitools`. Do not edit it from an axibridge worktree; work in the axitools checkout on its own branch.
+**This task is in a different repository:** the axitools checkout. Do not edit it from an axibridge worktree; work in the axitools checkout on its own branch.
 
 `ALLOWED_EMBED_KEYS` has no `image`, so `_validate_embed` raises `embed key not allowed: image` and the relay 400s on any bridged report carrying a slice. The relay's multipart handling is already in place — this whitelist entry is the only gap.
 

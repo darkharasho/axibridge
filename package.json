@@ -5,7 +5,7 @@
     "description": "AxiBridge - Guild Wars 2 arcDPS Log Uploader",
     "author": {
         "name": "darkharasho",
-        "email": "mstephens@example.com"
+        "email": "144265798+darkharasho@users.noreply.github.com"
     },
     "license": "GPL-3.0-only",
     "workspaces": [
@@ -157,13 +157,7 @@
             "target": [
                 "nsis"
             ],
-            "icon": "public/img/AxiBridge-white.png",
-            "azureSignOptions": {
-                "publisherName": "Michael Stephens",
-                "endpoint": "https://eus.codesigning.azure.net/",
-                "codeSigningAccountName": "darkharasho-signing",
-                "certificateProfileName": "public-trust"
-            }
+            "icon": "public/img/AxiBridge-white.png"
         },
         "nsis": {
             "oneClick": true,

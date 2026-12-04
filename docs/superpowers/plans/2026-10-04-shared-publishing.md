@@ -25,7 +25,7 @@
 - `index.json` gains `generator: { app: 'axibridge', version }`; entries gain optional `publishedBy: string`.
 - Permission lookup failure ⇒ treat as non-admin (never write appearance/logo).
 - Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. If GPG signing fails with "agent returned an error", retry once, then use `--no-gpg-sign` and say so.
-- Work only inside `/var/home/mstephens/Documents/GitHub/axibridge` on branch `feat/shared-publishing`. Never run `git reset`, `git checkout -- .`, `git clean`, or `git stash`. Run long `npm`/`npx` commands in the foreground.
+- Work only inside the axibridge checkout on branch `feat/shared-publishing`. Never run `git reset`, `git checkout -- .`, `git clean`, or `git stash`. Run long `npm`/`npx` commands in the foreground.
 
 ## Review Focus
 

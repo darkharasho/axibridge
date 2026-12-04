@@ -186,7 +186,7 @@ re-parsed and re-published.
   *that specific test* fails, then restore from a pre-edit `cp` copy — never
   `git checkout`/`reset`/`stash`.
 - **Discord read access** for verifying posted embeds needs the **deployed**
-  AxiTools bot token on `mstephens@venus.local` (`~/axitools/.env`). The local
+  AxiTools bot token on the bot host (`~/axitools/.env`). The local
   `axitools/.env` token is a different bot ("GW2 Tools Beta") that is not in
   that guild.
 

@@ -39,9 +39,10 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
-  # Linux needs no code-signing. Windows is signed with Azure Artifact Signing
-  # (build.win.azureSignOptions in package.json); electron-builder reads the
-  # AZURE_* credentials from the environment.
+  # Linux needs no code-signing. Windows is signed with Azure Artifact Signing.
+  # The signing options are passed on the command line (not in package.json) so
+  # the publisher name stays in the WIN_PUBLISHER_NAME secret; electron-builder
+  # reads the AZURE_* credentials from the environment.
   build:
     needs: [test]
     strategy:
@@ -82,8 +83,9 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
         run: |
-          for v in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; do
+          for v in AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET WIN_PUBLISHER_NAME; do
             [ -n "${!v}" ] || { echo "::error::Secret $v is not set (run ~/.claude/templates/windows-signing/set-azure-signing-secrets.sh axibridge)."; exit 1; }
           done
 
@@ -93,7 +95,19 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: npx electron-builder ${{ matrix.args }} --publish always
+          WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+        shell: bash
+        run: |
+          sign=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            sign=(
+              "--config.win.azureSignOptions.publisherName=$WIN_PUBLISHER_NAME"
+              --config.win.azureSignOptions.endpoint=https://eus.codesigning.azure.net/
+              --config.win.azureSignOptions.codeSigningAccountName=darkharasho-signing
+              --config.win.azureSignOptions.certificateProfileName=public-trust
+            )
+          fi
+          npx electron-builder ${{ matrix.args }} "${sign[@]}" --publish always
 
       # The release stays a draft if this fails, since publish needs every build.
       - name: Verify the Windows installer is signed

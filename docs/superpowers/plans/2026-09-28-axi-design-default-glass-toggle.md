@@ -465,7 +465,7 @@ Expected: FAIL on the new test — `expect(container.querySelector('.bridge-sear
 Run:
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 FILES="src/renderer/app/AxiRail.tsx
 src/renderer/app/FilePickerModal.tsx
 src/renderer/app/ProcessingStrip.tsx
@@ -1538,7 +1538,7 @@ with:
 Drop the `tokens.css` import (line 27) and every `body.axi-design ` prefix. Run:
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 sed -i -e "/@import '@axiapps\/axi-design\/tokens.css';/d" \
        -e 's/body\.axi-design/[data-axi-accent] body/g' \
        src/renderer/axi-design.css
@@ -2699,7 +2699,7 @@ Expected: hits only in `scripts/dedupe-web-themes.mjs`, `src/shared/__tests__/st
 - [ ] **Step 2: Delete**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git rm -r web/web-report-themes public/web-report-themes
 git rm scripts/dedupe-web-themes.mjs
 git rm src/shared/__tests__/statsThemesContract.test.ts
