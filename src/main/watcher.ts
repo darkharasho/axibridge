@@ -18,6 +18,15 @@ const isLogFile = (filePath: string) => {
 };
 
 /**
+ * Logs axidps writes: it writes a temp file, fsyncs it and renames it into
+ * place, so a `*_axidps.zevtc` is already complete the moment it appears and
+ * the stability wait would only add {@link LOG_WRITE_STABILITY_MS} of latency.
+ * Every other log keeps the wait: arcdps and other loggers may write in place.
+ */
+export const isAtomicallyWrittenLog = (filePath: string): boolean =>
+    path.basename(filePath).toLowerCase().endsWith('_axidps.zevtc');
+
+/**
  * Whether `fs.watch({ recursive: true })` is a single native OS watch here.
  * Elsewhere (Linux) Node emulates it in JavaScript, and the emulation is the
  * freeze this module exists to avoid — see {@link LogWatcher}.
@@ -185,6 +194,8 @@ export class LogWatcher extends EventEmitter {
     /**
      * Wait until the file's size and mtime are unchanged across one stability
      * window, so a log arcdps is still writing is not parsed half-finished.
+     * An atomically written log ({@link isAtomicallyWrittenLog}) is handed on
+     * as soon as it is seen to be a file.
      */
     private async awaitWriteFinish(filePath: string, previous: fs.Stats | null): Promise<void> {
         let stats: fs.Stats;
@@ -199,7 +210,9 @@ export class LogWatcher extends EventEmitter {
             this.pending.delete(filePath);
             return;
         }
-        if (previous && previous.size === stats.size && previous.mtimeMs === stats.mtimeMs) {
+        const settled = isAtomicallyWrittenLog(filePath)
+            || (previous !== null && previous.size === stats.size && previous.mtimeMs === stats.mtimeMs);
+        if (settled) {
             this.pending.delete(filePath);
             this.emitted.add(filePath);
             console.log(`New log detected: ${filePath}`);
