@@ -35,6 +35,25 @@ describe('isAxidpsLog', () => {
 });
 
 describe('FightDedupe', () => {
+    it('release drops a claim so the other copy is no longer a duplicate', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight());
+        d.release(ARC);
+        expect(d.claim(AXI, fight())).toEqual({ duplicateOf: null });
+        // and the released path can claim again
+        const d2 = new FightDedupe();
+        d2.claim(ARC, fight());
+        d2.release(ARC);
+        expect(d2.claim(ARC, fight())).toEqual({ duplicateOf: null });
+        expect(d2.claim(AXI, fight())).toEqual({ duplicateOf: ARC });
+    });
+
+    it('compares the recorder case-insensitively', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight({ pov: 'Recorder.1234' }));
+        expect(d.claim(AXI, fight({ pov: 'RECORDER.1234' }))).toEqual({ duplicateOf: ARC });
+    });
+
     it('marks the axidps copy of an already-claimed arcdps fight as a duplicate', () => {
         const d = new FightDedupe();
         expect(d.claim(ARC, fight())).toEqual({ duplicateOf: null });

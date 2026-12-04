@@ -25,7 +25,7 @@ const pathKey = (p: string) => {
  *  - the `Guild Wars 2/axidps/logs` sibling when `logDirectory` is arcdps's
  *    default `Guild Wars 2/addons/arcdps/arcdps.cbtlogs`;
  *  - `<documentsDir>/Guild Wars 2/axidps/logs`.
- * Only folders that exist, each once, and none equal to or inside
+ * Only folders that exist, each once, and none equal to, inside or containing
  * `logDirectory` (its recursive watch already covers those).
  */
 export const axidpsLogFolders = (
@@ -49,7 +49,7 @@ export const axidpsLogFolders = (
         const key = pathKey(candidate);
         if (seen.has(key)) continue;
         seen.add(key);
-        if (dirKey && (key === dirKey || key.startsWith(`${dirKey}/`))) continue;
+        if (dirKey && (key === dirKey || key.startsWith(`${dirKey}/`) || dirKey.startsWith(`${key}/`))) continue;
         if (!exists(candidate)) continue;
         folders.push(candidate);
     }

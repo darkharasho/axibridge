@@ -29,7 +29,7 @@ export const liveGraceMs = (filePath: string, axidpsFolderWatched: boolean): num
     axidpsFolderWatched && !isAxidpsLog(filePath) ? AXIDPS_GRACE_MS : 0;
 
 const sameFight = (a: FightIdentity, b: FightIdentity): boolean => {
-    if (a.pov === null || a.pov !== b.pov) return false;
+    if (a.pov === null || b.pov === null || a.pov.toLowerCase() !== b.pov.toLowerCase()) return false;
     const samePlace = a.mapId !== null && b.mapId !== null ? a.mapId === b.mapId : a.bossId === b.bossId;
     if (!samePlace) return false;
     if (a.startUnix === null || b.startUnix === null) return false;
@@ -41,6 +41,11 @@ export class FightDedupe {
     private readonly claims = new Map<string, FightIdentity>();
 
     constructor(private readonly maxClaims = DEFAULT_MAX_CLAIMS) {}
+
+    /** Forget `filePath`'s claim, e.g. because its run failed and may be retried. */
+    release(filePath: string): void {
+        this.claims.delete(filePath);
+    }
 
     /**
      * Claim `filePath`'s fight. Returns the log that already claimed it when

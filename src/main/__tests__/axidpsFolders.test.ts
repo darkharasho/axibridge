@@ -55,4 +55,10 @@ describe('axidpsLogFolders', () => {
         expect(axidpsLogFolders(null, '/docs', existsOnly(docs))).toEqual([docs]);
         expect(axidpsLogFolders('', '', () => true)).toEqual([]);
     });
+
+    it('drops an axidps folder that contains logDirectory', () => {
+        const docs = '/docs/Guild Wars 2/axidps/logs';
+        const logDir = '/docs/Guild Wars 2/axidps/logs/sub';
+        expect(axidpsLogFolders(logDir, '/docs', existsOnly(docs))).toEqual([]);
+    });
 });
