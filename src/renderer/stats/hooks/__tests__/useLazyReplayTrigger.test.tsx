@@ -51,4 +51,35 @@ describe('useLazyReplayTrigger', () => {
         await act(async () => { rerender({ embedded: false, stats: lazy(), activeCategory: 'replay', requester }); });
         expect(requester).toHaveBeenCalledTimes(2);
     });
+
+    it('is not loading once the stats are replaced by a non-lazy (re-injected) result mid-flight', async () => {
+        let resolve!: (v: any[] | null) => void;
+        const requester = vi.fn(() => new Promise<any[] | null>((r) => { resolve = r; }));
+        const { result, rerender } = renderHook((p: Props) => useLazyReplayTrigger(p), {
+            initialProps: { embedded: false, stats: lazy(), activeCategory: 'replay', requester } as Props,
+        });
+        expect(result.current.replayLoading).toBe(true);
+        await act(async () => { rerender({ embedded: false, stats: { replayFights: [] }, activeCategory: 'replay', requester }); });
+        expect(result.current.replayLoading).toBe(false);
+        await act(async () => { resolve([]); });
+        expect(result.current.replayLoading).toBe(false);
+    });
+
+    it('survives leaving and returning to Replay mid-flight without re-requesting or sticking', async () => {
+        let resolve!: (v: any[] | null) => void;
+        const requester = vi.fn(() => new Promise<any[] | null>((r) => { resolve = r; }));
+        const stats = lazy();
+        const { result, rerender } = renderHook((p: Props) => useLazyReplayTrigger(p), {
+            initialProps: { embedded: false, stats, activeCategory: 'replay', requester } as Props,
+        });
+        expect(result.current.replayLoading).toBe(true);
+        await act(async () => { rerender({ embedded: false, stats, activeCategory: 'overview', requester }); });
+        expect(result.current.replayLoading).toBe(false);
+        await act(async () => { rerender({ embedded: false, stats, activeCategory: 'replay', requester }); });
+        expect(result.current.replayLoading).toBe(true);
+        expect(requester).toHaveBeenCalledTimes(1);
+        await act(async () => { resolve([]); });
+        expect(result.current.replayLoading).toBe(false);
+        expect(requester).toHaveBeenCalledTimes(1);
+    });
 });

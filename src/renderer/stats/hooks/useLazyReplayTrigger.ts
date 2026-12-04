@@ -15,7 +15,10 @@ interface Options {
  * fights itself, so the resolved value is not used here.
  */
 export const useLazyReplayTrigger = ({ embedded, stats, activeCategory, requester }: Options): { replayLoading: boolean } => {
-    const [replayLoading, setReplayLoading] = useState(false);
+    // The stats object whose request is currently in flight. Loading is derived
+    // from it, so it can never stick: it is only true while the request belongs
+    // to the stats object on screen and that object is still lazy.
+    const [inFlight, setInFlight] = useState<object | null>(null);
     const requestedForRef = useRef<object | null>(null);
     const lazy = !embedded && Boolean(stats?.replayFightsLazy) && activeCategory === 'replay';
 
@@ -23,12 +26,10 @@ export const useLazyReplayTrigger = ({ embedded, stats, activeCategory, requeste
         if (!lazy || !requester || !stats) return;
         if (requestedForRef.current === stats) return;
         requestedForRef.current = stats;
-        let cancelled = false;
-        setReplayLoading(true);
-        const done = () => { if (!cancelled) setReplayLoading(false); };
+        setInFlight(stats);
+        const done = () => setInFlight((cur) => (cur === stats ? null : cur));
         requester().then(done, done);
-        return () => { cancelled = true; };
     }, [lazy, requester, stats]);
 
-    return { replayLoading };
+    return { replayLoading: lazy && inFlight !== null && inFlight === stats };
 };
