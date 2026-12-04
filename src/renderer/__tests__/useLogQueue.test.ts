@@ -203,4 +203,43 @@ describe('useLogQueue', () => {
         // Status promotion still belongs to the aggregation pipeline.
         expect(result.current.logs[0].status).toBe('calculating');
     });
+
+    it('keeps first-insertion order when completions arrive out of order', () => {
+        const { result } = renderQueue(true);
+        const paths = ['a.zevtc', 'b.zevtc', 'c.zevtc'];
+
+        act(() => {
+            paths.forEach((filePath) => {
+                result.current.queueLogUpdate({
+                    id: `log-${filePath}`,
+                    filePath,
+                    status: 'queued',
+                } as unknown as ILogData);
+            });
+        });
+        act(() => {
+            vi.runAllTimers();
+        });
+
+        const orderAfterFirstFlush = result.current.logs.map((l) => l.filePath);
+        expect([...orderAfterFirstFlush].sort()).toEqual(paths);
+
+        // Parse pool completes fights out of order: c, a, b.
+        ['c.zevtc', 'a.zevtc', 'b.zevtc'].forEach((filePath) => {
+            act(() => {
+                result.current.queueLogUpdate({
+                    id: `log-${filePath}`,
+                    filePath,
+                    status: 'calculating',
+                    detailsStatus: 'available',
+                } as unknown as ILogData);
+            });
+            act(() => {
+                vi.runAllTimers();
+            });
+        });
+
+        expect(result.current.logs.map((l) => l.filePath)).toEqual(orderAfterFirstFlush);
+        expect(result.current.logs.every((l) => l.detailsStatus === 'available')).toBe(true);
+    });
 });

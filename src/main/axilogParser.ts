@@ -17,7 +17,7 @@
 
 import type { ParserSettings } from './parserSettings';
 import { parseDetailsWithNative, type AxilogDetailsBinding } from './axilogDetailsParse';
-import { parseOffThread, ParseWorkerUnavailable, shutdownParseWorker } from './axilogParseHost';
+import { parseOffThread, ParsePoolShutDown, ParseWorkerUnavailable, shutdownParseWorker } from './axilogParseHost';
 import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
 import { withVariantLabel } from '@axiapps/bridge-metrics';
 import { applyLearnedSkillNames, getSkillNameCache, learnSkillNames } from './skillNameCache';
@@ -466,7 +466,8 @@ export class AxilogManager {
             details = parsed.details;
             this.reportParseErrors(logId, parsed);
         } catch (err) {
-            if (!(err instanceof ParseWorkerUnavailable)) throw err;
+            // Quitting: reject rather than parse synchronously while the app closes.
+            if (err instanceof ParsePoolShutDown || !(err instanceof ParseWorkerUnavailable)) throw err;
             details = this.parseInProcess(binding, logPath, logId, options);
         }
         // After the carry-set: the shims project native encounter facts onto

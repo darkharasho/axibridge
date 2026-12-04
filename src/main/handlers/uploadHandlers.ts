@@ -33,6 +33,8 @@ export interface UploadHandlerOptions {
      * and tests that only exercise the two cache tiers stay valid.
      */
     reparseLogDetails?: (filePath: string) => Promise<any | null>;
+    /** Bulk-import batch width; defaults to BULK_PROCESS_CONCURRENCY. */
+    bulkConcurrency?: number;
 }
 
 // ─── Handler registration ──────────────────────────────────────────────────────
@@ -52,6 +54,7 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
         getBulkLogDetails,
         loadPersistedLogDetails,
         reparseLogDetails,
+        bulkConcurrency,
     } = opts;
 
     ipcMain.on('start-watching', (_event, dirPath: string) => {
@@ -72,23 +75,34 @@ export function registerUploadHandlers(opts: UploadHandlerOptions) {
                 win.webContents.send('upload-status', { id: fileId, filePath, status: 'queued' });
             });
         }
-        // Bounded concurrency lets non-upload steps overlap without flooding dps.report.
+        // Bounded concurrency: the batch is as wide as the parse pool. dps.report
+        // stays at 3 because Uploader queues its own uploads.
         (async () => {
             setBulkUploadMode(filePaths.length > 1);
-            const queue = [...filePaths];
-            const workerCount = Math.min(BULK_PROCESS_CONCURRENCY, queue.length);
-            const workers = Array.from({ length: workerCount }, async () => {
-                while (queue.length > 0) {
-                    const nextPath = queue.shift();
-                    if (!nextPath) return;
-                    await processLogFile(nextPath);
-                    await new Promise((resolve) => setTimeout(resolve, 25));
+            try {
+                const startedAt = Date.now();
+                const queue = [...filePaths];
+                const workerCount = Math.min(bulkConcurrency ?? BULK_PROCESS_CONCURRENCY, queue.length);
+                const workers = Array.from({ length: workerCount }, async () => {
+                    while (queue.length > 0) {
+                        const nextPath = queue.shift();
+                        if (!nextPath) return;
+                        try {
+                            await processLogFile(nextPath);
+                        } catch (err) {
+                            // One bad log must not stop its lane.
+                            console.error(`[Main] Batch item failed (${path.basename(nextPath)}):`, err);
+                        }
+                        await new Promise((resolve) => setTimeout(resolve, 25));
+                    }
+                });
+                if (workers.length > 0) {
+                    await Promise.all(workers);
                 }
-            });
-            if (workers.length > 0) {
-                await Promise.all(workers);
+                console.log(`[Main] Batch of ${filePaths.length} logs processed in ${Date.now() - startedAt} ms (${workerCount} at a time).`);
+            } finally {
+                setBulkUploadMode(false);
             }
-            setBulkUploadMode(false);
         })();
     });
 
