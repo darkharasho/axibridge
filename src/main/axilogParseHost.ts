@@ -24,8 +24,10 @@ import type { AxilogParseRequest, AxilogParseResponse } from './axilogParseWorke
 
 export interface NativeParseResult {
     details: unknown;
-    /** Set when `parseFile` (the native carry-set) failed; the EI half is still good. */
+    /** Set when the native carry-set failed; the EI half is still good. */
     nativeError: string | null;
+    /** Set when axilog's one-call `parse` threw and the two-call parse ran instead. */
+    singleParseError: string | null;
 }
 
 interface Job {
@@ -67,7 +69,7 @@ const onMessage = (msg: AxilogParseResponse) => {
     if (!job || job.req.id !== msg.id) return;
     active = null;
     if (msg.ok) {
-        job.resolve({ details: msg.details, nativeError: msg.nativeError });
+        job.resolve({ details: msg.details, nativeError: msg.nativeError, singleParseError: msg.singleParseError });
     } else {
         job.reject(new Error(msg.error));
     }

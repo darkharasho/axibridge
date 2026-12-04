@@ -80,6 +80,18 @@ export const CARRIED_PATHS = [
 
 export type CarriedPath = (typeof CARRIED_PATHS)[number];
 
+/**
+ * The {@link CARRIED_PATHS} under `blocks`, as axilog `parse` projection paths.
+ *
+ * `parse({ blocks })` always keeps `axilog`, `encounter`, `entities`,
+ * `catalogs`, `coverage` and `warnings`, and drops everything under `blocks`
+ * that no path selects, so these are the only paths it needs. The projection
+ * is coarser than this whitelist in two places, so {@link buildNativeCarrySet}
+ * still trims its output: `catalogs` comes back whole (only `skills` and
+ * `buffs` are carried) and `warnings` comes back at all (not carried).
+ */
+export const CARRIED_BLOCK_PATHS: readonly string[] = CARRIED_PATHS.filter((path) => path.startsWith('blocks.'));
+
 export type NativeCarrySet = Record<string, unknown>;
 
 export const buildNativeCarrySet = (report: unknown): NativeCarrySet | null => {
