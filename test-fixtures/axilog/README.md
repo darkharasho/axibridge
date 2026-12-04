@@ -45,3 +45,20 @@ AXILOG_FIXTURE=/path/to/other.anon.zevtc npm run test:unit
 
 Never place a real, un-anonymized log here. `axilog anonymize <in> <out>` (or the Node SDK's
 `anonymizeFile`) will rewrite one, and re-run the verification above before committing it.
+
+## The `.axlog` fixture
+
+`wvw-small.anon.axlog` — **committed**, the stored-results twin of `wvw-small.anon.zevtc`. It is what
+`src/main/__tests__/axlogStoredResults.equivalence.test.ts` pairs with the `.zevtc` (as
+`<stem>_axidps.zevtc` beside `<stem>.axlog`) to prove a fight parsed through its `.axlog` gives the
+same details as a fresh `.zevtc` parse.
+
+It was made with axilog's `to_axlog` example at tag v1.20.0, from the committed `.anon.zevtc`:
+
+```sh
+cargo run -q -p axilog-api --example to_axlog -- fixtures/wvw-small.anon.zevtc wvw-small.anon.axlog --results
+```
+
+`--results` stores the parse results in the file. Because it is built from the anonymized `.zevtc`,
+it carries only what that `.zevtc` carries (the same `Anon<N>` names, zeroed guild ids). Do not
+regenerate it from an un-anonymized log.
