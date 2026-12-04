@@ -58,6 +58,13 @@ declare module '@axiapps/bridge-metrics' {
     export interface AttributionOptions {
         isWithinRadius?: (casterIndex: number, revivedIndex: number, atMs: number) => boolean;
         playerKey?: (player: any) => string;
+        handChannels?: Array<{
+            reviverKey: string;
+            reviverIndex: number;
+            targetKey: string;
+            start: number;
+            end: number;
+        }> | null;
     }
 
     export function deriveReviveLogSummary(details: any, opts?: AttributionOptions): ReviveLogSummary;

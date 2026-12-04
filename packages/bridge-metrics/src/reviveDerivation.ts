@@ -1,4 +1,6 @@
 import { classifyResurrectSkill, type ResurrectKind } from './resurrectCatalog';
+import { normalizeAccountName } from './playerIdentity';
+import type { NativeEntityLike, NativeRevive } from './nativeRoster';
 
 /**
  * A down interval that ended in a stand-up rather than a death.
@@ -127,7 +129,105 @@ export interface AttributionOptions {
      * conventions after the fact.
      */
     playerKey?: (player: any) => string;
+    /**
+     * Exact hand channels from axilog's native `revives` list, already mapped
+     * to player keys and encounter-relative ms (see {@link readNativeHandChannels}).
+     * When given, the hand step uses ONLY channels whose target is the
+     * recovered player, instead of any hand cast that covers the stand-up.
+     * Omitted or null means the time-window heuristic, exactly as before.
+     */
+    handChannels?: HandChannel[] | null;
 }
+
+/** One hand resurrect channel with a known reviver and target. */
+export interface HandChannel {
+    reviverKey: string;
+    reviverIndex: number;
+    targetKey: string;
+    start: number;
+    end: number;
+}
+
+/** The hand resurrect skill every native `revives` entry is a channel of. */
+export const HAND_RESURRECT_SKILL_ID = 1066;
+
+/**
+ * Slack around the stand-up for a native channel, matching axilog's own
+ * `completed` window (`[start_ms, end_ms + 250]`) and covering ordering jitter
+ * between the cast-end and life-state rows.
+ */
+export const HAND_CHANNEL_TOLERANCE_MS = 250;
+
+const PLAYER_ROLES = new Set(['squad', 'friendly_player']);
+
+/**
+ * Map axilog's native `revives` (1.22.0+) onto the roster's player keys.
+ *
+ * Returns null — meaning "use the heuristic" — unless at least one entry has
+ * a target and both its reviver and target are players (`squad` or
+ * `friendly_player`). That covers logs without the list, and older logs
+ * (before arcdps's 2026-05 cast change) where every `target` is null. Enemy
+ * players' channels are dropped.
+ *
+ * Entities join to roster players by `instid` -> `instanceID`, then by
+ * account. A usable channel whose reviver or target is not on the roster (a
+ * pug) cannot be credited and is dropped too. Times are rebased from EVTC
+ * absolute ms onto the encounter-relative base the down intervals use.
+ */
+export const readNativeHandChannels = (
+    details: any,
+    roster: Array<{ player: any; index: number }>,
+    keyFor: (player: any) => string,
+): HandChannel[] | null => {
+    const native = details?.native;
+    const revives: NativeRevive[] = Array.isArray(native?.revives) ? native.revives : [];
+    if (revives.length === 0) return null;
+
+    const entities: NativeEntityLike[] = Array.isArray(native?.entities) ? native.entities : [];
+    const entityById = new Map<number, NativeEntityLike & { instid?: number }>();
+    for (const entity of entities) {
+        if (typeof entity?.id === 'number') entityById.set(entity.id, entity);
+    }
+    const isPlayer = (id: number | null | undefined) =>
+        typeof id === 'number' && PLAYER_ROLES.has(String(entityById.get(id)?.role));
+
+    const usable = revives.filter((entry) =>
+        entry && isPlayer(entry.reviver) && isPlayer(entry.target)
+        && Number.isFinite(Number(entry.start_ms)) && Number.isFinite(Number(entry.end_ms)));
+    if (usable.length === 0) return null;
+
+    const byInstid = new Map<number, { player: any; index: number }>();
+    const byAccount = new Map<string, { player: any; index: number }>();
+    for (const entry of roster) {
+        const instid = Number(entry.player?.instanceID);
+        if (Number.isFinite(instid) && !byInstid.has(instid)) byInstid.set(instid, entry);
+        const account = typeof entry.player?.account === 'string' ? normalizeAccountName(entry.player.account.trim()) : '';
+        if (account && !byAccount.has(account)) byAccount.set(account, entry);
+    }
+    const rosterFor = (id: number) => {
+        const entity = entityById.get(id);
+        const instid = Number(entity?.instid);
+        if (Number.isFinite(instid) && byInstid.has(instid)) return byInstid.get(instid)!;
+        const account = typeof entity?.account === 'string' ? normalizeAccountName(entity.account.trim()) : '';
+        return account ? byAccount.get(account) ?? null : null;
+    };
+
+    const origin = Number(native?.encounter?.log_start_ms ?? 0) || 0;
+    const channels: HandChannel[] = [];
+    for (const entry of usable) {
+        const reviver = rosterFor(entry.reviver);
+        const target = rosterFor(entry.target as number);
+        if (!reviver || !target) continue;
+        channels.push({
+            reviverKey: keyFor(reviver.player),
+            reviverIndex: reviver.index,
+            targetKey: keyFor(target.player),
+            start: Number(entry.start_ms) - origin,
+            end: Number(entry.end_ms) - origin,
+        });
+    }
+    return channels;
+};
 
 export interface Attribution {
     recovery: Recovery;
@@ -154,23 +254,45 @@ export const attributeRecovery = (
     const at = recovery.standUpAt;
     const base = { recovery, assistKeys: [] as string[] };
 
-    const hands = casts.filter((cast) =>
-        cast.kind === 'hand' && cast.playerKey !== recovery.playerKey && covers(cast, at));
+    if (opts.handChannels) {
+        // Exact pairing: only channels on THIS player, covering the stand-up.
+        const hands = opts.handChannels.filter((channel) =>
+            channel.targetKey === recovery.playerKey
+            && channel.reviverKey !== recovery.playerKey
+            && channel.start - HAND_CHANNEL_TOLERANCE_MS <= at
+            && channel.end + HAND_CHANNEL_TOLERANCE_MS >= at);
+        if (hands.length > 0) {
+            const overlap = (channel: HandChannel) =>
+                Math.min(channel.end, at) - Math.max(channel.start, recovery.downStart);
+            const sorted = [...hands].sort((a, b) => (overlap(b) - overlap(a)) || (a.start - b.start));
+            const [primary, ...assists] = sorted;
+            return {
+                ...base,
+                kind: 'hand',
+                primaryKey: primary.reviverKey,
+                skillId: HAND_RESURRECT_SKILL_ID,
+                assistKeys: assists.map((channel) => channel.reviverKey),
+            };
+        }
+    } else {
+        const hands = casts.filter((cast) =>
+            cast.kind === 'hand' && cast.playerKey !== recovery.playerKey && covers(cast, at));
 
-    if (hands.length > 0) {
-        // Every candidate covers the stand-up; the one that channelled longest
-        // over this down did the work. Earliest start breaks a tie.
-        const overlap = (cast: ResurrectCast) =>
-            Math.min(cast.end, at) - Math.max(cast.start, recovery.downStart);
-        const sorted = [...hands].sort((a, b) => (overlap(b) - overlap(a)) || (a.start - b.start));
-        const [primary, ...assists] = sorted;
-        return {
-            ...base,
-            kind: 'hand',
-            primaryKey: primary.playerKey,
-            skillId: primary.skillId,
-            assistKeys: assists.map((cast) => cast.playerKey),
-        };
+        if (hands.length > 0) {
+            // Every candidate covers the stand-up; the one that channelled longest
+            // over this down did the work. Earliest start breaks a tie.
+            const overlap = (cast: ResurrectCast) =>
+                Math.min(cast.end, at) - Math.max(cast.start, recovery.downStart);
+            const sorted = [...hands].sort((a, b) => (overlap(b) - overlap(a)) || (a.start - b.start));
+            const [primary, ...assists] = sorted;
+            return {
+                ...base,
+                kind: 'hand',
+                primaryKey: primary.playerKey,
+                skillId: primary.skillId,
+                assistKeys: assists.map((cast) => cast.playerKey),
+            };
+        }
     }
 
     const utilities = casts.filter((cast) =>
@@ -313,8 +435,14 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
     summary.recovered = allRecoveries.length;
     summary.died = summary.downs - summary.recovered;
 
+    // Exact hand pairing when axilog reports targeted channels; otherwise the
+    // heuristic. A caller-supplied `handChannels` wins.
+    const attributionOpts: AttributionOptions = opts.handChannels !== undefined
+        ? opts
+        : { ...opts, handChannels: readNativeHandChannels(details, roster, keyFor) };
+
     for (const recovery of allRecoveries) {
-        const attribution = attributeRecovery(recovery, allCasts, opts);
+        const attribution = attributeRecovery(recovery, allCasts, attributionOpts);
         summary.byKind[attribution.kind] += 1;
 
         if (attribution.primaryKey) {

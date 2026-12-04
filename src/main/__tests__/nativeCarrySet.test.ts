@@ -25,6 +25,7 @@ const report = () => ({
     catalogs: { skills: { 1: 'x' }, buffs: { 2: 'y' }, minions: { 3: 'z' } },
     blocks: { replay: { tracks: [1, 2, 3] }, damage: { big: true } },
     squad: { members: [], ready_checks: [] },
+    revives: [],
 });
 
 describe('buildNativeCarrySet', () => {
@@ -76,6 +77,20 @@ describe('carry-set — squad (roster roles)', () => {
     it('omits squad when axilog omitted it (no SQAD section)', () => {
         const out = buildNativeCarrySet({ axilog: { schema: '1.0' } }) as any;
         expect('squad' in out).toBe(false);
+    });
+});
+
+describe('carry-set — revives (hand resurrect channels)', () => {
+    const revives = [{ reviver: 0, target: 1, start_ms: 1000, end_ms: 3000, outcome: 'completed' }];
+
+    it('carries the top-level revives list the exact hand attribution reads', () => {
+        const out = buildNativeCarrySet({ axilog: { schema: '1.0' }, revives }) as any;
+        expect(out.revives).toEqual(revives);
+    });
+
+    it('omits revives when axilog omitted it (no resurrect channel, or before 1.22.0)', () => {
+        const out = buildNativeCarrySet({ axilog: { schema: '1.0' } }) as any;
+        expect('revives' in out).toBe(false);
     });
 });
 

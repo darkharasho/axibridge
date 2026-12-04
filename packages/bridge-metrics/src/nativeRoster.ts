@@ -60,9 +60,28 @@ export interface NativeSquad {
     ready_checks: NativeSquadInterval[];
 }
 
+/** How a hand resurrect channel ended (axilog 1.22.0+). */
+export type NativeReviveOutcome = 'completed' | 'target_died' | 'interrupted' | 'cancelled' | 'open';
+
+/**
+ * One hand resurrect channel (skill 1066) from axilog's top-level `revives`
+ * list (1.22.0+). `reviver`/`target` are `entities[].id`; `target` is null on
+ * logs from before arcdps's 2026-05 cast change. Times are EVTC absolute ms:
+ * subtract `encounter.log_start_ms` for encounter-relative values. Enemy
+ * players' channels are included.
+ */
+export interface NativeRevive {
+    reviver: number;
+    target: number | null;
+    start_ms: number;
+    end_ms: number;
+    outcome: NativeReviveOutcome;
+}
+
 export interface NativeReportLike {
     entities?: NativeEntityLike[] | null;
     squad?: NativeSquad | null;
+    revives?: NativeRevive[] | null;
 }
 
 const allEntities = (report: NativeReportLike | null | undefined): NativeEntityLike[] =>
