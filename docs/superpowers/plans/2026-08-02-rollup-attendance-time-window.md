@@ -171,7 +171,7 @@ describe('describeWindow', () => {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npx vitest run src/web/__tests__/rollupTimeWindow.test.ts`
+Run: `npx vitest run src/web/__tests__/rollupTimeWindow.test.ts`
 Expected: FAIL — cannot resolve `../rollupTimeWindow`.
 
 - [ ] **Step 3: Implement the helper module**
@@ -282,13 +282,13 @@ export const describeWindow = (windowValue: string): string | null => {
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npx vitest run src/web/__tests__/rollupTimeWindow.test.ts`
+Run: `npx vitest run src/web/__tests__/rollupTimeWindow.test.ts`
 Expected: PASS (all suites).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add src/web/rollupTimeWindow.ts src/web/__tests__/rollupTimeWindow.test.ts
 git commit -m "feat(web): pure time-window helpers for rollup attendance filter"
 ```
@@ -365,13 +365,13 @@ const failedRollupReports = useMemo(() => {
 
 - [ ] **Step 4: Typecheck and run the full test suite**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npm run typecheck && npx vitest run`
+Run: `npm run typecheck && npx vitest run`
 Expected: typecheck clean; all tests pass (default window `'all'` is a passthrough, so behavior is unchanged).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add src/web/reportApp.tsx
 git commit -m "refactor(web): derive rollup aggregate from windowed sources kept in state"
 ```
@@ -480,13 +480,13 @@ to
 
 - [ ] **Step 5: Validate, spot-check, commit**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npm run validate && npx vitest run`
+Run: `npm run validate && npx vitest run`
 Expected: typecheck + lint clean, tests pass.
 
 Optional manual spot-check: `npm run dev:web` (serves the viewer at 127.0.0.1:4173) against any locally staged report data; confirm pills toggle, month select filters, URL gains `window=`, header shows "of N all time".
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add src/web/reportApp.tsx docs/superpowers/specs/2026-08-02-rollup-attendance-time-window-design.md
 git commit -m "feat(web): time-window filter strip on rollup page (presets + month picker)"
 ```
@@ -504,7 +504,7 @@ git commit -m "feat(web): time-window filter strip on rollup page (presets + mon
 
 - [ ] **Step 1: Full suite + production web build**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npx vitest run && npm run validate && npm run build:web`
+Run: `npx vitest run && npm run validate && npm run build:web`
 Expected: all pass; `build:web` emits the viewer bundle without errors.
 
 - [ ] **Step 2: Commit any fallout fixes**
@@ -512,7 +512,7 @@ Expected: all pass; `build:web` emits the viewer bundle without errors.
 Only if Step 1 required changes:
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add -A src/web
 git commit -m "fix(web): address validation fallout for rollup time-window filter"
 ```

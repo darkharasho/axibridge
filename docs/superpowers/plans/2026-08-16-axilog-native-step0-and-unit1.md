@@ -40,7 +40,7 @@ One further probed fact, load-bearing for Task 8: **EI's `players[].profession` 
 
 Every task's requirements implicitly include these.
 
-- **vitest must run with `--maxWorkers=2`.** Repo-wide runner limit (`/var/home/mstephens/.claude/CLAUDE.md`). The root `test:unit` script does **not** set it, so pass it on the command line: `npx vitest run --maxWorkers=2 <path>`.
+- **vitest must run with `--maxWorkers=2`.** Repo-wide runner limit (the global Claude instructions). The root `test:unit` script does **not** set it, so pass it on the command line: `npx vitest run --maxWorkers=2 <path>`.
 - **`@axiapps/axilog` is pinned to the exact version `0.3.4`** — no caret. Per the spec's "Coupling: this freezes native 1.0", axibridge pins exactly until axilog commits a freeze declaration to its `NATIVE-FORMAT.md`.
 - **`packages/bridge-metrics` is consumed via `dist/`, not `src/`.** `node_modules/@axiapps/bridge-metrics` is a symlink to the package dir and the package `main` points at `dist/`. After **every** edit under `packages/bridge-metrics/src/`, run `npm run build -w @axiapps/bridge-metrics` before running root tests, or you get phantom `TS2305` errors and stale test results.
 - **Test fixture:** `test-fixtures/axilog/wvw-small.anon.zevtc`. The repo has a blanket `*.zevtc` gitignore with one negation for `test-fixtures/axilog/*.anon.zevtc`. Never add a non-anonymized log.

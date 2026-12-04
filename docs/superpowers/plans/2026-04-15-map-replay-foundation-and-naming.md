@@ -103,7 +103,7 @@ Expected: FAIL with "Cannot find module '../wvwLandmarks'".
 
 - [ ] **Step 3: Copy `wvwLandmarks.ts` from axipulse**
 
-Copy the entire contents of `/var/home/mstephens/Documents/GitHub/axipulse/src/shared/wvwLandmarks.ts` into `/var/home/mstephens/Documents/GitHub/axibridge/src/shared/wvwLandmarks.ts`. No modifications.
+Copy the entire contents of `axipulse/src/shared/wvwLandmarks.ts` into `src/shared/wvwLandmarks.ts`. No modifications.
 
 Final file exports: `enum WvwMap`, `interface WvwLandmark`, `const WVW_LANDMARKS`, `function findNearestLandmark`.
 
@@ -130,7 +130,7 @@ No dedicated test — this file is pure coordinate math driven by hardcoded data
 
 - [ ] **Step 1: Copy `wvwTiles.ts` from axipulse**
 
-Copy the entire contents of `/var/home/mstephens/Documents/GitHub/axipulse/src/shared/wvwTiles.ts` into `/var/home/mstephens/Documents/GitHub/axibridge/src/shared/wvwTiles.ts`. No modifications.
+Copy the entire contents of `axipulse/src/shared/wvwTiles.ts` into `src/shared/wvwTiles.ts`. No modifications.
 
 Final file exports: `interface TileInfo`, `function getMapTiles`, `function hasTileData`.
 

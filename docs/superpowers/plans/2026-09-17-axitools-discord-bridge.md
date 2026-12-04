@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Two repos.** Tasks 1–5 and 9 are in `/var/home/mstephens/Documents/GitHub/axitools`. Tasks 6–8 are in `/var/home/mstephens/Documents/GitHub/axibridge`. Commit in the repo you are editing. Never run `git reset`, `git checkout -- .`, or `git clean` in either checkout.
+- **Two repos.** Tasks 1–5 and 9 are in the axitools checkout. Tasks 6–8 are in the axibridge checkout. Commit in the repo you are editing. Never run `git reset`, `git checkout -- .`, or `git clean` in either checkout.
 - **Key prefix:** `axb1.` — format `axb1.<base64url(public_url, unpadded)>.<secrets.token_urlsafe(32)>`.
 - **Scope isolation (security claim):** `axb1` keys authenticate only paths starting with `/bridge`; every other credential (`axt1` keys, the global token) is rejected with `401` on `/bridge` paths.
 - **Persist `sha256(key)` hex digest only.** Never store or log key material.
@@ -28,7 +28,7 @@
 
 ## File Structure
 
-**AxiTools (`/var/home/mstephens/Documents/GitHub/axitools`):**
+**AxiTools (the axitools checkout):**
 
 | File | Responsibility |
 |---|---|
@@ -46,7 +46,7 @@
 | `tests/test_sync_emoji.py` (create) | Real-asset image normalization |
 | `tests/test_cogs_bridge.py` (create) | Pairing command gating and channel binding |
 
-**AxiBridge (`/var/home/mstephens/Documents/GitHub/axibridge`):**
+**AxiBridge (the axibridge checkout):**
 
 | File | Responsibility |
 |---|---|
@@ -202,7 +202,7 @@ async def test_bridge_key_rejected_on_guilds_index(api_client, bridge_key):
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axitools && python -m pytest tests/test_api_bridge_keys.py -v`
+Run: `python -m pytest tests/test_api_bridge_keys.py -v`
 Expected: FAIL — `ImportError: cannot import name 'BRIDGE_KEY_PREFIX'`.
 
 - [ ] **Step 3: Add the storage layer**
@@ -433,7 +433,7 @@ class FakeGuild:
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axitools && python -m pytest tests/test_api_bridge_keys.py -v`
+Run: `python -m pytest tests/test_api_bridge_keys.py -v`
 Expected: PASS (13 tests).
 
 - [ ] **Step 7: Run the existing API suite for regressions**
@@ -444,7 +444,7 @@ Expected: PASS — the middleware rewrite must not change `axt1` or global-token
 - [ ] **Step 8: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/storage.py axitools/api/server.py tests/test_api_bridge_keys.py
 git commit -m "feat(bridge): channel-scoped axb1 keys with scope-isolated auth"
 ```
@@ -715,7 +715,7 @@ Expected: PASS. `test_bot_sanity.py` covers cog loading, so it catches a registr
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/cogs/bridge.py axitools/bot.py tests/test_cogs_bridge.py
 git commit -m "feat(bridge): add /bridge pair|list|revoke"
 ```
@@ -1015,7 +1015,7 @@ Expected: PASS (15 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/emoji_registry.py tests/test_emoji_registry.py
 git commit -m "feat(bridge): emoji token substitution and post-substitution limits"
 ```
@@ -1270,7 +1270,7 @@ Expected: PASS (10 tests). If `normalize_icon` raises on a real asset, the optim
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/scripts/ tests/test_sync_emoji.py
 git commit -m "feat(bridge): emoji sync script with square-pad normalization"
 ```
@@ -1507,7 +1507,7 @@ Expected: PASS (16 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/api/bridge_payload.py tests/test_bridge_payload.py
 git commit -m "feat(bridge): whitelist validation for relayed report payloads"
 ```
@@ -1815,7 +1815,7 @@ Expected: PASS.
 - [ ] **Step 8: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axitools
+cd "$AXITOOLS_DIR"
 git add axitools/api/bridge_worker.py axitools/api/server.py axitools/bot.py tests/test_api_bridge_report.py
 git commit -m "feat(bridge): POST /bridge/report with per-key limits and a send queue"
 ```
@@ -1869,7 +1869,7 @@ describe('getProfessionEmojiToken', () => {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axibridge && npx vitest run packages/bridge-metrics/src/__tests__/professionUtils.test.ts --maxWorkers=2`
+Run: `npx vitest run packages/bridge-metrics/src/__tests__/professionUtils.test.ts --maxWorkers=2`
 Expected: FAIL — `getProfessionEmojiToken is not a function`.
 
 - [ ] **Step 3: Implement**
@@ -1908,7 +1908,7 @@ Expected: build succeeds, grep prints a non-zero count.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add packages/bridge-metrics/src packages/bridge-metrics/dist
 git commit -m "feat(discord): add profession emoji token renderer"
 ```
@@ -2339,7 +2339,7 @@ Expected: PASS. `url` becoming optional on `IWebhook` may surface `string | unde
 - [ ] **Step 13: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add src/main/axiToolsKey.ts src/main/discord.ts src/renderer/global.d.ts src/main/__tests__
 git commit -m "feat(discord): route reports through an AxiTools bridge destination"
 ```
@@ -2562,7 +2562,7 @@ Expected: PASS. `npm run lint` is `--max-warnings 0`, so unused imports from the
 - [ ] **Step 10: Commit**
 
 ```bash
-cd /var/home/mstephens/Documents/GitHub/axibridge
+cd "$AXIBRIDGE_DIR"
 git add src/main/bridgeLink.ts src/main/index.ts src/preload/index.ts src/renderer/global.d.ts src/renderer/SettingsView.tsx src/main/__tests__/bridgeLinkIpc.test.ts
 git commit -m "feat(settings): link an AxiTools channel as a report destination"
 ```
@@ -2622,7 +2622,7 @@ In `axitools/cogs/dev.py`, following the shape of the existing `/dev updatenotes
 
 - [ ] **Step 2: Run the cog suite**
 
-Run: `cd /var/home/mstephens/Documents/GitHub/axitools && python -m pytest tests/test_cogs_dev.py -v`
+Run: `python -m pytest tests/test_cogs_dev.py -v`
 Expected: PASS — the existing suite asserts which commands are registered, so it may need the new name added to its expected list.
 
 - [ ] **Step 3: Commit**

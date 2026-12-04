@@ -27815,7 +27815,7 @@
     ],
     "fightBreakdown": [
       {
-        "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192456.zevtc",
+        "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192456.zevtc",
         "label": "Fight 1",
         "permalink": "https://wvw.report/4guC-20260202-192456_wvw",
         "timestamp": 1770089100,
@@ -27841,7 +27841,7 @@
         "outgoingBarrierAbsorbed": 0
       },
       {
-        "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192851.zevtc",
+        "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192851.zevtc",
         "label": "Fight 2",
         "permalink": "https://wvw.report/OyzH-20260202-192851_wvw",
         "timestamp": 1770089334,
@@ -27867,7 +27867,7 @@
         "outgoingBarrierAbsorbed": 0
       },
       {
-        "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-193241.zevtc",
+        "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-193241.zevtc",
         "label": "Fight 3",
         "permalink": "https://wvw.report/1rrq-20260202-193241_wvw",
         "timestamp": 1770089565,
@@ -51810,7 +51810,7 @@
     "skillUsageData": {
       "logRecords": [
         {
-          "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192456.zevtc",
+          "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192456.zevtc",
           "label": "Detailed WvW - Blue Alpine Borderlands",
           "timestamp": 1770089100,
           "skillEntries": {
@@ -54577,7 +54577,7 @@
           "durationSeconds": 86.905
         },
         {
-          "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192851.zevtc",
+          "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-192851.zevtc",
           "label": "Detailed WvW - Blue Alpine Borderlands",
           "timestamp": 1770089334,
           "skillEntries": {
@@ -57282,7 +57282,7 @@
           "durationSeconds": 69.793
         },
         {
-          "id": "/var/home/mstephens/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-193241.zevtc",
+          "id": "/home/someuser/.local/share/Steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/1/20260202-193241.zevtc",
           "label": "Detailed WvW - Blue Alpine Borderlands",
           "timestamp": 1770089565,
           "skillEntries": {

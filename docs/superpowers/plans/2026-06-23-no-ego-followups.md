@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Run vitest with `--maxWorkers=2`. `npm run validate` (typecheck + ESLint, max-warnings 0) must pass before each commit.
-- Work in the main checkout `/var/home/mstephens/Documents/GitHub/axibridge` on branch `feat/no-ego-mode`. Do NOT use git worktrees. After each commit, confirm it is the tip of `feat/no-ego-mode`.
+- Work in the main checkout the axibridge checkout on branch `feat/no-ego-mode`. Do NOT use git worktrees. After each commit, confirm it is the tip of `feat/no-ego-mode`.
 - Behavior-preserving except where a task explicitly adds UI (Task 4 toggle) or fixes a display nuance (Task 2 dot color). Role/σ/outlier math is unchanged throughout.
 - Default-off safety: when `noEgoMode`/`roleAware`/`large` are off, all components render exactly as before.
 - Scope: Offense/Defense/Support detailed sections + `MetricDistributionCard` + web rollup test. The Squad Summary (TopPlayersSection) view stays a grid (but Task 3's typed accessor and Task 7's role map may touch its role-lookup code — keep its behavior identical).

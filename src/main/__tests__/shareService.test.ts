@@ -92,11 +92,11 @@ describe('shareObjectKey', () => {
         // Steam Proton compatdata path carrying the OS username. It used to be
         // interpolated straight into the object key and thus into a public URL.
         const key = shareObjectKey(
-            '/home/mstephens/.steam/steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/'
+            '/home/someuser/.steam/steam/steamapps/compatdata/1284210/pfx/drive_c/users/steamuser/'
             + 'Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/WvW/20260919-203112.zevtc'
         );
         expect(key).not.toContain('/home/');
-        expect(key).not.toContain('mstephens');
+        expect(key).not.toContain('someuser');
         expect(key).not.toContain('compatdata');
         expect(key).not.toContain('steamuser');
         // One leading `shares/` and nothing else path-shaped.
@@ -152,9 +152,9 @@ describe('shareLog', () => {
 
     it('never puts a local filesystem path in the object key', async () => {
         const target = okTarget();
-        await shareLog(details, '/home/mstephens/.steam/logs/WvW/20260919-203112.zevtc', deps({ target }));
+        await shareLog(details, '/home/someuser/.steam/logs/WvW/20260919-203112.zevtc', deps({ target }));
         const [key] = target.putObject.mock.calls[0];
-        expect(key).not.toContain('mstephens');
+        expect(key).not.toContain('someuser');
         expect(key).toMatch(/^shares\/[A-Za-z0-9._-]+\.json\.gz$/);
     });
 
