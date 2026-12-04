@@ -62,3 +62,6 @@ cargo run -q -p axilog-api --example to_axlog -- fixtures/wvw-small.anon.zevtc w
 `--results` stores the parse results in the file. Because it is built from the anonymized `.zevtc`,
 it carries only what that `.zevtc` carries (the same `Anon<N>` names, zeroed guild ids). Do not
 regenerate it from an un-anonymized log.
+
+Regenerate this `.axlog` whenever axilog bumps `RESULTS_VERSION`; otherwise the stored results no longer
+match, the stored-results hit check fails (every call becomes a miss), and the timing test goes red.

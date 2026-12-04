@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -403,7 +403,15 @@ describe('AxilogManager', () => {
     });
 
     describe('paired .axlog', () => {
-        const mkDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'axlog-pair-'));
+        const dirs: string[] = [];
+        const mkDir = () => {
+            const d = fs.mkdtempSync(path.join(os.tmpdir(), 'axlog-pair-'));
+            dirs.push(d);
+            return d;
+        };
+        afterEach(() => {
+            for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+        });
         const details = (name: string) => ({ durationMS: 1000, players: [], fightName: name });
         const record = (throwFor?: (p: string) => boolean) => {
             const paths: string[] = [];
@@ -424,7 +432,6 @@ describe('AxilogManager', () => {
             const { paths, binding } = record();
             await new AxilogManager(binding).parseLog(path.join(dir, '20261118-200601_axidps.zevtc'), 'a');
             expect(paths).toEqual([path.join(dir, '20261118-200601.axlog')]);
-            fs.rmSync(dir, { recursive: true, force: true });
         });
 
         it('parses the zevtc when there is no axlog', async () => {
@@ -434,7 +441,6 @@ describe('AxilogManager', () => {
             const { paths, binding } = record();
             await new AxilogManager(binding).parseLog(zevtc, 'a');
             expect(paths).toEqual([zevtc]);
-            fs.rmSync(dir, { recursive: true, force: true });
         });
 
         it('falls back to the zevtc when the axlog parse throws', async () => {
@@ -450,7 +456,6 @@ describe('AxilogManager', () => {
             expect(paths).toEqual([path.join(dir, '20261118-200601.axlog'), zevtc]);
             expect(result.zone).toBe('FromZevtc');
             expect(progress.join('')).toContain('[axilog] .axlog parse failed for log-9, parsed the .zevtc instead: bad axlog');
-            fs.rmSync(dir, { recursive: true, force: true });
         });
     });
 

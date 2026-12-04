@@ -27,6 +27,7 @@ import * as path from 'node:path';
 import { AxilogManager, mapParserSettingsToAxilogOptions } from '../axilogParser';
 import { pairedAxlogPath } from '../axlogPair';
 import { DEFAULT_PARSER_SETTINGS } from '../parserSettings';
+import { CARRIED_BLOCK_PATHS } from '../nativeCarrySet';
 
 let binding: any = null;
 let version = '0.0.0';
@@ -52,6 +53,14 @@ const ZEVTC = path.join(FIXTURE_DIR, 'wvw-small.anon.zevtc');
 const AXLOG = path.join(FIXTURE_DIR, 'wvw-small.anon.axlog');
 
 const DEFAULT_OPTIONS = mapParserSettingsToAxilogOptions(DEFAULT_PARSER_SETTINGS);
+// The exact call shape `parseDetailsWithNative` uses. A blocks path axilog
+// rejects would turn every stored hit into a silent miss, so time this shape.
+const APP_CALL_OPTIONS = {
+    ...DEFAULT_OPTIONS,
+    outputs: ['ei', 'native'],
+    blocks: [...CARRIED_BLOCK_PATHS],
+    raw: true,
+};
 const SETTINGS = {
     defaults: { ...DEFAULT_PARSER_SETTINGS },
     'timelines and modifiers off': { ...DEFAULT_PARSER_SETTINGS, rawTimelineArrays: false, computeDamageModifiers: false },
@@ -103,12 +112,12 @@ describe.skipIf(!supported)('paired .axlog equals a fresh .zevtc parse (real add
             let min = Infinity;
             for (let i = 0; i < 5; i++) {
                 const t = process.hrtime.bigint();
-                binding.parse(file, DEFAULT_OPTIONS);
+                binding.parse(file, APP_CALL_OPTIONS);
                 min = Math.min(min, Number(process.hrtime.bigint() - t) / 1e6);
             }
             return min;
         };
-        binding.parse(hitPath, DEFAULT_OPTIONS); // warm up
+        binding.parse(hitPath, APP_CALL_OPTIONS); // warm up
         const hit = best(hitPath);
         const miss = best(renamed);
         // Measured about 80 ms vs 235 ms; leave room for a noisy machine.
@@ -143,6 +152,8 @@ describe.skipIf(!supported)('paired .axlog equals a fresh .zevtc parse (real add
             for (const meta of [na, nb]) {
                 delete meta.generated_from;
                 delete meta.input_format;
+                // A stored hit carries the version of the axilog that wrote it.
+                delete meta.version;
             }
 
             const same = JSON.stringify(a.details) === JSON.stringify(b.details);
