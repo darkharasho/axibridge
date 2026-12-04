@@ -1,10 +1,13 @@
 # Release Notes
 
-Version v3.25.2 — December 2, 2026
+Version v3.25.3 — December 3, 2026
+
+## No more freeze after a crash
+- If AxiBridge crashed with a big session open, the restarted window could hang for minutes while it reloaded every fight at once. Restored fights now load from the local cache instead, so the app comes back right away.
+
+## Lower memory use
+- Big WvW logs take a lot less memory now. A 45 MB log with 150+ enemies used to take about 169 MB once loaded; it's now about 77 MB. That headroom is what was running out before the crashes above.
+- Fights you've already parsed get the same trim when they're read back from the cache.
 
 ## Fixes
-- Fixed the boon picker in Boon Uptime and Boon Timeline cutting off longer boon names like Regeneration and Resistance. Boons now sit two to a row, so the names have room.
-- Boon Uptime subgroup rows no longer squeeze the subgroup name down to "Sub…". The extra AGGREGATE tag is gone and the SG tag is smaller.
-
-## QoL Improvements
-- The sort arrows in table headers are now proper icons instead of text arrows, so they look the same in every stats table.
+- Fixed the replay's target focus always pointing at the same enemy. It now follows who each player was actually hitting.
