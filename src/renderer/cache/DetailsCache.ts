@@ -3,6 +3,7 @@ import { get as idbGet, set as idbSet, del as idbDel, keys as idbKeys } from 'id
 import { readDetailsParseKey } from '../../shared/detailsParseKey';
 import { detailsHaveAxilogData } from '../stats/utils/axilogCoverage';
 import { DETAILS_CACHE_SCHEMA_VERSION } from './detailsCacheSchema';
+import { deleteFramesFor, sweepFrames } from './FrameStore';
 
 const SCHEMA_VERSION = DETAILS_CACHE_SCHEMA_VERSION;
 const IDB_PREFIX = 'details:';
@@ -224,6 +225,7 @@ export class DetailsCache {
         } catch {
             // IndexedDB unavailable — memory eviction still succeeded
         }
+        await deleteFramesFor(logId);
     }
 
     /** Delete all IndexedDB entries older than `ttlMs` or with a stale schema version.
@@ -270,6 +272,15 @@ export class DetailsCache {
             if (deleted > 0) {
                 await idbSet(MANIFEST_KEY, manifest).catch(() => {});
             }
+            // Frames live exactly as long as their details. Only reached after a
+            // successful manifest read: a failed read would give an empty live
+            // set and delete every frame.
+            const liveKeys = new Set(
+                Object.entries(manifest)
+                    .filter(([, meta]) => meta?.schemaVersion === SCHEMA_VERSION)
+                    .map(([key]) => key),
+            );
+            await sweepFrames(liveKeys);
         } catch {
             // IndexedDB unavailable — nothing to sweep
         }

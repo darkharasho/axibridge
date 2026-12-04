@@ -338,3 +338,46 @@ describe('DetailsCache', () => {
         });
     });
 });
+
+describe('DetailsCache frame eviction', () => {
+    let cache: DetailsCache;
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        store.clear();
+        installStore();
+        cache = new DetailsCache({ lruCapacity: 3, fetchDetails: vi.fn().mockResolvedValue(null) });
+    });
+
+    const frameKeys = () => [...store.keys()].filter((k) => k.startsWith('frame:'));
+    const frameFor = async (id: string) => (await import('../FrameStore')).writeFrame(id, 'M', { a: 1 });
+
+    it('sweep also deletes frames of swept details', async () => {
+        await cache.put('old', { players: [] } as any);
+        await cache.put('new', { players: [] } as any);
+        const manifest = store.get('_details_manifest');
+        manifest.old.storedAt = Date.now() - 10_000;
+        store.set('_details_manifest', manifest);
+        await frameFor('old');
+        await frameFor('new');
+        await cache.sweep(5_000);
+        expect(frameKeys().filter((k) => k.endsWith(':old'))).toHaveLength(0);
+        expect(frameKeys().filter((k) => k.endsWith(':new'))).toHaveLength(1);
+    });
+
+    it('sweep leaves frames intact when the manifest read fails', async () => {
+        await frameFor('a');
+        mocks.get.mockRejectedValue(new Error('idb down'));
+        await cache.sweep(5_000);
+        expect(frameKeys()).toHaveLength(1);
+    });
+
+    it('purge also deletes that log frames', async () => {
+        await cache.put('log-1', { players: [] } as any);
+        await frameFor('log-1');
+        await frameFor('log-2');
+        await cache.purge('log-1');
+        expect(frameKeys().filter((k) => k.endsWith(':log-1'))).toHaveLength(0);
+        expect(frameKeys().filter((k) => k.endsWith(':log-2'))).toHaveLength(1);
+    });
+});
