@@ -35,6 +35,7 @@ import { SiteInviteBanner } from './app/SiteInviteBanner';
 import { useSiteInvites } from './app/hooks/useSiteInvites';
 import { CrashRecoveryBanner, type CrashRecoveryNotice } from './app/CrashRecoveryBanner';
 import { toCrashSnapshot, restoreFromCrashSnapshot } from './app/crashRecovery';
+import { fetchLogDetailsFromMain } from './app/logDetailsIpc';
 
 /** Strip details from log entries — logsForStats is metadata-only. */
 const stripDetailsFromEntries = (entries: ILogData[]): ILogData[] =>
@@ -381,9 +382,7 @@ function App() {
                 const log = logsRef.current.find((l: any) => l.id === logId || l.filePath === logId);
                 if (!log) return null;
                 try {
-                    const result = await window.electronAPI.getLogDetails({
-                        filePath: log.filePath,
-                    });
+                    const result = await fetchLogDetailsFromMain(log.filePath);
                     return result?.success ? result.details ?? null : null;
                 } catch {
                     return null;
