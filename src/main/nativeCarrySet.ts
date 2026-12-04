@@ -66,6 +66,11 @@
  * `parse({ blocks })` keeps `squad` like the other top-level keys, so it
  * needs no projection path.
  *
+ * Hand resurrect channels add top-level `revives` (axilog 1.22.0+, omitted
+ * when the log has no resurrect channel). Revive attribution reads it to
+ * credit a hand revive only to channels on the player who stood up. It is one
+ * small row per channel, and `parse({ blocks })` keeps it like `squad`.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -84,6 +89,7 @@ export const CARRIED_PATHS = [
     'blocks.cc.taken_events',
     'blocks.focus',
     'squad',
+    'revives',
 ] as const;
 
 export type CarriedPath = (typeof CARRIED_PATHS)[number];
@@ -92,7 +98,7 @@ export type CarriedPath = (typeof CARRIED_PATHS)[number];
  * The {@link CARRIED_PATHS} under `blocks`, as axilog `parse` projection paths.
  *
  * `parse({ blocks })` always keeps `axilog`, `encounter`, `entities`,
- * `catalogs`, `coverage`, `warnings` and (when present) `squad`, and drops everything under `blocks`
+ * `catalogs`, `coverage`, `warnings` and (when present) `squad` and `revives`, and drops everything under `blocks`
  * that no path selects, so these are the only paths it needs. The projection
  * is coarser than this whitelist in two places, so {@link buildNativeCarrySet}
  * still trims its output: `catalogs` comes back whole (only `skills` and

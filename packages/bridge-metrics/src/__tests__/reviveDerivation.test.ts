@@ -259,3 +259,150 @@ describe('deriveReviveLogSummary', () => {
         expect(deriveReviveLogSummary(details([pug])).downs).toBe(0);
     });
 });
+
+// ─── Exact hand pairing from axilog's native `revives` list (1.22.0+) ────────
+
+describe('attributeRecovery with exact hand channels', () => {
+    const channel = (over: Partial<any> = {}) => ({
+        reviverKey: 'Reviver|Firebrand', reviverIndex: 0, targetKey: 'Downed|Scourge',
+        start: 3000, end: 5000, ...over,
+    });
+
+    it('no longer credits a rotation channel that was on someone else', () => {
+        // The rotation cast covers the stand-up, but axilog says it targeted Other.
+        const result = attributeRecovery(recovery, [cast()], {
+            handChannels: [channel({ targetKey: 'Other|Guardian' })],
+        });
+        expect(result.kind).toBe('unattributed');
+        expect(result.primaryKey).toBeNull();
+    });
+
+    it('falls through to a utility when the only covering channel was on someone else', () => {
+        const utility = cast({ playerKey: 'Mesmer|Chronomancer', playerIndex: 4, skillId: 10244,
+            kind: 'utility', start: 4000, end: 9000 });
+        const result = attributeRecovery(recovery, [cast(), utility], {
+            handChannels: [channel({ targetKey: 'Other|Guardian' })],
+        });
+        expect(result).toMatchObject({ kind: 'utility', primaryKey: 'Mesmer|Chronomancer' });
+    });
+
+    it('gives two channels on the target a primary and an assist by overlap', () => {
+        const result = attributeRecovery(recovery, [], {
+            handChannels: [
+                channel({ reviverKey: 'Short|Druid', reviverIndex: 3, start: 4500, end: 5000 }),
+                channel({ reviverKey: 'Long|Guardian', reviverIndex: 2, start: 1200, end: 5000 }),
+            ],
+        });
+        expect(result).toMatchObject({
+            kind: 'hand', primaryKey: 'Long|Guardian', skillId: 1066, assistKeys: ['Short|Druid'],
+        });
+    });
+
+    it('breaks an overlap tie by the earlier start', () => {
+        // Both overlap the down (1000..5000) for its full 4000 ms.
+        const result = attributeRecovery(recovery, [], {
+            handChannels: [
+                channel({ reviverKey: 'Late|Druid', start: 1000, end: 5000 }),
+                channel({ reviverKey: 'Early|Guardian', start: 500, end: 5000 }),
+            ],
+        });
+        expect(result).toMatchObject({ kind: 'hand', primaryKey: 'Early|Guardian', assistKeys: ['Late|Druid'] });
+    });
+
+    it('accepts a channel that ends up to 250 ms before the stand-up', () => {
+        const result = attributeRecovery(recovery, [], { handChannels: [channel({ end: 4800 })] });
+        expect(result).toMatchObject({ kind: 'hand', primaryKey: 'Reviver|Firebrand' });
+    });
+
+    it('rejects a channel that ended more than 250 ms before the stand-up', () => {
+        const result = attributeRecovery(recovery, [], { handChannels: [channel({ end: 4700 })] });
+        expect(result.kind).toBe('unattributed');
+    });
+
+    it('ignores a channel whose reviver is the recovered player', () => {
+        const result = attributeRecovery(recovery, [], {
+            handChannels: [channel({ reviverKey: 'Downed|Scourge', reviverIndex: 1 })],
+        });
+        expect(result.kind).toBe('unattributed');
+    });
+
+    it('is exactly the heuristic when no channels are given', () => {
+        expect(attributeRecovery(recovery, [cast()], {})).toEqual(attributeRecovery(recovery, [cast()]));
+        expect(attributeRecovery(recovery, [cast()], { handChannels: null })).toMatchObject({
+            kind: 'hand', primaryKey: 'Reviver|Firebrand',
+        });
+    });
+});
+
+describe('deriveReviveLogSummary with native revives', () => {
+    const LOG_START = 1_000_000;
+    // A: reviver, B: downed and channelled by A, C: downed at the same time, stood up on their own.
+    const roster = () => [
+        { ...squadPlayer({ account: 'A.1', rotation: [{ id: 1066, skills: [{ castTime: 3000, duration: 3000 }] }] }), instanceID: 11 },
+        { ...squadPlayer({ account: 'B.2', down: [[1000, 5000]] }), instanceID: 12 },
+        { ...squadPlayer({ account: 'C.3', down: [[2000, 5500]] }), instanceID: 13 },
+    ];
+    const entities = [
+        { id: 0, role: 'squad', account: 'A.1', instid: 11 },
+        { id: 1, role: 'squad', account: 'B.2', instid: 12 },
+        { id: 2, role: 'squad', account: 'C.3', instid: 13 },
+        { id: 3, role: 'enemy_player', account: 'E.4', instid: 14 },
+    ];
+    const withRevives = (revives: any[] | undefined, players = roster()) => ({
+        players,
+        skillMap: {},
+        native: { encounter: { log_start_ms: LOG_START }, entities, ...(revives ? { revives } : {}) },
+    });
+    const abs = (ms: number) => LOG_START + ms;
+
+    it('heuristic baseline: one channel covering two stand-ups credits both', () => {
+        const summary = deriveReviveLogSummary(withRevives(undefined));
+        expect(summary.players.get('A.1|Guardian')).toMatchObject({ attempts: 1, handRevives: 2 });
+    });
+
+    it('credits only the channel target, with times rebased from log_start_ms', () => {
+        const summary = deriveReviveLogSummary(withRevives([
+            { reviver: 0, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
+        ]));
+        expect(summary.players.get('A.1|Guardian')).toMatchObject({ attempts: 1, handRevives: 1 });
+        expect(summary.byKind).toMatchObject({ hand: 1, unattributed: 1 });
+    });
+
+    it('gives two channels on one target a primary and an assist', () => {
+        const players = roster();
+        players[2] = { ...squadPlayer({ account: 'C.3', rotation: [{ id: 1066, skills: [{ castTime: 4500, duration: 500 }] }] }), instanceID: 13 };
+        const summary = deriveReviveLogSummary(withRevives([
+            { reviver: 0, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
+            { reviver: 2, target: 1, start_ms: abs(4500), end_ms: abs(5000), outcome: 'completed' },
+        ], players));
+        expect(summary.players.get('A.1|Guardian')).toMatchObject({ handRevives: 1, assists: 0 });
+        expect(summary.players.get('C.3|Guardian')).toMatchObject({ handRevives: 0, assists: 1, attempts: 1 });
+    });
+
+    it('joins by account when instid is missing, through the caller key', () => {
+        const players = roster().map(({ instanceID: _drop, ...rest }: any) => rest);
+        const summary = deriveReviveLogSummary(withRevives([
+            { reviver: 0, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
+        ], players), { playerKey: (p: any) => `k:${p.account}` });
+        expect(summary.players.get('k:A.1')).toMatchObject({ handRevives: 1 });
+    });
+
+    it('falls back to the heuristic when every entry involves an enemy player', () => {
+        const summary = deriveReviveLogSummary(withRevives([
+            { reviver: 3, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
+        ]));
+        expect(summary.players.get('A.1|Guardian')).toMatchObject({ handRevives: 2 });
+    });
+
+    it('falls back to the heuristic when no entry has a target (older arcdps)', () => {
+        const summary = deriveReviveLogSummary(withRevives([
+            { reviver: 0, target: null, start_ms: abs(3000), end_ms: abs(6000), outcome: 'cancelled' },
+        ]));
+        expect(summary.players.get('A.1|Guardian')).toMatchObject({ handRevives: 2 });
+    });
+
+    it('is unchanged without a native container', () => {
+        const { native: _n, ...plain } = withRevives(undefined) as any;
+        expect(deriveReviveLogSummary(plain)).toEqual(deriveReviveLogSummary(withRevives(undefined)));
+    });
+});
