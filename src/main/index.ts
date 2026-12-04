@@ -319,8 +319,9 @@ let isQuitting = false
 let watcher: LogWatcher | null = null
 /** Watchers on axidps's own log folders, next to `watcher` on `logDirectory`. */
 let axidpsWatchers: LogWatcher[] = []
-/** Bumped on every `startLogWatching`; a grace-delayed log from an older generation is dropped. */
+/** Bumped when `startLogWatching` gets a different log folder; a grace-delayed log from an older generation is dropped. */
 let watchGeneration = 0
+let watchedLogDirectory: string | null = null
 let axidpsRecheckTimer: ReturnType<typeof setInterval> | null = null
 const AXIDPS_RECHECK_MS = 60_000
 let uploader: Uploader | null = null
@@ -1525,7 +1526,12 @@ const onLiveLogDetected = async (filePath: string) => {
 
 /** Watch `logDirectory` plus axidps's own log folders (see `axidpsLogFolders`). */
 const startLogWatching = (logDirectory: string) => {
-    watchGeneration += 1;
+    // Only a new log folder invalidates logs waiting out their grace period;
+    // a restart because axidps's folder appeared keeps them.
+    if (logDirectory !== watchedLogDirectory) {
+        watchGeneration += 1;
+        watchedLogDirectory = logDirectory;
+    }
     if (axidpsRecheckTimer) {
         clearInterval(axidpsRecheckTimer);
         axidpsRecheckTimer = null;
