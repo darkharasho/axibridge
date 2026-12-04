@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 
 import {
     AxilogManager,
@@ -399,6 +400,73 @@ describe('AxilogManager', () => {
         // Shims applied on the way out.
         expect(result.zone).toBe('Somewhere');
         expect(progress.join('')).toContain('log-1');
+    });
+
+    describe('paired .axlog', () => {
+        const dirs: string[] = [];
+        const mkDir = () => {
+            const d = fs.mkdtempSync(path.join(os.tmpdir(), 'axlog-pair-'));
+            dirs.push(d);
+            return d;
+        };
+        afterEach(() => {
+            for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+        });
+        const details = (name: string) => ({ durationMS: 1000, players: [], fightName: name });
+        const record = (throwFor?: (p: string) => boolean) => {
+            const paths: string[] = [];
+            const binding = {
+                parseFileEi: (p: string) => {
+                    paths.push(p);
+                    if (throwFor?.(p)) throw new Error('bad axlog');
+                    return details(p.endsWith('.axlog') ? 'Detailed WvW - FromAxlog' : 'Detailed WvW - FromZevtc');
+                },
+            };
+            return { paths, binding };
+        };
+
+        it('parses the paired axlog', async () => {
+            const dir = mkDir();
+            fs.writeFileSync(path.join(dir, '20261118-200601_axidps.zevtc'), '');
+            fs.writeFileSync(path.join(dir, '20261118-200601.axlog'), '');
+            const { paths, binding } = record();
+            await new AxilogManager(binding).parseLog(path.join(dir, '20261118-200601_axidps.zevtc'), 'a');
+            expect(paths).toEqual([path.join(dir, '20261118-200601.axlog')]);
+        });
+
+        it('parses the zevtc when there is no axlog', async () => {
+            const dir = mkDir();
+            const zevtc = path.join(dir, '20261118-200601_axidps.zevtc');
+            fs.writeFileSync(zevtc, '');
+            const { paths, binding } = record();
+            await new AxilogManager(binding).parseLog(zevtc, 'a');
+            expect(paths).toEqual([zevtc]);
+        });
+
+        it('falls back to the zevtc when the axlog parse throws', async () => {
+            const dir = mkDir();
+            const zevtc = path.join(dir, '20261118-200601_axidps.zevtc');
+            fs.writeFileSync(zevtc, '');
+            fs.writeFileSync(path.join(dir, '20261118-200601.axlog'), '');
+            const { paths, binding } = record((p) => p.endsWith('.axlog'));
+            const progress: string[] = [];
+            const mgr = new AxilogManager(binding);
+            mgr.setParseProgressCallback((l) => progress.push(l));
+            const result: any = await mgr.parseLog(zevtc, 'log-9');
+            expect(paths).toEqual([path.join(dir, '20261118-200601.axlog'), zevtc]);
+            expect(result.zone).toBe('FromZevtc');
+            expect(progress.join('')).toContain('[axilog] .axlog parse failed for log-9, parsed the .zevtc instead: bad axlog');
+        });
+    });
+
+    it('stores the options axidps stores', () => {
+        expect(mapParserSettingsToAxilogOptions(DEFAULT_PARSER_SETTINGS)).toEqual({
+            replay: true,
+            skillDamage: true,
+            timeseries: true,
+            rotation: true,
+            modifiers: true,
+        });
     });
 
     it('round-trips settings', () => {
