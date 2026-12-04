@@ -1,5 +1,18 @@
 # Release Notes
 
+Version v3.26.0 — December 4, 2026
+
+## Faster imports
+- Bulk imports parse several logs at once, one per spare CPU core, instead of one at a time. A 184-fight import went from about 2.5 minutes to under 40 seconds with six parse workers.
+- Each log is parsed once instead of twice, which cuts parse time by about 40%.
+- Fights recorded with axidps 1.2.0 or later load about 4 to 5 times faster: AxiBridge reads the results axidps already saved next to each fight instead of parsing the log again. Older logs and logs from other tools still work as before.
+- axidps logs are picked up as soon as they're saved, without the 2-second wait.
+
+## Faster reopening
+- Reopening a set of fights you've already imported reuses each fight's saved stats instead of rebuilding them from scratch.
+- Parsed fights stay cached until the parser changes, instead of expiring after 24 hours, so yesterday's logs don't get parsed again.
+- The cache is about 6.5 times smaller on disk and capped at 1 GB, dropping the least recently used fights first.
+
 Version v3.25.3 — December 3, 2026
 
 ## No more freeze after a crash
