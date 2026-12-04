@@ -77,8 +77,7 @@ import {
     saveDpsReportCacheEntry as saveDpsReportCacheEntryFn,
     updateDpsReportCacheDetails as updateDpsReportCacheDetailsFn,
     readCachedDetailsFile as readCachedDetailsFileFn,
-    cachedParserVersionIsStale,
-    MIN_PARSER_VERSION,
+    buildDetailsParseKey,
     type DpsReportCacheEntry,
 } from './dpsReportCache';
 
@@ -101,7 +100,7 @@ import { registerParserHandlers } from './handlers/parserHandlers';
 import { registerReparseHandlers, reparseLogDetails, type ReparseHandlerOptions } from './handlers/reparseHandlers';
 import { startEventLoopLatenessMonitor, describeLateness } from './eventLoopLateness';
 import { registerShareHandlers } from './handlers/shareHandlers';
-import { AxilogManager } from './axilogParser';
+import { AxilogManager, mapParserSettingsToAxilogOptions } from './axilogParser';
 import { getSkillNameCache, initSkillNameCache } from './skillNameCache';
 import { removeEliteInsights } from './eliteInsightsRemoval';
 import { DEFAULT_PARSER_SETTINGS, PARSER_SETTINGS_STORE_KEY, resolveParserSettings, type ParserSettings } from './parserSettings';
@@ -297,9 +296,9 @@ const clearDpsReportCache = (
     onProgress?: (data: { stage?: string; message?: string; progress?: number; current?: number; total?: number }) => void
 ) => clearDpsReportCacheFn(store, getDpsReportCacheDir, getLegacyDpsReportCacheDir, onProgress);
 const invalidateDpsReportCacheEntry = (hash: string, reason: string) => invalidateDpsReportCacheEntryFn(store, hash, reason);
-const loadDpsReportCacheEntry = (hash: string) => loadDpsReportCacheEntryFn(store, hash);
-const saveDpsReportCacheEntry = (hash: string, result: UploadResult, jsonDetails: any | null) => saveDpsReportCacheEntryFn(store, getDpsReportCacheDir, hash, result, jsonDetails, activeParserVersion());
-const updateDpsReportCacheDetails = (hash: string, jsonDetails: any) => updateDpsReportCacheDetailsFn(store, getDpsReportCacheDir, hash, jsonDetails, activeParserVersion());
+const loadDpsReportCacheEntry = (hash: string) => loadDpsReportCacheEntryFn(store, hash, activeDetailsParseKey());
+const saveDpsReportCacheEntry = (hash: string, result: UploadResult, jsonDetails: any | null) => saveDpsReportCacheEntryFn(store, getDpsReportCacheDir, hash, result, jsonDetails, activeParserVersion(), activeDetailsParseKey());
+const updateDpsReportCacheDetails = (hash: string, jsonDetails: any) => updateDpsReportCacheDetailsFn(store, getDpsReportCacheDir, hash, jsonDetails, activeParserVersion(), activeDetailsParseKey());
 
 
 process.env.DIST = path.join(__dirname, '../../')
@@ -360,6 +359,17 @@ const isLocalParserAvailable = (): boolean => Boolean(axilogManager?.isInstalled
  * later run can tell whether the parse behind it is still worth serving.
  */
 const activeParserVersion = (): string | null => getActiveParser()?.getStatus().version ?? null;
+
+/**
+ * The cache key half that is not the file hash: what a parse run right now
+ * would depend on. Cached details stamped with another key are re-parsed.
+ * See `buildDetailsParseKey`.
+ */
+const activeDetailsParseKey = (): string => buildDetailsParseKey({
+    parserVersion: activeParserVersion(),
+    parseOptions: mapParserSettingsToAxilogOptions(getActiveParser()?.getSettings()) as unknown as Record<string, unknown>,
+    pruneOptions: statsPruneOptions(),
+});
 
 // We always parse combat replay. Whether the position arrays are RETAINED locally
 // is `keepCombatReplayLocally` (default on), so Map Replay and the position-derived
@@ -788,7 +798,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
         console.warn('[Main] Failed to compute log hash for cache:', hashError?.message || hashError);
     }
 
-    let cached = null as null | { entry: DpsReportCacheEntry; jsonDetails: any | null };
+    let cached = null as null | { entry: DpsReportCacheEntry; jsonDetails: any | null; detailsStale?: boolean };
     if (cacheKey) {
         cached = await loadDpsReportCacheEntry(cacheKey);
         if (!cached) {
@@ -806,34 +816,27 @@ const runLogFile = async (filePath: string, fileId: string, options?: { retry?: 
     // those histories. (Independent of the parseCombatReplay retention setting,
     // which only controls whether positions are kept.)
     //
-    // Same reasoning, one level up: a parse from an axilog older than
-    // MIN_PARSER_VERSION is missing whole series the current build reads, and
-    // no amount of re-reading the cached file will grow them. The details TTL
-    // already retires these within a day, so this only matters in the window
-    // right after an axilog upgrade — which is precisely when a user is
-    // looking for the thing the upgrade added.
+    // Details from a different parse — another axilog version, other parse or
+    // prune options, an older pruning schema, or an entry from before the
+    // parse key existed — never get this far: `loadDpsReportCacheEntry` skips
+    // them (`detailsStale`) so they are re-parsed. That replaced both the 24 h
+    // details TTL and the MIN_PARSER_VERSION floor.
     const eiInstalled = isLocalParserAvailable();
     const cachedDetailsLackReplay = eiInstalled
         && cached?.jsonDetails
         && !cached.jsonDetails.combatReplayMetaData;
-    const cachedDetailsFromOldParser = Boolean(
-        eiInstalled
-        && cached?.jsonDetails
-        && cachedParserVersionIsStale(cached.entry)
-    );
     const cachedHasUsableDetails = Boolean(
         cached?.entry?.result
         && cached?.jsonDetails
         && !cached.jsonDetails.error
         && hasUsableFightDetails(cached.jsonDetails)
         && !cachedDetailsLackReplay
-        && !cachedDetailsFromOldParser
     );
     if (cachedDetailsLackReplay) {
         console.log(`[Cache] Cached details for ${filePath} lack combatReplayMetaData; forcing EI re-parse.`);
     }
-    if (cachedDetailsFromOldParser) {
-        console.log(`[Cache] Cached details for ${filePath} were parsed by axilog ${cached?.entry?.parserVersion ?? 'unknown'} (< ${MIN_PARSER_VERSION}); forcing re-parse.`);
+    if (cached?.detailsStale) {
+        console.log(`[Cache] Cached details for ${filePath} came from a different parse (${cached.entry.parseKey ?? 'unkeyed'}); forcing re-parse.`);
     }
 
     // ─── Local-parser-first path ────────────────────────────────────────────
