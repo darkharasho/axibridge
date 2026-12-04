@@ -223,6 +223,20 @@ describe('rotation frames', () => {
         expect(target.recorded).toBe(true);
     });
 
+    it('dedups against fights pushed directly between merges, and after the array shrinks', () => {
+        const target = createRotationTimelineAccumulator();
+        mergeRotationTimelineFrame(target, { fights: [fightStub('a', 1)], recorded: false });
+        // Ingest pushes straight onto the array.
+        target.fights.push(fightStub('b', 2));
+        mergeRotationTimelineFrame(target, { fights: [fightStub('b', 2)], recorded: false });
+        mergeRotationTimelineFrame(target, { fights: [fightStub('c', 3)], recorded: false });
+        expect(target.fights.map((f) => f.id)).toEqual(['a', 'b', 'c']);
+        target.fights.length = 1;
+        mergeRotationTimelineFrame(target, { fights: [fightStub('b', 2)], recorded: false });
+        mergeRotationTimelineFrame(target, { fights: [fightStub('a', 1)], recorded: false });
+        expect(target.fights.map((f) => f.id)).toEqual(['a', 'b']);
+    });
+
     it('ignores a null frame and keeps recorded false', () => {
         const target = createRotationTimelineAccumulator();
         mergeRotationTimelineFrame(target, null as any);

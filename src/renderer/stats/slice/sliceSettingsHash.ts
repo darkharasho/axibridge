@@ -68,9 +68,13 @@ const djb2 = (input: string): number => {
     return hash >>> 0;
 };
 
-export function hashSliceSettings(mvpWeights: unknown, statsViewSettings: unknown, disruptionMethod: unknown): string {
-    const canonicalKey = JSON.stringify(canonicalize({ mvpWeights, statsViewSettings, disruptionMethod }));
-    const low = djb2(canonicalKey);
-    const high = fnv1a(canonicalKey);
+/** Two structurally different 32-bit digests of `input`, as `high-low` in base 36. */
+export function digestString(input: string): string {
+    const low = djb2(input);
+    const high = fnv1a(input);
     return `${high.toString(36)}-${low.toString(36)}`;
+}
+
+export function hashSliceSettings(mvpWeights: unknown, statsViewSettings: unknown, disruptionMethod: unknown): string {
+    return digestString(JSON.stringify(canonicalize({ mvpWeights, statsViewSettings, disruptionMethod })));
 }

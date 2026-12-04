@@ -45,3 +45,7 @@ export interface SliceSidecar {
     /** `frames[i]` is the frame for `fights[i]`. */
     frames: SliceFrame[];
 }
+
+/** A frame in its decoded form: Map/Set-bearing and structured-clone-safe, so
+ *  it can be stored in IndexedDB as is. */
+export type FrameState = Record<string, unknown>;

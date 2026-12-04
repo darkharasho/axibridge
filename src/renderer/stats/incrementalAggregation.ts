@@ -48,8 +48,9 @@ import { createControlTimelineAccumulator, ingestLogControlTimeline, extractCont
 import { createRotationTimelineAccumulator, ingestLogRotationTimeline, extractRotationTimelineFrame, mergeRotationTimelineFrame, finalizeRotationTimeline } from './computeRotationTimeline';
 
 import { encodeState, decodeState } from './slice/stateCodec';
+import { patchFrameLogFields, pickFrameLinkSeed, type FrameLinkSeed } from './slice/frameLogFields';
 import { applyLabel, buildFrameLabelSeed, resolveFrameFightLabels, type FrameLabelSeed } from './slice/frameLabels';
-import type { SliceFrame } from './slice/sliceTypes';
+import type { SliceFrame, FrameState } from './slice/sliceTypes';
 
 import { computeSpecialTables } from './computeSpecialTables';
 import { classifyPlayerRoles } from './classifyPlayerRoles';
@@ -180,6 +181,12 @@ function computeTargetFocusSamples(details: any, enemies: SquadMemberMovement[])
     }
     samples.sort((a, b) => a.timeMs - b.timeMs || a.memberKey.localeCompare(b.memberKey));
     return samples;
+}
+
+/** True when the log's details carry a player roster. */
+export function logHasDetailedRoster(log: any): boolean {
+    const players = Array.isArray(log?.details?.players) ? log.details.players : [];
+    return players.length > 0;
 }
 
 export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
@@ -391,6 +398,18 @@ function collectKillEvents(movement: any): ReplayKillEvent[] {
     return events;
 }
 
+/** Replay payload for one fight; null unless the log has a detailed roster. */
+export function buildReplayFightPayloadAt(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
+    return logHasDetailedRoster(log) ? buildReplayFightPayload(log, fightIndex, opts) : null;
+}
+
+/** Replay payloads for a set of logs, built without ingesting them. */
+export function buildReplayFights(entries: Array<{ log: any; index: number }>, opts?: { precisePositions?: boolean }): ReplayFightPayload[] {
+    return entries
+        .map(({ log, index }) => buildReplayFightPayloadAt(log, index, opts))
+        .filter((payload): payload is ReplayFightPayload => payload !== null);
+}
+
 export interface IncrementalAggregatorOptions {
     precomputedStats?: any;
     mvpWeights?: IMvpWeightProfiles | unknown; // carries profiles; legacy/undefined tolerated by the normalizer
@@ -398,6 +417,8 @@ export interface IncrementalAggregatorOptions {
     disruptionMethod?: DisruptionMethod;
     includePlayerSkillMap?: boolean;
     preciseReplay?: boolean;
+    /** Skip building replay payloads during ingest (they are built separately). */
+    omitReplay?: boolean;
 }
 
 // ---- Lightweight per-log metadata stored for sorting/finalize ----
@@ -741,6 +762,7 @@ export class IncrementalAggregator {
      * this pins nothing large in memory and adds no measurable ingest cost.
      */
     private frameLabelSeed: FrameLabelSeed | null = null;
+    private frameLinkSeed: FrameLinkSeed | null = null;
     private replayPayloads: ReplayFightPayload[] = [];
 
     constructor(options: IncrementalAggregatorOptions = {}) {
@@ -800,6 +822,7 @@ export class IncrementalAggregator {
         this.logCount++;
 
         this.frameLabelSeed = buildFrameLabelSeed(log);
+        this.frameLinkSeed = pickFrameLinkSeed(log?.details);
 
         const hasDetail = this.hasDetailedRoster(log);
 
@@ -881,7 +904,9 @@ export class IncrementalAggregator {
         }
 
         // Replay payload
-        const replayPayload = buildReplayFightPayload(log, idx, { precisePositions: this.options.preciseReplay });
+        const replayPayload = this.options.omitReplay
+            ? null
+            : buildReplayFightPayloadAt(log, idx, { precisePositions: this.options.preciseReplay });
         if (replayPayload !== null) this.replayPayloads.push(replayPayload);
 
         // 2. Core player aggregation
@@ -1050,6 +1075,18 @@ export class IncrementalAggregator {
      * report.json and slice mode never needs them.
      */
     exportFrame(): SliceFrame {
+        return encodeState(this.exportFrameState()) as SliceFrame;
+    }
+
+    /**
+     * The same state as `exportFrame`, left unencoded (Sets stay Sets) for
+     * structured-clone storage. Read-only on the aggregator and repeatable, but
+     * it returns LIVE references to the aggregator's state: repeat calls alias
+     * each other, and `mergeFrameState` mutates what it is given. A caller that
+     * keeps a copy while also merging an export must `structuredClone` the kept
+     * one first.
+     */
+    exportFrameState(): FrameState {
         if (this.options.precomputedStats) {
             throw new Error('exportFrame is not supported on a precomputed-stats aggregator');
         }
@@ -1077,10 +1114,11 @@ export class IncrementalAggregator {
             }
             : {};
 
-        return encodeState({
+        return {
             logCount: this.logCount,
             validLogCount: this.validLogCount,
             labelSeed: this.frameLabelSeed,
+            linkSeed: this.frameLinkSeed,
             logMetas: this.logMetas,
             timelineEntries: this.timelineEntries,
             fightBreakdowns: this.fightBreakdowns,
@@ -1099,7 +1137,7 @@ export class IncrementalAggregator {
             mapCounts: this.mapCounts,
             enemyNameCounts: this.enemyNameCounts,
             ...moduleSections,
-        }) as SliceFrame;
+        };
     }
 
     /**
@@ -1111,11 +1149,50 @@ export class IncrementalAggregator {
      * the tie-break in `sortByFightOrder`. Without the rewrite every merged
      * entry claims to be fight zero and the tie-break stops discriminating.
      */
-    mergeFrame(rawFrame: SliceFrame): void {
+    mergeFrame(rawFrame: SliceFrame, opts?: { log?: any }): void {
+        this.mergeFrameState(decodeState(rawFrame) as FrameState, opts);
+    }
+
+    /**
+     * Ingest one log by building its frame in a solo aggregator and merging it,
+     * so the returned snapshot (for the frame cache) and this aggregator agree.
+     * The snapshot is cloned BEFORE the merge: the export aliases live state and
+     * the merge mutates it. Replay is built here, not in the frame.
+     */
+    ingestLogViaFrame(log: any): FrameState {
+        const solo = new IncrementalAggregator({ ...this.options, omitReplay: true });
+        solo.ingestLog(log);
+        const snapshot = structuredClone(solo.exportFrameState());
+        const ordinal = this.logCount;
+        this.mergeFrameState(solo.exportFrameState(), { log });
+        if (!this.options.omitReplay) {
+            const payload = buildReplayFightPayloadAt(log, ordinal, { precisePositions: this.options.preciseReplay });
+            if (payload !== null) this.replayPayloads.push(payload);
+        }
+        return snapshot;
+    }
+
+    /**
+     * Merge an already-decoded frame state. Mutates `state`; pass a fresh copy.
+     * With `opts.log`, the frame's log-level fields (id, names, share links) are
+     * re-read from that current record; without it the frame's own are kept.
+     */
+    mergeFrameState(state: FrameState, opts?: { log?: any }): void {
         if (this.options.precomputedStats) {
             throw new Error('mergeFrame is not supported on a precomputed-stats aggregator');
         }
-        const frame: any = decodeState(rawFrame);
+        // Before ANY write to `this`: a filePath mismatch or a frame that lost
+        // its Set encoding throws here and must leave the aggregator exactly as
+        // it was.
+        if (opts?.log) patchFrameLogFields(state, opts.log);
+        const frame: any = state;
+        if (frame.personalDamageModKeys !== undefined && !(frame.personalDamageModKeys instanceof Set)) {
+            // decodeState turns a `__set` payload back into a real Set. Anything
+            // else here means the frame lost its Map/Set encoding somewhere —
+            // most likely a raw `JSON.stringify` that skipped `encodeState` —
+            // and every Set- and Map-shaped section is silently `{}`. Fail loudly.
+            throw new Error('mergeFrame: personalDamageModKeys is not a Set; the frame was not encoded with encodeState');
+        }
         const index = this.logCount;
         this.logCount += 1;
         const labels = resolveFrameFightLabels(frame.labelSeed, index);
@@ -1154,13 +1231,6 @@ export class IncrementalAggregator {
         Object.entries(frame.mergedDamageModMap || {}).forEach(([key, value]) => {
             if (!this.mergedDamageModMap[key]) this.mergedDamageModMap[key] = value as any;
         });
-        if (frame.personalDamageModKeys !== undefined && !(frame.personalDamageModKeys instanceof Set)) {
-            // decodeState turns a `__set` payload back into a real Set. Anything
-            // else here means the frame lost its Map/Set encoding somewhere —
-            // most likely a raw `JSON.stringify` that skipped `encodeState` —
-            // and every Set- and Map-shaped section is silently `{}`. Fail loudly.
-            throw new Error('mergeFrame: personalDamageModKeys is not a Set; the frame was not encoded with encodeState');
-        }
         (frame.personalDamageModKeys as Set<string> | undefined)?.forEach((key: string) => this.personalDamageModKeys.add(key));
         Object.entries(frame.mapCounts || {}).forEach(([name, count]) => {
             this.mapCounts[name] = (this.mapCounts[name] || 0) + Number(count || 0);
@@ -2045,8 +2115,7 @@ export class IncrementalAggregator {
     }
 
     private hasDetailedRoster(log: any): boolean {
-        const players = Array.isArray(log?.details?.players) ? log.details.players : [];
-        return players.length > 0;
+        return logHasDetailedRoster(log);
     }
 
     private processIncomingDamagePerSecond(log: any, idx: number): void {

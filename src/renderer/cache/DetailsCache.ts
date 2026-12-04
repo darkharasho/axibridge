@@ -1,11 +1,22 @@
 import { get as idbGet, set as idbSet, del as idbDel, keys as idbKeys } from 'idb-keyval';
 
-const SCHEMA_VERSION = 2;
+import { readDetailsParseKey } from '../../shared/detailsParseKey';
+import { detailsHaveAxilogData } from '../stats/utils/axilogCoverage';
+import { DETAILS_CACHE_SCHEMA_VERSION } from './detailsCacheSchema';
+import { deleteFramesFor, sweepFrames } from './FrameStore';
+
+const SCHEMA_VERSION = DETAILS_CACHE_SCHEMA_VERSION;
 const IDB_PREFIX = 'details:';
 const MANIFEST_KEY = '_details_manifest';
 
 type IdbEntry = { schemaVersion: number; details: any; storedAt: number };
-type ManifestEntry = { storedAt: number; schemaVersion: number };
+type ManifestEntry = { storedAt: number; schemaVersion: number; parseKey?: string | null; hasAxilog?: boolean };
+
+/** What the manifest records about a durably stored details entry. */
+export interface DurableDetailsEntry {
+    parseKey: string | null;
+    hasAxilog: boolean;
+}
 type Manifest = Record<string, ManifestEntry>;
 
 export type DetailsFetcher = (logId: string) => Promise<any | null>;
@@ -84,6 +95,23 @@ export class DetailsCache {
         } catch {
             return new Set();
         }
+    }
+
+    /** Like `durableIds`, with what the manifest recorded about each entry: the
+     *  parse key its details came from and whether they carry axilog data.
+     *  Entries written before those fields existed read as `null` / `false`. */
+    async durableEntries(): Promise<Map<string, DurableDetailsEntry>> {
+        const entries = new Map<string, DurableDetailsEntry>();
+        try {
+            const manifest = await idbGet<Manifest>(MANIFEST_KEY) ?? {};
+            for (const [id, meta] of Object.entries(manifest)) {
+                if (meta?.schemaVersion !== SCHEMA_VERSION || this.failedWrites.has(id)) continue;
+                entries.set(id, { parseKey: meta.parseKey ?? null, hasAxilog: meta.hasAxilog === true });
+            }
+        } catch {
+            // IndexedDB unavailable — nothing is known to be durable
+        }
+        return entries;
     }
 
     /** Async — checks LRU → IndexedDB → IPC fallback. */
@@ -197,6 +225,7 @@ export class DetailsCache {
         } catch {
             // IndexedDB unavailable — memory eviction still succeeded
         }
+        await deleteFramesFor(logId);
     }
 
     /** Delete all IndexedDB entries older than `ttlMs` or with a stale schema version.
@@ -243,6 +272,15 @@ export class DetailsCache {
             if (deleted > 0) {
                 await idbSet(MANIFEST_KEY, manifest).catch(() => {});
             }
+            // Frames live exactly as long as their details. Only reached after a
+            // successful manifest read: a failed read would give an empty live
+            // set and delete every frame.
+            const liveKeys = new Set(
+                Object.entries(manifest)
+                    .filter(([, meta]) => meta?.schemaVersion === SCHEMA_VERSION)
+                    .map(([key]) => key),
+            );
+            await sweepFrames(liveKeys);
         } catch {
             // IndexedDB unavailable — nothing to sweep
         }
@@ -277,7 +315,12 @@ export class DetailsCache {
             // Update lightweight manifest for TTL sweep
             return idbGet<Manifest>(MANIFEST_KEY).then((manifest) => {
                 const m = manifest ?? {};
-                m[logId] = { storedAt: now, schemaVersion: SCHEMA_VERSION };
+                m[logId] = {
+                    storedAt: now,
+                    schemaVersion: SCHEMA_VERSION,
+                    parseKey: readDetailsParseKey(details),
+                    hasAxilog: detailsHaveAxilogData(details),
+                };
                 return idbSet(MANIFEST_KEY, m);
             });
         }).then(() => {

@@ -8,6 +8,7 @@
  * for the same reason — callers in index.ts bind these to `app.getPath()`.
  */
 
+import { stampDetailsParseKey } from '../shared/detailsParseKey';
 import fs from 'fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -550,7 +551,10 @@ export const readCachedDetailsFile = async (store: StoreAdapter, hash: string): 
     const detailsPath = index[hash]?.detailsPath;
     if (!detailsPath) return null;
     try {
-        const details = applyEiCompatShims(await readDetailsFile(detailsPath), detailsPath);
+        const details = stampDetailsParseKey(
+            applyEiCompatShims(await readDetailsFile(detailsPath), detailsPath),
+            index[hash]?.parseKey
+        );
         touchDetailsFile(detailsPath);
         return details;
     } catch {

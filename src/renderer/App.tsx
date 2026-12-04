@@ -457,7 +457,8 @@ function App() {
         aggregationProgress,
         aggregationDiagnostics,
         axilogCoverage,
-        requestFlush
+        requestFlush,
+        requestReplay
     } = useStatsAggregationWorker({
         logs: slicedLogsForStats,
         mvpWeights,
@@ -467,6 +468,11 @@ function App() {
         preciseReplay: r2PreciseReplay,
     });
     const { stats: computedStats, skillUsageData: computedSkillUsageData } = aggregationResult;
+
+    useEffect(() => {
+        useStatsStore.getState().setReplayRequester(requestReplay);
+        return () => useStatsStore.getState().setReplayRequester(null);
+    }, [requestReplay]);
 
     // Sync aggregation results to zustand store
     useEffect(() => {
