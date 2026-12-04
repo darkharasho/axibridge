@@ -158,6 +158,11 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
     const lazyReplayRef = useRef<{ key: string; fights: any[] } | null>(null);
     const resultRef = useRef<any>(result);
     const lastResultReplayKeyRef = useRef<string | null>(null);
+    // Token of the last worker result the hook accepted. A result from an
+    // earlier stream (or the mount placeholder) never answers a replay request.
+    const resultTokenRef = useRef<number | null>(null);
+    // The result the hook returns, and whether it came from the fallback path.
+    const returnedRef = useRef<{ result: any; fallback: boolean }>({ result, fallback: false });
     const replayRequestIdRef = useRef(0);
     const replayPendingRef = useRef<Map<number, { token: number; resolve: (fights: any[] | null) => void }>>(new Map());
     const replayInFlightRef = useRef<Promise<any[] | null> | null>(null);
@@ -352,6 +357,7 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                         }
                     }
                     resultRef.current = event.data.result;
+                    resultTokenRef.current = incomingToken;
                     lastResultReplayKeyRef.current = typeof event.data.replayKey === 'string' ? event.data.replayKey : null;
                     startTransition(() => {
                         setResult(event.data.result);
@@ -710,6 +716,16 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
     /** Replay for the current result, built by the worker on demand. Resolves
      *  null when it can't be had (failed or superseded request). */
     const requestReplay = useCallback((): Promise<any[] | null> => {
+        // Answer for exactly the result the hook returns.
+        if (returnedRef.current.fallback) {
+            const own = returnedRef.current.result?.stats?.replayFights;
+            return Promise.resolve(Array.isArray(own) ? own : null);
+        }
+        // Worker path: only a result for the current stream counts; before one
+        // arrives the returned result is a placeholder with no replay.
+        if (resultTokenRef.current === null || resultTokenRef.current !== activeTokenRef.current) {
+            return Promise.resolve(null);
+        }
         const current = resultRef.current?.stats?.replayFights;
         if (Array.isArray(current)) return Promise.resolve(current);
         if (replayInFlightRef.current) return replayInFlightRef.current;
@@ -846,6 +862,10 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
             }
         })())
         : result;
+    returnedRef.current = {
+        result: resolvedResult,
+        fallback: workerFailed || typeof Worker === 'undefined' || !shouldUseWorker,
+    };
     // Detect when computation-affecting settings changed but worker hasn't
     // produced a result yet.  During this gap the progress state still reads
     // 'settled' from the previous computation — override it to show the

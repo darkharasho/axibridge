@@ -205,4 +205,35 @@ describe('useStatsAggregationWorker frames', () => {
         const id2 = posted.filter((m) => m.type === 'replayStart')[1].requestId;
         expect(id2).not.toBe(id1);
     });
+
+    it('requestReplay resolves null on the worker path before any result arrives', async () => {
+        const logs = makeLogs(12);
+        const { hook } = await settle(logs);
+        let got: any = 'unset';
+        await act(async () => { got = await hook.result.current.requestReplay(); });
+        expect(got).toBeNull();
+        expect(posted.some((m) => m.type === 'replayStart')).toBe(false);
+    });
+
+    it('requestReplay follows the returned result when the log set drops to the fallback path', async () => {
+        const big = makeLogs(12);
+        const small = makeLogs(5);
+        const cache = makeCache();
+        const hook = renderHook(({ logs }) => useStatsAggregationWorker({ logs, detailsCache: cache }), {
+            initialProps: { logs: big },
+        });
+        await wait(() => expect(posted.filter((m) => m.type === 'flush')).toHaveLength(1));
+        const token = lastToken();
+        const workerFights = [{ id: 'from-12-logs' }];
+        act(() => { worker!.emit({ type: 'result', token, replayKey: 'k', logCount: 12, result: { stats: { replayFights: workerFights } } }); });
+        let got: any;
+        await act(async () => { got = await hook.result.current.requestReplay(); });
+        expect(got).toBe(workerFights);
+
+        hook.rerender({ logs: small });
+        const expected = (hook.result.current.result.stats as any)?.replayFights ?? null;
+        expect(expected).not.toBe(workerFights);
+        await act(async () => { got = await hook.result.current.requestReplay(); });
+        expect(got).toBe(expected);
+    });
 });
