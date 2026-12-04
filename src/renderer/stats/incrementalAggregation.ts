@@ -49,7 +49,7 @@ import { createRotationTimelineAccumulator, ingestLogRotationTimeline, extractRo
 
 import { encodeState, decodeState } from './slice/stateCodec';
 import { applyLabel, buildFrameLabelSeed, resolveFrameFightLabels, type FrameLabelSeed } from './slice/frameLabels';
-import type { SliceFrame } from './slice/sliceTypes';
+import type { SliceFrame, FrameState } from './slice/sliceTypes';
 
 import { computeSpecialTables } from './computeSpecialTables';
 import { classifyPlayerRoles } from './classifyPlayerRoles';
@@ -1050,6 +1050,15 @@ export class IncrementalAggregator {
      * report.json and slice mode never needs them.
      */
     exportFrame(): SliceFrame {
+        return encodeState(this.exportFrameState()) as SliceFrame;
+    }
+
+    /**
+     * The same state as `exportFrame`, left unencoded (Sets stay Sets) for
+     * structured-clone storage. Read-only on the aggregator and repeatable; the
+     * result shares references with live accumulators, so clone before mutating.
+     */
+    exportFrameState(): FrameState {
         if (this.options.precomputedStats) {
             throw new Error('exportFrame is not supported on a precomputed-stats aggregator');
         }
@@ -1077,7 +1086,7 @@ export class IncrementalAggregator {
             }
             : {};
 
-        return encodeState({
+        return {
             logCount: this.logCount,
             validLogCount: this.validLogCount,
             labelSeed: this.frameLabelSeed,
@@ -1099,7 +1108,7 @@ export class IncrementalAggregator {
             mapCounts: this.mapCounts,
             enemyNameCounts: this.enemyNameCounts,
             ...moduleSections,
-        }) as SliceFrame;
+        };
     }
 
     /**
@@ -1111,11 +1120,20 @@ export class IncrementalAggregator {
      * the tie-break in `sortByFightOrder`. Without the rewrite every merged
      * entry claims to be fight zero and the tie-break stops discriminating.
      */
-    mergeFrame(rawFrame: SliceFrame): void {
+    mergeFrame(rawFrame: SliceFrame, opts?: { log?: any }): void {
+        this.mergeFrameState(decodeState(rawFrame) as FrameState, opts);
+    }
+
+    /**
+     * Merge an already-decoded frame state. Mutates `state`; pass a fresh copy.
+     * `opts.log` is reserved for log-field patching.
+     */
+    mergeFrameState(state: FrameState, opts?: { log?: any }): void {
+        void opts;
         if (this.options.precomputedStats) {
             throw new Error('mergeFrame is not supported on a precomputed-stats aggregator');
         }
-        const frame: any = decodeState(rawFrame);
+        const frame: any = state;
         const index = this.logCount;
         this.logCount += 1;
         const labels = resolveFrameFightLabels(frame.labelSeed, index);
