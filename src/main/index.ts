@@ -723,7 +723,7 @@ type ProcessLogOptions = {
 };
 
 /**
- * Whether `filePath` is the other logger's copy of a fight already claimed
+ * Whether `filePath` is another copy of a fight already claimed
  * this session (see `FightDedupe`). A duplicate is skipped before the hash,
  * cache, parse, upload and Discord post; a row the renderer already shows for
  * it is finished so it never sits pending.

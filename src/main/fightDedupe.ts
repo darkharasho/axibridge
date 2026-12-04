@@ -1,8 +1,9 @@
 import type { FightIdentity } from './fightIdentity';
 
 /**
- * A player running both arcdps and axidps saves two logs of every fight:
- * arcdps's `.zevtc` and axidps's `_axidps.zevtc`. They differ byte for byte,
+ * One fight can reach AxiBridge as several logs: a player running both arcdps
+ * and axidps saves arcdps's `.zevtc` and axidps's `_axidps.zevtc`, and squad
+ * members or a multiboxer each record their own. They differ byte for byte,
  * so the file-hash cache cannot tell them apart; {@link FightDedupe} does, from
  * the fight's identity, so the fight is counted, uploaded and posted once.
  */
@@ -28,12 +29,30 @@ export const isAxidpsLog = (filePath: string): boolean =>
 export const liveGraceMs = (filePath: string, axidpsFolderWatched: boolean): number =>
     axidpsFolderWatched && !isAxidpsLog(filePath) ? AXIDPS_GRACE_MS : 0;
 
-const sameFight = (a: FightIdentity, b: FightIdentity): boolean => {
-    if (a.pov === null || b.pov === null || a.pov.toLowerCase() !== b.pov.toLowerCase()) return false;
+const samePlaceAndTime = (a: FightIdentity, b: FightIdentity): boolean => {
     const samePlace = a.mapId !== null && b.mapId !== null ? a.mapId === b.mapId : a.bossId === b.bossId;
     if (!samePlace) return false;
     if (a.startUnix === null || b.startUnix === null) return false;
     return Math.abs(a.startUnix - b.startUnix) <= SAME_FIGHT_START_TOLERANCE_S;
+};
+
+const hasPlayer = (identity: FightIdentity, account: string): boolean =>
+    identity.players.some((player) => player.toLowerCase() === account);
+
+/**
+ * Whether two logs are one fight. From one recorder, only an arcdps/axidps
+ * pair can be (two logs from the same logger never are). From two recorders,
+ * any loggers can be, when each recorder is a player in the other's log.
+ */
+const sameFight = (
+    a: { path: string; identity: FightIdentity },
+    b: { path: string; identity: FightIdentity },
+): boolean => {
+    const povA = a.identity.pov?.toLowerCase();
+    const povB = b.identity.pov?.toLowerCase();
+    if (!povA || !povB || !samePlaceAndTime(a.identity, b.identity)) return false;
+    if (povA === povB) return isAxidpsLog(a.path) !== isAxidpsLog(b.path);
+    return hasPlayer(a.identity, povB) && hasPlayer(b.identity, povA);
 };
 
 export class FightDedupe {
@@ -49,16 +68,16 @@ export class FightDedupe {
 
     /**
      * Claim `filePath`'s fight. Returns the log that already claimed it when
-     * this one is the other logger's copy of the same fight; such a duplicate
-     * is not recorded, so it stays a duplicate if it comes back. Only an
-     * arcdps/axidps pair can match: two logs from the same logger never do.
+     * this one is another copy of the same fight: the other logger's copy from
+     * the same recorder, or another recorder's log (see {@link sameFight}).
+     * Such a duplicate is not recorded, so it stays a duplicate if it comes back.
      */
     claim(filePath: string, identity: FightIdentity): { duplicateOf: string | null } {
         if (this.claims.has(filePath)) return { duplicateOf: null };
-        const axidps = isAxidpsLog(filePath);
         for (const [claimedPath, claimed] of this.claims) {
-            if (isAxidpsLog(claimedPath) === axidps) continue;
-            if (sameFight(claimed, identity)) return { duplicateOf: claimedPath };
+            if (sameFight({ path: claimedPath, identity: claimed }, { path: filePath, identity })) {
+                return { duplicateOf: claimedPath };
+            }
         }
         this.claims.set(filePath, identity);
         while (this.claims.size > this.maxClaims) {
