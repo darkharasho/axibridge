@@ -1,10 +1,13 @@
-import { startTransition, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { DisruptionMethod, IMvpWeightProfiles, IStatsViewSettings } from '../../global.d';
 import { IncrementalAggregator, computeStatsSync } from '../incrementalAggregation';
 import { reinjectElidedReplayFights } from '../../workers/replayTransfer';
 import { DetailsCacheContext } from '../../cache/DetailsCacheContext';
 import type { DetailsCache } from '../../cache/DetailsCache';
 import { LogPayloadCache } from '../utils/logPayloadRetention';
+import { hashSliceSettings } from '../slice/sliceSettingsHash';
+import { frameDetailsKey } from '../frameCache/frameKey';
+import { loadFrameLookup, resolveFrameHit, type FrameLookup } from '../frameCache/frameLookup';
 import { statsLogKey } from '../utils/statsLogKey';
 import {
     detailsHaveAxilogData,
@@ -55,6 +58,7 @@ export interface AggregationDiagnosticsState {
     };
     expectedLogCount?: number;
     droppedLogMessages?: number;
+    framesMerged?: number;
 }
 
 const DETAILS_TOP_LEVEL_DENY = ['phases', 'logErrors'];
@@ -144,6 +148,21 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
     // the payload when it is byte-identical to the previous post (same logs,
     // same preciseReplay) — reinject it here so consumers always see a full result.
     const lastReplayFightsRef = useRef<any[] | null>(null);
+    // Frame keys the worker could not merge; they stay out of every later
+    // stream for the hook's lifetime, so those fights are read from details.
+    const rejectedFrameKeysRef = useRef<Set<string>>(new Set());
+    const [frameRetryTick, setFrameRetryTick] = useState(0);
+    // Lazy replay: frame-merged results carry no replay. The fights last built
+    // on request are kept with the replay key they belong to, and re-injected
+    // into any later result whose key matches.
+    const lazyReplayRef = useRef<{ key: string; fights: any[] } | null>(null);
+    const resultRef = useRef<any>(result);
+    const lastResultReplayKeyRef = useRef<string | null>(null);
+    const replayRequestIdRef = useRef(0);
+    const replayPendingRef = useRef<Map<number, { token: number; resolve: (fights: any[] | null) => void }>>(new Map());
+    const replayInFlightRef = useRef<Promise<any[] | null> | null>(null);
+    const logsRef = useRef(logs);
+    logsRef.current = logs;
     const [aggregationProgress, setAggregationProgress] = useState<AggregationProgressState>({
         active: false,
         phase: 'idle',
@@ -277,6 +296,44 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                     });
                     return;
                 }
+                if (event.data?.type === 'frameMiss') {
+                    const idbKey = typeof event.data.idbKey === 'string' ? event.data.idbKey : null;
+                    if (!idbKey || rejectedFrameKeysRef.current.has(idbKey)) return;
+                    rejectedFrameKeysRef.current.add(idbKey);
+                    // The in-flight stream's result lacks this fight. Invalidate its
+                    // token now so that result is dropped as stale, never shown.
+                    activeTokenRef.current += 1;
+                    setFrameRetryTick((prev) => prev + 1);
+                    return;
+                }
+                if (event.data?.type === 'replay') {
+                    // The first reply for a request is final; later ones are ignored.
+                    const requestId = event.data.requestId;
+                    const pending = replayPendingRef.current.get(requestId);
+                    if (!pending) return;
+                    replayPendingRef.current.delete(requestId);
+                    replayInFlightRef.current = null;
+                    if (event.data.error !== undefined || !Array.isArray(event.data.replayFights)) {
+                        pending.resolve(null);
+                        return;
+                    }
+                    const fights: any[] = event.data.replayFights;
+                    const key = String(event.data.replayKey ?? '');
+                    lazyReplayRef.current = { key, fights };
+                    if (pending.token !== activeTokenRef.current) {
+                        pending.resolve(null);
+                        return;
+                    }
+                    const prev = resultRef.current;
+                    if (prev?.stats?.replayFightsLazy && lastResultReplayKeyRef.current === key) {
+                        const { replayFightsLazy: _marker, ...restStats } = prev.stats;
+                        const next = { ...prev, stats: { ...restStats, replayFights: fights } };
+                        resultRef.current = next;
+                        startTransition(() => setResult(next));
+                    }
+                    pending.resolve(fights);
+                    return;
+                }
                 if (event.data?.type === 'result') {
                     // Track/reinject replay payloads even for stale-token results: the worker's
                     // elision state assumes every posted payload was received, so a dropped
@@ -286,6 +343,16 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                     if (incomingToken !== null && incomingToken !== activeTokenRef.current) {
                         return;
                     }
+                    const incomingStats = event.data.result?.stats;
+                    if (incomingStats?.replayFightsLazy) {
+                        const cached = lazyReplayRef.current;
+                        if (cached && cached.key === event.data.replayKey) {
+                            incomingStats.replayFights = cached.fights;
+                            delete incomingStats.replayFightsLazy;
+                        }
+                    }
+                    resultRef.current = event.data.result;
+                    lastResultReplayKeyRef.current = typeof event.data.replayKey === 'string' ? event.data.replayKey : null;
                     startTransition(() => {
                         setResult(event.data.result);
                         if (typeof event.data.computeId === 'number') {
@@ -331,7 +398,8 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                                 transferStripStats: diagnostics.transferStripStats,
                                 counts: diagnostics.counts,
                                 expectedLogCount: Number(diagnostics.expectedLogCount || 0),
-                                droppedLogMessages: Number(diagnostics.droppedLogMessages || 0)
+                                droppedLogMessages: Number(diagnostics.droppedLogMessages || 0),
+                                framesMerged: Number(diagnostics.framesMerged || 0)
                             });
                         }
                         if (tokenMatches && logCount >= expectedCount) {
@@ -371,6 +439,9 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
         return () => {
             streamSessionRef.current += 1;
             clearStreamTimer();
+            replayPendingRef.current.forEach((pending) => pending.resolve(null));
+            replayPendingRef.current.clear();
+            replayInFlightRef.current = null;
             workerRef.current?.terminate();
             workerRef.current = null;
         };
@@ -451,6 +522,15 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                     preciseReplay,
                 }
             });
+            // Frames serve only the worker path and never a precomputed result.
+            const framesEnabled = !precomputedStats;
+            const settingsHash = framesEnabled
+                ? hashSliceSettings(mvpWeights, aggregationStatsViewSettings, disruptionMethod)
+                : '';
+            let frameLookup: FrameLookup | null = null;
+            let frameLookupLoaded = !framesEnabled;
+            const frameHitFor = (log: any) =>
+                frameLookup ? resolveFrameHit(log, frameLookup, rejectedFrameKeysRef.current) : null;
             let index = 0;
             const totalLogs = logs.length;
             // Each pass re-observes every log, so start from empty rather than
@@ -482,11 +562,17 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
             };
             const prefetchAndStep = async () => {
                 if (cancelled || streamSessionRef.current !== streamSession || !workerRef.current) return;
+                if (!frameLookupLoaded) {
+                    frameLookup = await loadFrameLookup(detailsCache, settingsHash);
+                    frameLookupLoaded = true;
+                    if (cancelled || streamSessionRef.current !== streamSession || !workerRef.current) return;
+                }
                 // Pre-fetch next batch of details into the LRU so peek() hits in step()
                 // Skip prefetch for logs that already have details in state
                 const prefetchEnd = Math.min(index + 4, totalLogs);
                 for (let i = index; i < prefetchEnd; i++) {
                     const log = logs[i];
+                    if (frameHitFor(log)) continue; // a frame stands in for its details
                     if (detailsCache?.peek(log?.id || log?.filePath)) continue; // already in cache, no need to fetch
                     const logId = log?.id || log?.filePath;
                     if (detailsCache && logId && !detailsCache.peek(logId)) {
@@ -526,6 +612,23 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                 while (processed < chunkSize && index < totalLogs) {
                     const log = logs[index];
                     const logId = log?.id || log?.filePath;
+                    const hit = frameHitFor(log);
+                    if (hit) {
+                        // Details are never read for a hit.
+                        const { details: _omit, ...logRecord } = log ?? {};
+                        coverageEntriesRef.current.push({ log, hasAxilog: hit.hasAxilog });
+                        workerRef.current.postMessage({
+                            type: 'frame',
+                            token: activeToken,
+                            key: statsLogKey(log, index),
+                            idbKey: hit.idbKey,
+                            keyMaterial: hit.keyMaterial,
+                            log: logRecord
+                        });
+                        index += 1;
+                        processed += 1;
+                        continue;
+                    }
                     // peek is synchronous — details were pre-fetched into LRU by prefetchAndStep
                     const details = detailsCache && logId ? detailsCache.peek(logId) : null;
                     // Only logs whose details actually resolved are judged. One
@@ -535,12 +638,16 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                     else if (!isLogPendingIngestion(log)) unresolvedLogsRef.current.push(log);
                     const payloadKey = statsLogKey(log, index);
                     const entry = getPayloadEntryForWorker(log, details, index);
+                    const detailsKey = frameLookup && !isLogPendingIngestion(log) ? frameDetailsKey(log) : null;
+                    const frameBuild = detailsKey
+                        ? { detailsKey, settingsHash: frameLookup!.settingsHash, appVersion: frameLookup!.appVersion }
+                        : undefined;
                     if (entry.sent) {
                         // Unchanged since last transfer — the worker still holds it.
-                        workerRef.current.postMessage({ type: 'log', token: activeToken, ref: payloadKey });
+                        workerRef.current.postMessage({ type: 'log', token: activeToken, ref: payloadKey, ...(frameBuild ? { frameBuild } : {}) });
                     } else {
                         entry.sent = true;
-                        workerRef.current.postMessage({ type: 'log', token: activeToken, key: payloadKey, payload: entry.pruned });
+                        workerRef.current.postMessage({ type: 'log', token: activeToken, key: payloadKey, payload: entry.pruned, ...(frameBuild ? { frameBuild } : {}) });
                     }
                     // Heap pressure climbs as the stream progresses, so re-evaluate
                     // the budget per log rather than only on insertion. Safe to evict
@@ -593,7 +700,64 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
             cancelled = true;
             clearStreamTimer();
         };
-    }, [logs, precomputedStats, mvpWeights, aggregationStatsViewSettings, disruptionMethod, preciseReplay, shouldUseWorker, workerFailed]);
+    }, [logs, precomputedStats, mvpWeights, aggregationStatsViewSettings, disruptionMethod, preciseReplay, shouldUseWorker, workerFailed, frameRetryTick]);
+
+    const replayHelpersRef = useRef({ getPayloadEntryForWorker, forgetInWorker });
+    replayHelpersRef.current = { getPayloadEntryForWorker, forgetInWorker };
+    const replayInputsRef = useRef({ detailsCache, preciseReplay });
+    replayInputsRef.current = { detailsCache, preciseReplay };
+
+    /** Replay for the current result, built by the worker on demand. Resolves
+     *  null when it can't be had (failed or superseded request). */
+    const requestReplay = useCallback((): Promise<any[] | null> => {
+        const current = resultRef.current?.stats?.replayFights;
+        if (Array.isArray(current)) return Promise.resolve(current);
+        if (replayInFlightRef.current) return replayInFlightRef.current;
+        const worker = workerRef.current;
+        if (!worker) return Promise.resolve(null);
+        const requestId = ++replayRequestIdRef.current;
+        const token = activeTokenRef.current;
+        const requestedLogs = logsRef.current;
+        const { detailsCache: cache, preciseReplay: precise } = replayInputsRef.current;
+        const promise = new Promise<any[] | null>((resolve) => {
+            replayPendingRef.current.set(requestId, { token, resolve });
+        });
+        replayInFlightRef.current = promise;
+        const live = () => replayPendingRef.current.has(requestId) && workerRef.current === worker;
+        const fail = () => {
+            const pending = replayPendingRef.current.get(requestId);
+            if (!pending) return;
+            replayPendingRef.current.delete(requestId);
+            replayInFlightRef.current = null;
+            pending.resolve(null);
+        };
+        void (async () => {
+            worker.postMessage({ type: 'replayStart', token, requestId, preciseReplay: Boolean(precise) });
+            for (let i = 0; i < requestedLogs.length; i++) {
+                if (!live()) return;
+                const log = requestedLogs[i];
+                const logId = log?.id || log?.filePath;
+                let details = cache && logId ? cache.peek(logId) : null;
+                if (!details && cache && logId) {
+                    try { details = await cache.getLocal(logId); } catch { details = null; }
+                    if (!live()) return;
+                }
+                const { getPayloadEntryForWorker: getEntry, forgetInWorker: forget } = replayHelpersRef.current;
+                const entry = getEntry(log, details, i);
+                // Replay payloads are never marked sent: the worker does not store them.
+                const message = entry.sent
+                    ? { type: 'replayLog', token, requestId, index: i, ref: statsLogKey(log, i) }
+                    : { type: 'replayLog', token, requestId, index: i, payload: entry.pruned };
+                worker.postMessage(message);
+                forget(payloadCacheRef.current!.trim());
+            }
+            if (live()) worker.postMessage({ type: 'replayEnd', token, requestId });
+        })().catch((err) => {
+            console.warn('[StatsWorker] Replay request failed.', err);
+            fail();
+        });
+        return promise;
+    }, []);
 
     const fallback = useMemo(() => {
         if (!workerFailed && typeof Worker !== 'undefined' && shouldUseWorker) return null;
@@ -722,6 +886,7 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
         aggregationProgress: resolvedAggregationProgress,
         aggregationDiagnostics,
         axilogCoverage,
+        requestReplay,
         requestFlush: () => {
             const flushId = Date.now();
             pendingFlushIdRef.current = flushId;
