@@ -341,10 +341,11 @@ const mergeRecordOfEntries = <T>(
     target: Record<string | number, T>,
     source: Record<string | number, T>,
     combine: (existing: T, incoming: T) => void,
+    clone: <V>(value: V) => V = cloneDeep,
 ): void => {
     Object.entries(source || {}).forEach(([key, incoming]) => {
         const existing = (target as any)[key];
-        if (!existing) (target as any)[key] = cloneDeep(incoming);
+        if (!existing) (target as any)[key] = clone(incoming);
         else combine(existing, incoming as T);
     });
 };
@@ -377,6 +378,21 @@ const clonePlayerBreakdownRow = <T extends { skills: Map<string, PlayerSkillDama
     });
     return out;
 };
+
+/** `clonePlayerSkillEntry` for an owned source: restore the sentinel in place. */
+const adoptPlayerSkillEntry = (entry: PlayerSkillDamageEntry): PlayerSkillDamageEntry => {
+    entry.min = asMinSentinel(entry.min);
+    return entry;
+};
+
+/** `clonePlayerBreakdownRow` for an owned source. */
+const adoptPlayerBreakdownRow = <T extends { skills: Map<string, PlayerSkillDamageEntry> }>(row: T): T => {
+    row.skills.forEach(adoptPlayerSkillEntry);
+    return row;
+};
+
+/** Hands an owned source value over as is. */
+const adopt = <T>(value: T): T => value;
 
 const mergePlayerSkillEntryInto = (existing: PlayerSkillDamageEntry, incoming: PlayerSkillDamageEntry): void => {
     existing.name = upgradeSkillName(existing.name, incoming.name);
@@ -429,6 +445,7 @@ const mergeSpecialBuffEntryInto = (existing: SpecialBuffAggEntry, incoming: Spec
 const mergeBuffAggInto = (
     targetAgg: Map<string, Map<string, SpecialBuffAggEntry>>,
     sourceAgg: Map<string, Map<string, SpecialBuffAggEntry>>,
+    clone: <V>(value: V) => V,
 ): void => {
     sourceAgg.forEach((sourceInner, buffId) => {
         let inner = targetAgg.get(buffId);
@@ -436,7 +453,7 @@ const mergeBuffAggInto = (
             inner = new Map<string, SpecialBuffAggEntry>();
             targetAgg.set(buffId, inner);
         }
-        mergeMapInto(inner, sourceInner, mergeSpecialBuffEntryInto, cloneDeep);
+        mergeMapInto(inner, sourceInner, mergeSpecialBuffEntryInto, clone);
     });
 };
 
@@ -449,12 +466,13 @@ const mergeBuffAggInto = (
 const mergeMitigationRowsInto = <T extends DamageMitigationRow>(
     targetRows: Map<string, T>,
     sourceRows: Map<string, T>,
+    clone: <V>(value: V) => V,
 ): void => {
     mergeMapInto(targetRows, sourceRows, (existing, incoming) => {
         existing.activeMs += incoming.activeMs;
         addToList(existing.professionList, incoming.professionList);
         mergeMitigationTotalsInto(existing.mitigationTotals, incoming.mitigationTotals);
-    }, cloneDeep);
+    }, clone);
 };
 
 /**
@@ -465,8 +483,11 @@ const mergeMitigationRowsInto = <T extends DamageMitigationRow>(
  * rules, the pending-cast replay and Map insertion order (which the stable
  * `finalize*` sorts carry through to the output) all depend on it.
  *
- * `target` is mutated in place; `source` is only read (values copied out of it
- * are deep-cloned, so a frame can be merged into several different slices).
+ * `target` is mutated in place. By default `source` is only read (values
+ * copied out of it are deep-cloned, so a frame can be merged into several
+ * different slices). With `ownsSource`, the caller hands `source` over: entries
+ * the target hasn't seen are moved in rather than cloned, so `source` must not
+ * be used again.
  * Call `finalizePlayerAggregation` on the result, never on the inputs —
  * `recomputeMitigationTotals` overwrites row totals from the cumulative counts
  * and is not safe to run twice on state that is still being accumulated.
@@ -474,16 +495,21 @@ const mergeMitigationRowsInto = <T extends DamageMitigationRow>(
 export function mergePlayerAggregationAccumulators(
     target: PlayerAggregationAccumulators,
     source: PlayerAggregationAccumulators,
+    opts?: { ownsSource?: boolean },
 ): void {
+    const owned = opts?.ownsSource === true;
+    const take: <V>(value: V) => V = owned ? adopt : cloneDeep;
+    const takeSkillEntry = owned ? adoptPlayerSkillEntry : clonePlayerSkillEntry;
+    const takeBreakdownRow = owned ? adoptPlayerBreakdownRow : clonePlayerBreakdownRow;
     if (!target || !source) throw new Error('mergePlayerAggregationAccumulators: both accumulators are required');
     if (!(target.playerStats instanceof Map) || !(source.playerStats instanceof Map)) {
         throw new Error('mergePlayerAggregationAccumulators: accumulators must carry Map state (did the frame skip decodeState?)');
     }
 
-    mergeMapInto(target.playerStats, source.playerStats, mergePlayerStatsInto, cloneDeep);
+    mergeMapInto(target.playerStats, source.playerStats, mergePlayerStatsInto, take);
 
-    mergeRecordOfEntries(target.skillDamageMap, source.skillDamageMap, mergeSkillDamageEntryInto);
-    mergeRecordOfEntries(target.incomingSkillDamageMap, source.incomingSkillDamageMap, mergeIncomingSkillDamageEntryInto);
+    mergeRecordOfEntries(target.skillDamageMap, source.skillDamageMap, mergeSkillDamageEntryInto, take);
+    mergeRecordOfEntries(target.incomingSkillDamageMap, source.incomingSkillDamageMap, mergeIncomingSkillDamageEntryInto, take);
     deepSumInto(target.outgoingCondiTotals, source.outgoingCondiTotals);
     deepSumInto(target.incomingCondiTotals, source.incomingCondiTotals);
     deepSumInto(target.enemyProfessionCounts, source.enemyProfessionCounts);
@@ -491,15 +517,15 @@ export function mergePlayerAggregationAccumulators(
     mergeMapInto(target.playerSkillBreakdownMap, source.playerSkillBreakdownMap, (existing, incoming) => {
         existing.totalFightMs += incoming.totalFightMs;
         addToList(existing.professionList, incoming.professionList);
-        mergeMapInto(existing.skills, incoming.skills, mergePlayerSkillEntryInto, clonePlayerSkillEntry);
-    }, clonePlayerBreakdownRow);
+        mergeMapInto(existing.skills, incoming.skills, mergePlayerSkillEntryInto, takeSkillEntry);
+    }, takeBreakdownRow);
 
     mergeMapInto(target.healingBreakdownMap, source.healingBreakdownMap, (existing, incoming) => {
         existing.hasHealAddon = existing.hasHealAddon || incoming.hasHealAddon;
         addToList(existing.professionList, incoming.professionList);
-        mergeMapInto(existing.healingSkills, incoming.healingSkills, mergeHealingSkillEntryInto, cloneDeep);
-        mergeMapInto(existing.barrierSkills, incoming.barrierSkills, mergeHealingSkillEntryInto, cloneDeep);
-    }, cloneDeep);
+        mergeMapInto(existing.healingSkills, incoming.healingSkills, mergeHealingSkillEntryInto, take);
+        mergeMapInto(existing.barrierSkills, incoming.barrierSkills, mergeHealingSkillEntryInto, take);
+    }, take);
 
     // Rotation casts parked by ingest because their skill row did not exist in
     // their own fight. Only frames from sidecars built before cast-only skills
@@ -527,26 +553,26 @@ export function mergePlayerAggregationAccumulators(
 
     // First-wins metadata: name, icon and stacking never change across logs.
     source.specialBuffMeta.forEach((meta, key) => {
-        if (!target.specialBuffMeta.has(key)) target.specialBuffMeta.set(key, cloneDeep(meta));
+        if (!target.specialBuffMeta.has(key)) target.specialBuffMeta.set(key, take(meta));
     });
 
-    mergeBuffAggInto(target.specialBuffAgg, source.specialBuffAgg);
-    mergeBuffAggInto(target.specialBuffOutputAgg, source.specialBuffOutputAgg);
+    mergeBuffAggInto(target.specialBuffAgg, source.specialBuffAgg, take);
+    mergeBuffAggInto(target.specialBuffOutputAgg, source.specialBuffOutputAgg, take);
 
-    mergeMitigationRowsInto(target.damageMitigationPlayersMap, source.damageMitigationPlayersMap);
-    mergeMitigationRowsInto(target.damageMitigationMinionsMap, source.damageMitigationMinionsMap);
+    mergeMitigationRowsInto(target.damageMitigationPlayersMap, source.damageMitigationPlayersMap, take);
+    mergeMitigationRowsInto(target.damageMitigationMinionsMap, source.damageMitigationMinionsMap, take);
 
     mergeMapInto(target.mitigationCumulativeCounts, source.mitigationCumulativeCounts,
-        mergeMitigationTotalsInto, cloneDeep);
+        mergeMitigationTotalsInto, take);
     mergeMapInto(target.mitigationMinionCumulativeCounts, source.mitigationMinionCumulativeCounts,
-        mergeMitigationTotalsInto, cloneDeep);
+        mergeMitigationTotalsInto, take);
 
     mergeMapInto(target.globalEnemySkillStats, source.globalEnemySkillStats, (existing, incoming) => {
         existing.totalDamage += incoming.totalDamage;
         existing.connectedHits += incoming.connectedHits;
         existing.minTotal += incoming.minTotal;
         existing.minCount += incoming.minCount;
-    }, cloneDeep);
+    }, take);
 
     target.wins += source.wins;
     target.losses += source.losses;

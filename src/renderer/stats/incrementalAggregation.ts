@@ -1173,7 +1173,9 @@ export class IncrementalAggregator {
     }
 
     /**
-     * Merge an already-decoded frame state. Mutates `state`; pass a fresh copy.
+     * Merge an already-decoded frame state. Takes ownership of `state`: it is
+     * mutated and parts of it move into this aggregator, so pass a fresh copy
+     * and don't use it afterwards.
      * With `opts.log`, the frame's log-level fields (id, names, share links) are
      * re-read from that current record; without it the frame's own are kept.
      */
@@ -1239,8 +1241,12 @@ export class IncrementalAggregator {
             this.enemyNameCounts[name] = (this.enemyNameCounts[name] || 0) + Number(count || 0);
         });
 
-        if (frame.playerAcc) mergePlayerAggregationAccumulators(this.playerAcc, frame.playerAcc);
-        if (frame.commanderStatsAcc) mergeCommanderStatsInto(this.commanderStatsAcc, frame.commanderStatsAcc, labels);
+        // `state` is the caller's to give away (see above), so first-seen
+        // entries move in without a defensive clone.
+        if (frame.playerAcc) mergePlayerAggregationAccumulators(this.playerAcc, frame.playerAcc, { ownsSource: true });
+        if (frame.commanderStatsAcc) {
+            mergeCommanderStatsInto(this.commanderStatsAcc, frame.commanderStatsAcc, labels, { ownsSource: true });
+        }
 
         if (frame.spike) mergeSpikeDamageFrame(this.spikeAcc, frame.spike, labels);
         if (frame.allDamage) mergeAllDamageFrame(this.allDamageAcc, frame.allDamage, labels);
