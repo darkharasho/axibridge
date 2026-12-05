@@ -19823,7 +19823,7 @@ const Ul = {
     if (!(typeof Worker > "u") && !T && d)
       return W.current || (W.current = new Worker(new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-D3DwLing.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-BcC-Nu3i.js", import.meta.url).href,
         import.meta.url
       ), { type: "module" }), $.current.markAllUnsent(), W.current.onmessage = (b1) => {
         var ee, ge, ve, l0, z0, C0;
@@ -75625,7 +75625,7 @@ function Lj1({ sidecar: e, includedOrdinals: t, mvpWeights: n, statsViewSettings
     m.current || (m.current = new Worker(
       new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-D3DwLing.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-BcC-Nu3i.js", import.meta.url).href,
         import.meta.url
       ),
       { type: "module" }

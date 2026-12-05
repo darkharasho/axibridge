@@ -638,6 +638,8 @@ declare global {
         encounterDuration?: string;
         fightName?: string;
         fightLabel?: string;
+        /** Player rows on the squad's side (squad plus pugs), set by main. */
+        playerCount?: number;
         detailsStatus: DetailsStatus;
         /** Why hydration gave up on this log, set alongside 'exhausted' /
          *  'unavailable'. Read by the coverage banner so it can name the cause

@@ -46,7 +46,7 @@ export function useUploadListeners({
                 path: data.filePath,
                 status: data.status,
                 hasDetails: !!data.details,
-                playerCount: data.details?.players?.length
+                playerCount: data.playerCount
             });
             if (bulkUploadModeRef.current) {
                 queueLogUpdate(data);

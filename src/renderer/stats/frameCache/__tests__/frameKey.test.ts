@@ -59,6 +59,19 @@ describe('frame key', () => {
         }
     });
 
+    // Step N: a log whose details carry only the native report (no EI
+    // `players`/`fightName`) is eligible on its native roster and name.
+    it('native report with no EI roster or name is eligible', () => {
+        const log = eligibleLog();
+        delete (log.details as any).players;
+        delete (log.details as any).fightName;
+        (log.details as any).native = {
+            encounter: { kind: 'wvw', map: 'Eternal Battlegrounds', duration_ms: 60_000 },
+            entities: [{ id: 1, role: 'squad', account: 'A.1234' }],
+        };
+        expect(isFrameEligibleLog(log)).toBe(true);
+    });
+
     it('eligible baseline is eligible', () => {
         expect(isFrameEligibleLog(eligibleLog())).toBe(true);
     });

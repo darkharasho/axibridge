@@ -2186,6 +2186,45 @@ check moved.
 fallbacks (reached only without a native report), and `frameKey.isFrameEligibleLog`, which also
 checks EI `players[]`.
 
+### Follow-up 24 — Step N plumbing from native (2026-12-05)
+
+The main-process plumbing that lists, counts and gates a parsed log reads `details.native` first.
+Each helper keeps its EI reading, which is now reached only by an imported EI JSON file (no native
+report).
+
+- `buildDashboardSummaryFromDetails`: counts, deaths and win/loss from the shared
+  `getFightSquadCount`, `getFightEnemyCount`, `getFightDownsDeaths` and `getFightOutcome`, the same
+  helpers the fight breakdown and commander stats use.
+- `buildManifestEntry`: squad and non-squad counts from the same helpers.
+- `getDetailsPlayerCount` (new): EI's `players.length` as native squad plus pug entities
+  (`getFightPlayerRowCount`). `hasUsableFightDetails`, the three `playerCount`s in `index.ts`, and
+  the manifest use it. The upload listener logs the `playerCount` main already sends.
+- `access.recorderIdentities`: the recorder is looked up among the native squad and pug entities
+  (`character`, `account`, `guild_id`).
+- `frameKey.isFrameEligibleLog`: the roster and name gates read `hasNativeSquad` and
+  `getEncounterEiFightName`.
+- `index.ts`'s main-process fight label reads `getEncounterEiFightName`.
+- The parser's header-fact projection is split out of `applyEiCompatShims` as
+  `applyNativeHeaderFacts`. It now also fills `fightName`, `durationMS` and `success` from the native
+  encounter when the EI copy did not supply them. `success` follows axilog's EI writer
+  (`encounter.success.unwrap_or(true)`): only a PvE encounter has a flag, and a WvW fight counts as
+  successful. It decides `isWin` in a fight with no downs or deaths. Without the default, 2 of the
+  first 10 corpus fights flipped to a loss.
+
+**Corpus (184 fights).** New checks `stepN.*` compare each helper on the EI side (the details
+without `native`) against the native side (`native` alone plus `applyNativeHeaderFacts`, i.e. the
+details once axilog stops emitting the EI copy): `stepN.dashboardSummary` 1288/1288,
+`stepN.manifest` 1840/1840, `stepN.gates` 920/920 (usable gate, player count, frame eligibility,
+recorder identity, squad guilds). No other check moved.
+
+**Tests.** `src/main/__tests__/stepNPlumbing.test.ts` runs the same comparison on the anonymized
+fixture, and covers the header-fact defaults and the native recorder lookup.
+
+**Left for Step N.** `skillNameCache` still learns from `skillMap`/`buffMap` alongside the native
+catalogs (harmless when absent); pruning, `shareReplayStrip` and the aggregation worker prune EI
+`players`/`targets` when present. None of these needs a change for axilog to stop emitting the
+copy.
+
 ## 6. Test evidence
 
 `src/main/__tests__/axilogParser.test.ts` — **36 tests**:

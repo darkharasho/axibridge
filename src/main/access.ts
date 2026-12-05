@@ -47,20 +47,30 @@ const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v 
 /**
  * The account and guild of the player who recorded the log. Only the player
  * whose character name equals the recorder is read; no other player and no
- * squad guild is used. Handles EI-shaped details (`recordedBy`, `name`,
- * `guildID`) and axilog-shaped details (`native.encounter.recorded_by`,
- * `character_name`, `guild_id`).
+ * squad guild is used. Reads the native entities (`native.encounter.recorded_by`,
+ * `character`, `account`, `guild_id`) when the log has them, else EI-shaped
+ * details (`recordedBy`, `name`, `guildID`) from an imported EI JSON file.
  */
 export function recorderIdentities(details: { recordedBy?: unknown; players?: unknown } | null | undefined): Identity[] {
   const d = asRecord(details)
   if (!d) return []
   const native = asRecord(asRecord(asRecord(d.native)?.encounter))
   const recorder = typeof d.recordedBy === 'string' && d.recordedBy ? d.recordedBy : typeof native?.recorded_by === 'string' ? native.recorded_by : ''
-  if (!recorder || !Array.isArray(d.players)) return []
-  for (const entry of d.players) {
+  if (!recorder) return []
+  // Step N: a parsed log answers from the native entities (squad and pugs, the
+  // rows EI's `players[]` held); an imported EI JSON file from `players[]`.
+  const entities = asRecord(d.native)?.entities
+  const nativePlayers = Array.isArray(entities)
+    ? entities.filter((e) => {
+        const role = asRecord(e)?.role
+        return role === 'squad' || role === 'friendly_player'
+      })
+    : []
+  const rows = nativePlayers.length > 0 ? nativePlayers : Array.isArray(d.players) ? d.players : []
+  for (const entry of rows) {
     const p = asRecord(entry)
     if (!p) continue
-    const name = typeof p.name === 'string' ? p.name : p.character_name
+    const name = typeof p.character === 'string' ? p.character : typeof p.name === 'string' ? p.name : p.character_name
     if (name !== recorder) continue
     const out: Identity[] = []
     if (typeof p.account === 'string' && p.account.trim()) out.push({ kind: 'gw2_account', value: p.account })

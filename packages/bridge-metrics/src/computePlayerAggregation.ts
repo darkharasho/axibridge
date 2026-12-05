@@ -277,6 +277,15 @@ export const getFightFriendlyMembers = (details: any): any[] => {
 /** Distinct non-squad players on the squad's team (EI's `pugPrimaries.length`). */
 export const getFightFriendlyCount = (details: any): number => getFightFriendlyMembers(details).length;
 
+/**
+ * EI's `players.length`: every player row on the squad's side, squad and
+ * pugs, active or idle, before any per-account folding.
+ */
+export const getFightPlayerRowCount = (details: any): number => {
+    const native = details?.native ?? {};
+    return squadEntities(native).length + friendlyPlayerEntities(native).length;
+};
+
 /** EI's `targets.filter(!isFake).length`: the curated enemy roster. */
 export const getFightEnemyCount = (details: any): number => curatedTargetEntities(details).length;
 
