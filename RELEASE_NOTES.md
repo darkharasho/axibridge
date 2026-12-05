@@ -1,5 +1,25 @@
 # Release Notes
 
+Version v3.31.0 — December 5, 2026
+
+## Everything reads axilog's output now
+- Discord posts, the log card, the web report, revives, the Commander view, the replay map and the fight charts now read axilog's own output instead of the Elite Insights format. Numbers match across 184 real fights, apart from the changes below.
+- Older `.zevtc` logs from arcdps and axidps still work the same way.
+
+## Commander view and replay map
+- Enemy classes in the Commander view show the real class instead of one big "Unknown" bar.
+- Allies without an account (pugs) now show boons, casts, health and damage taken on the replay map.
+
+## Fixes
+- The recorder is no longer marked "partial" in Healing when they healed nobody.
+- Skill damage hit counts in target mode were double-counting most skills. They now show the real number of hits.
+- Older saved fights that are missing a spike damage or incoming damage drill-down now show the same numbers as the main chart.
+
+## Smaller changes
+- Stability on Discord posts and the log card can move by one in the last digit, and players tied in a top list are now listed by name.
+- Enemies with no team colour are grouped into one "unknown" team.
+- A log with no axilog data, like EI JSON from dps.report, shows as a summary-only fight and gets the simple "Log Uploaded" Discord post.
+
 Version v3.30.0 — December 4, 2026
 
 ## Fixes to fight stats
