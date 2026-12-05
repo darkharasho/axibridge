@@ -13,6 +13,7 @@ const fight = (over: Partial<FightIdentity> = {}): FightIdentity => ({
     mapId: 1099,
     bossId: 1,
     startUnix: 1_000_000,
+    players: ['Recorder.1234', 'Second.5678'],
     ...over,
 });
 
@@ -66,7 +67,7 @@ describe('FightDedupe', () => {
         expect(d.claim(ARC, fight())).toEqual({ duplicateOf: AXI });
     });
 
-    it('never dedupes two arcdps logs or two axidps logs', () => {
+    it('never dedupes two arcdps logs or two axidps logs from the same recorder', () => {
         const d = new FightDedupe();
         d.claim(ARC, fight());
         expect(d.claim('/logs/other.zevtc', fight())).toEqual({ duplicateOf: null });
@@ -78,7 +79,7 @@ describe('FightDedupe', () => {
     it('requires the same non-null pov', () => {
         const d = new FightDedupe();
         d.claim(ARC, fight());
-        expect(d.claim(AXI, fight({ pov: 'Someone.9999' })).duplicateOf).toBeNull();
+        expect(d.claim(AXI, fight({ pov: 'Someone.9999', players: ['Someone.9999'] })).duplicateOf).toBeNull();
         const e = new FightDedupe();
         e.claim(ARC, fight({ pov: null }));
         expect(e.claim(AXI, fight({ pov: null })).duplicateOf).toBeNull();
@@ -130,6 +131,55 @@ describe('FightDedupe', () => {
         d.claim('/logs/b.zevtc', fight({ startUnix: 5 }));
         d.claim('/logs/c.zevtc', fight({ startUnix: 10 }));
         expect(d.claim(AXI, fight()).duplicateOf).toBeNull();
+    });
+});
+
+describe('FightDedupe across recorders', () => {
+    const SECOND = '/logs/arcdps.cbtlogs/WvW (1)/20261118-200603.zevtc';
+    const SECOND_AXI = '/axidps/logs/20261118-200604_axidps_2.zevtc';
+    const second = (over: Partial<FightIdentity> = {}) => fight({ pov: 'Second.5678', ...over });
+
+    it('dedupes two arcdps logs when each recorder is a player in the other', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight());
+        expect(d.claim(SECOND, second({ startUnix: 1_000_010 })).duplicateOf).toBe(ARC);
+    });
+
+    it('dedupes any mix of loggers across recorders', () => {
+        const d = new FightDedupe();
+        d.claim(AXI, fight());
+        expect(d.claim(SECOND_AXI, second()).duplicateOf).toBe(AXI);
+        const e = new FightDedupe();
+        e.claim(AXI, fight());
+        expect(e.claim(SECOND, second()).duplicateOf).toBe(AXI);
+    });
+
+    it('compares players case-insensitively', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight({ players: ['recorder.1234', 'SECOND.5678'] }));
+        expect(d.claim(SECOND, second()).duplicateOf).toBe(ARC);
+    });
+
+    it('needs each recorder in the other log, not just one way', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight({ players: ['Recorder.1234'] }));
+        expect(d.claim(SECOND, second()).duplicateOf).toBeNull();
+        const e = new FightDedupe();
+        e.claim(ARC, fight());
+        expect(e.claim(SECOND, second({ players: ['Second.5678'] })).duplicateOf).toBeNull();
+    });
+
+    it('still needs the same place and close starts', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight());
+        expect(d.claim(SECOND, second({ mapId: 96 })).duplicateOf).toBeNull();
+        expect(d.claim(SECOND, second({ startUnix: 1_000_016 })).duplicateOf).toBeNull();
+    });
+
+    it('does not match an unknown recorder', () => {
+        const d = new FightDedupe();
+        d.claim(ARC, fight());
+        expect(d.claim(SECOND, second({ pov: null })).duplicateOf).toBeNull();
     });
 });
 

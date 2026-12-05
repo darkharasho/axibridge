@@ -109,6 +109,7 @@ describe('readFightIdentity', () => {
             mapId: 1099,
             bossId: 1,
             startUnix: 1_768_702_180,
+            players: ['Other.5678', 'Recorder.1234'],
         });
     });
 
@@ -119,6 +120,7 @@ describe('readFightIdentity', () => {
             mapId: 1099,
             bossId: 22343,
             startUnix: 1_768_702_180,
+            players: ['Recorder.1234', 'Other.5678'],
         });
     });
 
@@ -133,14 +135,20 @@ describe('readFightIdentity', () => {
         expect((await readFightIdentity(p))?.pov).toBe('Only Char');
     });
 
+    it('lists only agents with an account as players', async () => {
+        const npc: Agent = { addr: 0x4444n, character: 'Siege Golem', account: '' };
+        const p = write('players.evtc', buildEvtc({ agents: [npc, recorder, other], events: fullEvents }));
+        expect((await readFightIdentity(p))?.players).toEqual(['Recorder.1234', 'Other.5678']);
+    });
+
     it('leaves fields it did not find null', async () => {
         const p = write('partial.evtc', buildEvtc({ bossId: 7, agents: [recorder], events: [{ statechange: LOG_START, value: 42 }] }));
-        expect(await readFightIdentity(p)).toEqual({ pov: null, mapId: null, bossId: 7, startUnix: 42 });
+        expect(await readFightIdentity(p)).toEqual({ pov: null, mapId: null, bossId: 7, startUnix: 42, players: ['Recorder.1234'] });
     });
 
     it('stops after the first 5000 events', async () => {
         const p = write('late.evtc', buildEvtc({ agents: [recorder], filler: 5000, events: fullEvents }));
-        expect(await readFightIdentity(p)).toEqual({ pov: null, mapId: null, bossId: 1, startUnix: null });
+        expect(await readFightIdentity(p)).toEqual({ pov: null, mapId: null, bossId: 1, startUnix: null, players: ['Recorder.1234'] });
     });
 
     it('finds statechanges within the first 5000 events', async () => {
@@ -169,5 +177,6 @@ describe('readFightIdentity', () => {
         expect(identity!.startUnix).toBe(1_768_702_180);
         expect(identity!.mapId).toEqual(expect.any(Number));
         expect(identity!.pov).toEqual(expect.any(String));
+        expect(identity!.players).toContain(identity!.pov);
     });
 });

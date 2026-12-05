@@ -14,6 +14,8 @@ export interface FightIdentity {
     bossId: number;
     /** `LOG_START`'s server unix timestamp, in seconds. */
     startUnix: number | null;
+    /** Account names of every player in the agent table, in table order. */
+    players: string[];
 }
 
 // EVTC rev 1 layout and statechange codes, as axilog's reader decodes them
@@ -52,6 +54,7 @@ class EvtcHeadReader {
     private remaining = 0;
     private eventsRead = 0;
     private readonly agentNames = new Map<bigint, string>();
+    private readonly players: string[] = [];
     private povAddr: bigint | null = null;
     bossId: number | null = null;
     mapId: number | null = null;
@@ -91,7 +94,9 @@ class EvtcHeadReader {
                 }
                 const a = take(AGENT_SIZE);
                 if (!a) break;
-                this.agentNames.set(a.readBigUInt64LE(0), agentDisplayName(a));
+                const { account, display } = agentName(a);
+                this.agentNames.set(a.readBigUInt64LE(0), display);
+                if (account) this.players.push(account);
                 this.remaining -= 1;
             } else if (this.stage === 'skills') {
                 // Skip skills in bulk; there can be thousands.
@@ -123,16 +128,19 @@ class EvtcHeadReader {
     identity(): FightIdentity | null {
         if (this.invalid || this.bossId === null) return null;
         const pov = this.povAddr === null ? null : this.agentNames.get(this.povAddr) || null;
-        return { pov, mapId: this.mapId, bossId: this.bossId, startUnix: this.startUnix };
+        return { pov, mapId: this.mapId, bossId: this.bossId, startUnix: this.startUnix, players: this.players };
     }
 }
 
-/** `character\0:account\0subgroup\0` → the account, else the character. */
-const agentDisplayName = (agent: Buffer): string => {
+/**
+ * `character\0:account\0subgroup\0` → the account (players only) and the
+ * display name: the account, else the character.
+ */
+const agentName = (agent: Buffer): { account: string; display: string } => {
     const raw = agent.subarray(AGENT_NAME_OFFSET, AGENT_NAME_OFFSET + AGENT_NAME_SIZE).toString('utf8');
     const [character = '', account = ''] = raw.split('\0');
     const trimmedAccount = account.replace(/^:/, '').trim();
-    return trimmedAccount || character.trim();
+    return { account: trimmedAccount, display: trimmedAccount || character.trim() };
 };
 
 /** Byte offset of the first zip entry's data, or null if it is not deflate/stored. */
