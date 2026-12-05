@@ -32,7 +32,7 @@ import {
     getFightDownsDeaths as getFightDownsDeathsEi,
     getFightOutcome as getFightOutcomeEi,
 } from '../legacy/computePlayerAggregationEi';
-import { IncrementalAggregator, buildReplayFightPayload } from '../../renderer/stats/incrementalAggregation';
+import { IncrementalAggregator, buildReplayFightPayload, logHasDetailedRoster } from '../../renderer/stats/incrementalAggregation';
 import {
     processIncomingDamagePerSecondEi,
     processSquadCompEi,
@@ -291,5 +291,33 @@ describe('unit 8b sentinels — incremental aggregation slices', () => {
         const payload: any = buildReplayFightPayload({ filePath: 'anon.zevtc', details }, 0);
         expect(payload.dpsSamples).toEqual([]);
         expect(payload.damageSpikeEvents).toEqual([]);
+    });
+});
+
+describe('unit 8b — the detailed-roster gate and the boon-table projection', () => {
+    const { ei, native } = shimmedOracleFixture();
+
+    it('a log is detailed when it carries a native squad roster', () => {
+        expect(logHasDetailedRoster({ details: { ...ei, native } })).toBe(true);
+    });
+
+    it('sentinel: an EI-only log (players but no native) is NOT detailed — it is kept as a timeline placeholder', () => {
+        const { native: _n, ...eiOnly } = { ...ei, native };
+        expect(eiOnly.players.length).toBeGreaterThan(0);
+        expect(logHasDetailedRoster({ details: eiOnly })).toBe(false);
+        const agg = new IncrementalAggregator({ omitReplay: true } as any);
+        agg.ingestLog({ filePath: 'ei-only.zevtc', status: 'success', details: { ...eiOnly, success: true } });
+        const frame: any = agg.exportFrameState();
+        expect(frame.timelineEntries).toHaveLength(1);
+        expect(frame.boonTableLogs).toHaveLength(0);
+    });
+
+    it('the boon-table projection carries native slices only, no EI players or buffMap', () => {
+        const agg = new IncrementalAggregator({ omitReplay: true } as any);
+        agg.ingestLog({ filePath: 'anon.zevtc', status: 'success', details: { ...ei, native } });
+        const stored = (agg.exportFrameState() as any).boonTableLogs[0].details;
+        expect(stored.players).toBeUndefined();
+        expect(stored.buffMap).toBeUndefined();
+        expect(Object.keys(stored.native.blocks.boons.by_entity).length).toBeGreaterThan(30);
     });
 });

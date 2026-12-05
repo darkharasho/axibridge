@@ -22,7 +22,9 @@ const makeLogs = (...fixtures: any[]) =>
     fixtures.map((f, i) => ({
         id: `log-${i}`,
         filePath: `test-${i}.zevtc`,
-        details: f,
+        // EI fixtures restated as native rows: the detailed-roster gate and
+        // the per-player totals read native since units 8a/8b.
+        details: f?.native ? f : withPlayerStatsNative({ ...f }),
     }));
 
 const ARENA = {

@@ -198,10 +198,9 @@ function computeTargetFocusSamples(details: any, enemies: SquadMemberMovement[])
     return samples;
 }
 
-/** True when the log's details carry a player roster. */
+/** True when the log's details carry a native squad roster. */
 export function logHasDetailedRoster(log: any): boolean {
-    const players = Array.isArray(log?.details?.players) ? log.details.players : [];
-    return players.length > 0;
+    return hasNativeSquad(log?.details);
 }
 
 export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
@@ -982,25 +981,17 @@ export class IncrementalAggregator {
             }
             : undefined;
         this.boonTableLogs.push({
+            // Unit 8b dropped the EI `players` (selfBuffs/groupBuffs/squadBuffs)
+            // and `buffMap` this projection still copied: `buildBoonTables`
+            // has read only the native slices since unit 5a, so they were
+            // dead weight in every frame. `durationMS` stays only as the
+            // fallback `buildBoonTables` takes when `encounter` is missing.
             details: details ? {
                 durationMS: details.durationMS,
-                buffMap: details.buffMap,
                 native: nativeForBoons,
                 // `skillMap`/`catalogs.skills` aren't carried, so the
                 // per-skill boon split's names are resolved here.
                 boonSourceSkills: details.native ? collectBoonSourceSkills(details) : undefined,
-                players: (details.players || []).map((p: any) => ({
-                    account: p.account,
-                    name: p.name,
-                    character_name: p.character_name,
-                    profession: p.profession,
-                    group: p.group,
-                    activeTimes: p.activeTimes ? [p.activeTimes[0]] : [],
-                    notInSquad: p.notInSquad,
-                    selfBuffs: p.selfBuffs,
-                    groupBuffs: p.groupBuffs,
-                    squadBuffs: p.squadBuffs,
-                })),
             } : undefined,
         });
 
