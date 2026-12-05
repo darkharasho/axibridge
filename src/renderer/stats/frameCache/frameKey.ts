@@ -8,8 +8,10 @@ import { digestString } from '../slice/sliceSettingsHash';
  *
  *  v3: per-target damage (all-damage and spike skill rows, buckets and bursts)
  *  covers enemy players only, as EI's `targetDamageDist`/`targetDamage1S` did;
- *  v2 frames counted hits on NPCs. */
-export const FRAME_VERSION = 3;
+ *  v2 frames counted hits on NPCs.
+ *  v4: a WvW fight with no enemy players counts no per-target damage (EI's
+ *  `targets[]` was empty there); v3 frames fell back to counting NPC hits. */
+export const FRAME_VERSION = 4;
 
 export interface FrameKeyInput {
     parseKey: string;

@@ -42,14 +42,21 @@ const seriesOf = (details: any, entityId: number): any =>
  *    with no role, is NOT treated as an enemy player: it is not confirmed as
  *    one, and EI would not have curated it either. Where a caller asks for the
  *    supplement, its damage still reaches the view through the remainder.
- *  - When the report has no enemy players at all (golem, PvE, or a report
- *    with no roles), every target counts. EI's `targets[]` there were the NPCs
- *    being fought, and this is also the pre-filter behaviour, so a report
- *    without roles degrades to what shipped rather than to zero.
+ *  - A WvW log (`encounter.kind === 'wvw'`) with no enemy players counts
+ *    nothing: EI's `targets[]` was empty there (a short fight against guards
+ *    or siege), so its `targetDamageDist` was all zero.
+ *  - Any other report with no enemy players (golem, PvE, or a report with no
+ *    roles or no encounter kind) counts every target. EI's `targets[]` there
+ *    were the NPCs being fought, and this is also the pre-filter behaviour, so
+ *    a report without roles degrades to what shipped rather than to zero.
  */
 export const curatedTargetPredicate = (details: any): ((targetId: string | number) => boolean) => {
-    const enemyIds = new Set(enemyPlayerEntities(nativeOf(details) ?? {}).map((e: any) => String(e?.id)));
-    if (enemyIds.size === 0) return () => true;
+    const native = nativeOf(details);
+    const enemyIds = new Set(enemyPlayerEntities(native ?? {}).map((e: any) => String(e?.id)));
+    if (enemyIds.size === 0) {
+        const isWvw = native?.encounter?.kind === 'wvw';
+        return isWvw ? () => false : () => true;
+    }
     return (targetId) => enemyIds.has(String(targetId));
 };
 
