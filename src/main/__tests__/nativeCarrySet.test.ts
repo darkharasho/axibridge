@@ -24,6 +24,7 @@ import {
 } from '@axiapps/bridge-metrics/nativeSupport';
 import { getEntityAllyOutput, getEntityHealingSkillRows } from '@axiapps/bridge-metrics/nativeHealing';
 import { getEntityIncomingSkillRows } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEntityCasts } from '@axiapps/bridge-metrics/nativeSkills';
 
 const report = () => ({
     axilog: { schema: '1.0', version: '0.3.5' },
@@ -189,6 +190,25 @@ describe('carry-set — unit 6 (defense, support, healing)', () => {
         }) as any;
         expect(out.blocks.healing).toBeUndefined();
         expect(out.blocks.support).toEqual({ by_entity: {} });
+    });
+});
+
+describe('carry-set — unit 7 (rotation & skills)', () => {
+    const base = { axilog: { schema: '1.0' }, entities: [], coverage: {} };
+
+    it('declares the two unit-7 paths and not self_effects', () => {
+        expect(CARRIED_PATHS).toContain('blocks.rotation');
+        expect(CARRIED_PATHS).toContain('blocks.squad_buffs');
+        expect(CARRIED_PATHS).not.toContain('blocks.self_effects');
+    });
+
+    it('carries a gate-off rotation row as-is (aftercast without casts), not an invented empty list', () => {
+        const out = buildNativeCarrySet({
+            ...base,
+            blocks: { rotation: { by_entity: { 0: { aftercast: { saved_count: 1, saved_ms: 2, wasted_count: 0, wasted_ms: 0 } } } } },
+        }) as any;
+        expect(out.blocks.rotation.by_entity['0'].casts).toBeUndefined();
+        expect(out.blocks.rotation.by_entity['0'].aftercast.saved_count).toBe(1);
     });
 });
 
@@ -364,6 +384,12 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
             }
             expect(squad.some((e: any) => (getEntityStrips(details, e.id)?.count ?? 0) > 0)).toBe(true);
             expect(squad.some((e: any) => (getEntityAllyOutput(details, e.id)?.barrier ?? 0) > 0)).toBe(true);
+
+            // Unit 7 — blocks.rotation / squad_buffs. Equality against a full parse.
+            for (const e of squad) {
+                expect(getEntityCasts(details, e.id)).toEqual(getEntityCasts(full, e.id));
+            }
+            expect(squad.reduce((s: number, e: any) => s + (getEntityCasts(details, e.id)?.length ?? 0), 0)).toBe(1715);
         }, 120_000);
     },
 );

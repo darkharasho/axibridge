@@ -80,6 +80,14 @@
  * `cc.squad` is still not read). `blocks.contribution` and `blocks.damage`
  * (`taken`, `by_skill_taken`) were already carried.
  *
+ * Unit 7 (rotation & skills) adds `blocks.rotation` (161.3 KB on
+ * `wvw-small.anon.zevtc` — whole: the `casts` arrays are ~157 KB and
+ * `aftercast`, ~2.7 KB, is unit 8's `saved`/`wasted`) and `blocks.squad_buffs`
+ * (39.4 KB, the special-buff uptimes). `blocks.self_effects` (47.9 KB) is not
+ * read. Skill names, icons, auto-attack and proc flags come from
+ * `catalogs.skills`, already carried for unit 4. A row without `casts` (the
+ * cast gate never ran) is carried as-is: absence is the gate record.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -101,6 +109,8 @@ export const CARRIED_PATHS = [
     'blocks.support',
     'blocks.healing',
     'blocks.focus',
+    'blocks.rotation',
+    'blocks.squad_buffs',
     'squad',
     'revives',
 ] as const;
