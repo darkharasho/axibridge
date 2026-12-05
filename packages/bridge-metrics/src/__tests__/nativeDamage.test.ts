@@ -197,4 +197,36 @@ describe('nativeDamage per-target curation', () => {
         expect(curatedTargetPredicate(noEntities)(50)).toBe(true);
         expect(curatedTargetPredicate(null)(50)).toBe(true);
     });
+
+    it('counts nothing on a WvW log with no enemy players', () => {
+        // A short WvW fight against guards or siege only: EI's targets[] was
+        // empty, so targetDamageDist was all zero. The no-enemy fallback is
+        // for golem/PvE, never for WvW.
+        const wvwNoEnemies = {
+            native: {
+                ...curated.native,
+                encounter: { kind: 'wvw' },
+                entities: curated.native.entities.filter((e) => e.role !== 'enemy_player'),
+            },
+        };
+        expect(getEntitySkillRows(wvwNoEnemies, 7, { perTarget: true })).toEqual([]);
+        expect(getEntityTargetDamageSeries(wvwNoEnemies, 7)).toEqual([0, 0, 0]);
+        expect(curatedTargetPredicate(wvwNoEnemies)(50)).toBe(false);
+        // The NPC damage still reaches the supplement, as EI's remainder did.
+        expect(byId(getEntitySkillRows(wvwNoEnemies, 7, { perTarget: true, supplement: true }))).toEqual({
+            100: { damage: 700, hits: 7 },
+            200: { damage: 300, hits: 3 },
+        });
+    });
+
+    it('keeps the fallback on a non-WvW log with no enemy players', () => {
+        const pve = {
+            native: {
+                ...curated.native,
+                encounter: { kind: 'pve' },
+                entities: curated.native.entities.filter((e) => e.role !== 'enemy_player'),
+            },
+        };
+        expect(curatedTargetPredicate(pve)(50)).toBe(true);
+    });
 });

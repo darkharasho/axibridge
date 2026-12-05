@@ -7600,8 +7600,9 @@ var P_ = (e) => (e == null ? void 0 : e.native) ?? null, Kq = (e) => {
   var n, r, a, i;
   return ((i = (a = (r = (n = as(e)) == null ? void 0 : n.blocks) == null ? void 0 : r.series) == null ? void 0 : a.by_entity) == null ? void 0 : i[String(t)]) ?? null;
 }, oy = (e) => {
-  const t = new Set(z7(as(e) ?? {}).map((n) => String(n == null ? void 0 : n.id)));
-  return t.size === 0 ? () => !0 : (n) => t.has(String(n));
+  var r;
+  const t = as(e), n = new Set(z7(t ?? {}).map((a) => String(a == null ? void 0 : a.id)));
+  return n.size === 0 ? ((r = t == null ? void 0 : t.encounter) == null ? void 0 : r.kind) === "wvw" ? () => !1 : () => !0 : (a) => n.has(String(a));
 }, H_ = (e, t) => {
   var a, i, s;
   const n = (s = (i = (a = as(e)) == null ? void 0 : a.catalogs) == null ? void 0 : i.skills) == null ? void 0 : s[String(t)], r = n != null && n.name ? String(n.name) : `Skill ${t}`;
@@ -19650,7 +19651,7 @@ class N11 {
     return t === null ? tc.fallback : t >= tc.highPressure ? tc.min : t >= tc.softPressure ? tc.soft : tc.max;
   }
 }
-const M11 = 3, A11 = 3, D11 = (e) => Ry(JSON.stringify(e ?? null) ?? "null"), T11 = ({ parseKey: e, filePath: t, settingsHash: n, appVersion: r, dashboardSummary: a }) => `frame=${A11};details-schema=${M11};app=${r};parse=${e};file=${t};settings=${n};summary=${D11(a)}`, uO = (e) => String((e == null ? void 0 : e.id) || (e == null ? void 0 : e.filePath) || "") || null;
+const M11 = 3, A11 = 4, D11 = (e) => Ry(JSON.stringify(e ?? null) ?? "null"), T11 = ({ parseKey: e, filePath: t, settingsHash: n, appVersion: r, dashboardSummary: a }) => `frame=${A11};details-schema=${M11};app=${r};parse=${e};file=${t};settings=${n};summary=${D11(a)}`, uO = (e) => String((e == null ? void 0 : e.id) || (e == null ? void 0 : e.filePath) || "") || null;
 let yp = null;
 const E11 = () => (yp || (yp = Promise.resolve().then(() => {
   var e, t;
@@ -19850,7 +19851,7 @@ const Ml = {
     if (!(typeof Worker > "u") && !O && d)
       return B.current || (B.current = new Worker(new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-ChiZbthP.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-DxnMuf2L.js", import.meta.url).href,
         import.meta.url
       ), { type: "module" }), z.current.markAllUnsent(), B.current.onmessage = (w1) => {
         var ce, qe, Ge, k0, J0, O0;
@@ -76028,7 +76029,7 @@ function ZC1({ sidecar: e, includedOrdinals: t, mvpWeights: n, statsViewSettings
     m.current || (m.current = new Worker(
       new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-ChiZbthP.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-DxnMuf2L.js", import.meta.url).href,
         import.meta.url
       ),
       { type: "module" }
