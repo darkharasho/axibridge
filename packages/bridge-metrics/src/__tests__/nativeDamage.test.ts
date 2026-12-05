@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     getEntitySkillRows, getEntityDamageSeries, getEntityDownContribution, resolveSkillMeta,
+    getEntityTargetDamageSeries, curatedTargetPredicate,
 } from '../nativeDamage';
 
 const rle = (pairs: Array<[number, number]>, len: number) =>
@@ -81,5 +82,119 @@ describe('nativeDamage', () => {
         expect(getEntitySkillRows(details, 12345)).toEqual([]);
         expect(getEntityDamageSeries(details, 12345)).toEqual([]);
         expect(getEntityDownContribution(details, 12345)).toBe(0);
+    });
+});
+
+/**
+ * Sentinel for the per-target NPC leak. Native `per_target` keys every entity
+ * a member hit; EI's `targetDamageDist`/`targetDamage1S` covered only enemy
+ * players. A per_target row on an NPC must contribute nothing to the
+ * per-target readers.
+ */
+describe('nativeDamage per-target curation', () => {
+    // 7 = squad member. Targets: 42 enemy player, 50 npc, 51 entity without a
+    // role, 52 id with no entity at all.
+    const curated = {
+        native: {
+            catalogs: { skills: { 100: { name: 'Fireball' }, 200: { name: 'Axe' } } },
+            entities: [
+                { id: 7, role: 'squad' },
+                { id: 42, role: 'enemy_player' },
+                { id: 50, role: 'npc' },
+                { id: 51 },
+            ],
+            blocks: {
+                damage: {
+                    by_entity: {
+                        7: {
+                            total: 1000,
+                            by_skill: {
+                                100: { total: 700, hits: 7, connected_hits: 7, outcomes: { indirect: false } },
+                                200: { total: 300, hits: 3, connected_hits: 3, outcomes: { indirect: false } },
+                            },
+                            per_target: {
+                                42: { by_skill: { 100: { total: 400, hits: 4 } } },
+                                50: { by_skill: { 100: { total: 300, hits: 3 }, 200: { total: 100, hits: 1 } } },
+                                51: { by_skill: { 200: { total: 150, hits: 1 } } },
+                                52: { by_skill: { 200: { total: 50, hits: 1 } } },
+                            },
+                        },
+                        // Hit nothing but an NPC.
+                        8: {
+                            total: 90,
+                            by_skill: { 200: { total: 90, hits: 1, outcomes: { indirect: false } } },
+                            per_target: { 50: { by_skill: { 200: { total: 90, hits: 1 } } } },
+                        },
+                    },
+                },
+                series: {
+                    by_entity: {
+                        7: {
+                            per_target: {
+                                42: { damage: rle([[0, 1], [400, 2]], 3) },
+                                50: { damage: rle([[300, 3]], 3) },
+                                51: { damage: rle([[0, 2], [150, 1]], 3) },
+                            },
+                        },
+                        8: { per_target: { 50: { damage: rle([[90, 4]], 4) } } },
+                    },
+                },
+            },
+        },
+    };
+    const byId = (rows: ReturnType<typeof getEntitySkillRows>) =>
+        Object.fromEntries(rows.map((r) => [r.skillId, { damage: r.damage, hits: r.hits }]));
+
+    it('counts per_target rows on enemy players only', () => {
+        // Skill 200 landed only on the npc, the role-less entity and the
+        // unknown id: none are confirmed enemy players, so no row at all.
+        expect(byId(getEntitySkillRows(curated, 7, { perTarget: true }))).toEqual({
+            100: { damage: 400, hits: 4 },
+        });
+    });
+
+    it('contributes nothing for a member whose only target is an NPC', () => {
+        expect(getEntitySkillRows(curated, 8, { perTarget: true })).toEqual([]);
+        // Zero series, not [] — the EI path had a zero targetDamage1S row and
+        // never fell back to the entity total.
+        expect(getEntityTargetDamageSeries(curated, 8)).toEqual([0, 0, 0, 0]);
+    });
+
+    it('routes NPC and uncurated damage into the supplement, as EI did', () => {
+        // EI's supplement was totalDamageDist - targetDamageDist per skill, and
+        // NPC damage sat in the former only. by_skill minus the curated sum.
+        expect(byId(getEntitySkillRows(curated, 7, { perTarget: true, supplement: true }))).toEqual({
+            100: { damage: 700, hits: 7 },
+            200: { damage: 300, hits: 3 },
+        });
+    });
+
+    it('sums only curated per-target series', () => {
+        expect(getEntityTargetDamageSeries(curated, 7)).toEqual([0, 400, 400]);
+    });
+
+    it('treats a missing role as not an enemy player', () => {
+        const isCurated = curatedTargetPredicate(curated);
+        expect(isCurated(42)).toBe(true);
+        expect(isCurated('42')).toBe(true);
+        expect(isCurated(50)).toBe(false);
+        expect(isCurated(51)).toBe(false);
+        expect(isCurated(52)).toBe(false);
+    });
+
+    it('keeps every target when the report has no enemy players', () => {
+        // Golem/PvE (EI's targets were the NPCs fought) and reports with no
+        // roles at all: degrade to the unfiltered sum, never to zero.
+        const noEnemies = {
+            native: { ...curated.native, entities: curated.native.entities.filter((e) => e.role !== 'enemy_player') },
+        };
+        expect(byId(getEntitySkillRows(noEnemies, 7, { perTarget: true }))).toEqual({
+            100: { damage: 700, hits: 7 },
+            200: { damage: 300, hits: 3 },
+        });
+        expect(getEntityTargetDamageSeries(noEnemies, 7)).toEqual([300, 700, 850]);
+        const noEntities = { native: { ...curated.native, entities: undefined } };
+        expect(curatedTargetPredicate(noEntities)(50)).toBe(true);
+        expect(curatedTargetPredicate(null)(50)).toBe(true);
     });
 });

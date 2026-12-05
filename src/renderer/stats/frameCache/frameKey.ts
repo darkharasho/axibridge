@@ -4,8 +4,12 @@ import { DETAILS_CACHE_SCHEMA_VERSION } from '../../cache/detailsCacheSchema';
 import { resolveFightTimestamp } from '../utils/timestampUtils';
 import { digestString } from '../slice/sliceSettingsHash';
 
-/** Bumped whenever the frame's stored shape or the way it is built changes. */
-export const FRAME_VERSION = 2;
+/** Bumped whenever the frame's stored shape or the way it is built changes.
+ *
+ *  v3: per-target damage (all-damage and spike skill rows, buckets and bursts)
+ *  covers enemy players only, as EI's `targetDamageDist`/`targetDamage1S` did;
+ *  v2 frames counted hits on NPCs. */
+export const FRAME_VERSION = 3;
 
 export interface FrameKeyInput {
     parseKey: string;
