@@ -19,6 +19,19 @@ export interface DurableDetailsEntry {
 }
 type Manifest = Record<string, ManifestEntry>;
 
+// Every manifest change is a read-modify-write of one IndexedDB value. Left
+// unserialized, overlapping writes (a bulk import, or one log stored under its
+// id and its path) each read the same manifest and the last write wins, so
+// most entries vanish: their details then look like orphans to `sweep` and
+// their frames never hit. One queue for the module, as every instance shares
+// the same key.
+let manifestQueue: Promise<unknown> = Promise.resolve();
+const withManifestLock = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = manifestQueue.then(task, task);
+    manifestQueue = run.catch(() => undefined);
+    return run;
+};
+
 export type DetailsFetcher = (logId: string) => Promise<any | null>;
 export type DetailsResolver = (logId: string) => any | null;
 
@@ -217,11 +230,13 @@ export class DetailsCache {
         this.lru.delete(logId);
         try {
             await idbDel(IDB_PREFIX + logId);
-            const manifest = await idbGet<Manifest>(MANIFEST_KEY);
-            if (manifest && logId in manifest) {
-                delete manifest[logId];
-                await idbSet(MANIFEST_KEY, manifest);
-            }
+            await withManifestLock(async () => {
+                const manifest = await idbGet<Manifest>(MANIFEST_KEY);
+                if (manifest && logId in manifest) {
+                    delete manifest[logId];
+                    await idbSet(MANIFEST_KEY, manifest);
+                }
+            });
         } catch {
             // IndexedDB unavailable — memory eviction still succeeded
         }
@@ -231,7 +246,11 @@ export class DetailsCache {
     /** Delete all IndexedDB entries older than `ttlMs` or with a stale schema version.
      *  Uses a lightweight manifest to avoid deserializing full detail blobs.
      *  Also evicts matching keys from the in-memory LRU. Fire-and-forget safe. */
-    async sweep(ttlMs: number): Promise<number> {
+    sweep(ttlMs: number): Promise<number> {
+        return withManifestLock(() => this.sweepLocked(ttlMs));
+    }
+
+    private async sweepLocked(ttlMs: number): Promise<number> {
         let deleted = 0;
         try {
             const manifest = await idbGet<Manifest>(MANIFEST_KEY) ?? {};
@@ -311,7 +330,7 @@ export class DetailsCache {
             details,
             storedAt: now,
         };
-        return idbSet(IDB_PREFIX + logId, entry).then(() => {
+        return idbSet(IDB_PREFIX + logId, entry).then(() => withManifestLock(() => {
             // Update lightweight manifest for TTL sweep
             return idbGet<Manifest>(MANIFEST_KEY).then((manifest) => {
                 const m = manifest ?? {};
@@ -323,7 +342,7 @@ export class DetailsCache {
                 };
                 return idbSet(MANIFEST_KEY, m);
             });
-        }).then(() => {
+        })).then(() => {
             this.failedWrites.delete(logId);
             return true;
         }).catch(() => {
