@@ -103,8 +103,12 @@ const logRecordDuration = (log: any): string | null => {
     return Number.isFinite(ms) && ms > 0 ? formatMinutesSeconds(ms) : null;
 };
 
-/** An entity's WvW team id: its colour through `encounter.teams`; null for `unknown` (as unit 10). */
+/** An entity's WvW team id: its own `team_id` (axilog 1.26+), else its colour through `encounter.teams`; null for no team (as unit 10). */
 const nativeTeamIdOf = (details: any, entity: any): number | null => {
+    // axilog 1.26+ carries the raw arcdps team id, which also names a team the
+    // WvW team table cannot colour; older reports only carry the colour.
+    const own = Number(entity?.team_id);
+    if (Number.isFinite(own) && own > 0) return own;
     const color = typeof entity?.team === 'string' ? entity.team : '';
     if (!color || color === 'unknown') return null;
     const teams: any[] = Array.isArray(details?.native?.encounter?.teams) ? details.native.encounter.teams : [];

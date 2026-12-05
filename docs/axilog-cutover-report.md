@@ -2291,6 +2291,20 @@ The corpus check `fu18.alliesRevived` holds both readers strictly to the Revives
 (368 of 368 values across all 184 corpus fights). `unit8c.excluded.alliesRevived` stays allowlisted
 with this note, since the EI value is no longer the reference.
 
+### Follow-up 21 — enemy teams by team id (2026-12-05)
+
+axilog 1.26.0 adds `team_id` to each entity: the raw arcdps team id, present even when the WvW
+team table cannot colour it. The Discord split-by-team embed and the log card now group enemies by
+`team_id` first and fall back to the colour only for older `.axlog` files without it. Fights whose
+enemy teams have no colour used to collapse into the combined summary; they now show one field per
+team, as Elite Insights does. When several teams are uncoloured the Discord fields are numbered
+("Unknown 1 team:", "Unknown 2 team:", ...) so they stay apart.
+
+The corpus "EI" side is axilog's frozen EI writer, which derives `teamID` from the colour and so
+puts every uncoloured enemy into one "Unknown team". Those 11 fights stay in
+`unit10.excluded.unknownTeam` with a note that native's split is the correct one. Every other fight
+matches strictly: `unit10.teamSplit` 1390 of 1390 values across all 184 corpus fights.
+
 ## 6. Test evidence
 
 `src/main/__tests__/axilogParser.test.ts` — **36 tests**:
@@ -2436,10 +2450,7 @@ Gates:
     can be dropped.
 20. ~~**Decide the Discord "Distance to Tag" commander filter**~~ Done: the commander is left out
     (owner decision; see "Follow-up 20").
-21. **Ask axilog for each entity's team id**, not only its colour. An enemy team the WvW team table
-    cannot colour reads `unknown`, the same as no team, so the Discord split-by-team embed falls
-    back to the combined summary where EI showed an "Unknown team" (12 of 184 corpus fights; unit
-    10).
+21. ~~**Ask axilog for each entity's team id**~~ Done in axilog 1.26.0 (see "Follow-up 21").
 22. ~~**Ask axilog to close enemy dead intervals at a despawn / the end of the log.**~~ Done in
     axilog 1.25.0; Commander `kills` reads native (see "Follow-up 22").
 23. ~~**Move the zone/duration label chain to native** in the twelve aggregator modules listed under
