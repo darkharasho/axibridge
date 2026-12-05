@@ -1,20 +1,15 @@
 import {
     squadEntities, enemyPlayerEntities, getEntityProfession,
     getEntityDamageTotal, getEntityVsTargetSeries,
+    getEntityDamageTakenTotal, getEntityBarrierAbsorbed, getEntityBarrierOut, getEntityStrips,
+    resolveDisruptionValue, computeSquadStabilityGenerationNative, computeEntitySquadHealing,
+    computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeEntityDownContribution,
+    DEFAULT_DISRUPTION_METHOD,
 } from '@axiapps/bridge-metrics';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { formatDurationMs } from './utils/dashboardUtils';
-import {
-    getPlayerCleansesArcdps,
-    getPlayerStrips,
-} from '../../shared/dashboardMetrics';
-import {
-    computeDownContribution as getPlayerDownContribution,
-    computeSquadHealing as getPlayerSquadHealing,
-    computeSquadBarrier as getPlayerSquadBarrier,
-    computeOutgoingCrowdControl as getPlayerOutgoingCrowdControl,
-} from '../../shared/combatMetrics';
+import { getPlayerCleansesArcdps } from '../../shared/dashboardMetrics';
 import { resolveProfessionLabel } from './computePlayerAggregation';
 
 const getFightDownsDeaths = (details: any) => {
@@ -66,8 +61,9 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
     const players = Array.isArray(details.players) ? details.players : [];
     const squadPlayers = players.filter((p: any) => !p.notInSquad);
     const allTargets = Array.isArray(details.targets) ? details.targets : [];
-    // Damage comes from native; `squadPlayers` survives only for the defense,
-    // barrier and stabilty reads, which units 5 and 6 own.
+    // Damage, defense, barrier, strips, stability, healing, CC and down
+    // contribution come from native; `squadPlayers` survives only for
+    // cleanses, `saved` and `boonsAppliedCount`, which unit 8 owns.
     const members = squadEntities(details?.native);
     const timestamp = resolveFightTimestamp(details, log);
     const mapName = resolveMapName(details, log);
@@ -177,33 +173,27 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
     const enemyCount = allTargets.filter((target: any) => !target?.isFake).length;
     const squadCount = squadPlayers.length;
     const totalOutgoingDamage = members.reduce((sum, member) => sum + getEntityDamageTotal(details, member.id), 0);
-    const totalIncomingDamage = squadPlayers.reduce((sum: number, player: any) => sum + Number(player?.defenses?.[0]?.damageTaken || 0), 0);
-    const incomingBarrierAbsorbed = squadPlayers.reduce((sum: number, player: any) => sum + Number(player?.defenses?.[0]?.damageBarrier || 0), 0);
-    const outgoingBarrierAbsorbed = squadPlayers.reduce((sum: number, player: any) => {
-        const outgoingBarrier = player?.extBarrierStats?.outgoingBarrier;
-        if (!Array.isArray(outgoingBarrier)) return sum;
-        let playerTotal = 0;
-        outgoingBarrier.forEach((phase: any) => {
-            if (Array.isArray(phase)) {
-                phase.forEach((entry: any) => {
-                    playerTotal += Number(entry?.barrier || 0);
-                });
-            } else {
-                playerTotal += Number(phase?.barrier || 0);
-            }
-        });
-        return sum + playerTotal;
-    }, 0);
+    const totalIncomingDamage = members.reduce((sum, m) => sum + getEntityDamageTakenTotal(details, m.id), 0);
+    const incomingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierAbsorbed(details, m.id), 0);
+    // EI extBarrierStats.outgoingBarrier: barrier onto every target, = native barrier_out.
+    const outgoingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierOut(details, m.id), 0);
     const squadRevivedPlayers = squadPlayers.reduce((sum: number, player: any) => (
         Number(player?.statsAll?.[0]?.saved || 0) > 0 ? sum + 1 : sum
     ), 0);
     const squadCleanses = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerCleansesArcdps(player) || 0), 0);
-    const squadStrips = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerStrips(player) || 0), 0);
-    const squadStability = squadPlayers.reduce((sum: number, player: any) => sum + Number(player?.stabGeneration || 0), 0);
-    const squadHealing = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerSquadHealing(player) || 0), 0);
-    const squadBarrierOutput = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerSquadBarrier(player) || 0), 0);
-    const squadCC = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerOutgoingCrowdControl(player) || 0), 0);
-    const squadDownContribution = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerDownContribution(player) || 0), 0);
+    // Strips use the default method like getPlayerStrips did, but with ms
+    // durations (EI fed seconds as ms; only non-default methods differ).
+    const squadStrips = members.reduce((sum, m) => {
+        const strips = getEntityStrips(details, m.id);
+        return sum + resolveDisruptionValue(strips?.count ?? 0, strips?.durationMs ?? 0, DEFAULT_DISRUPTION_METHOD);
+    }, 0);
+    // Native stability needs no prior applySquadStabilityGeneration pass.
+    const stability = computeSquadStabilityGenerationNative(details);
+    const squadStability = members.reduce((sum, m) => sum + (stability.get(m.id) ?? 0), 0);
+    const squadHealing = members.reduce((sum, m) => sum + computeEntitySquadHealing(details, m.id), 0);
+    const squadBarrierOutput = members.reduce((sum, m) => sum + computeEntitySquadBarrier(details, m.id), 0);
+    const squadCC = members.reduce((sum, m) => sum + computeEntityOutgoingCrowdControl(details, m.id), 0);
+    const squadDownContribution = members.reduce((sum, m) => sum + computeEntityDownContribution(details, m.id), 0);
     const squadKdr = squadDeaths > 0 ? enemyDeaths / squadDeaths : enemyDeaths;
     const squadMetrics = [
         { metricId: 'winFlag', metricLabel: 'Win (1) / Loss (0)', higherIsBetter: true, value: getFightOutcome(details) ? 1 : 0 },

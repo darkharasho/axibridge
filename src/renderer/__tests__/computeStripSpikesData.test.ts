@@ -1,30 +1,59 @@
 import { describe, expect, it } from 'vitest';
 import { computeStripSpikesData } from '../stats/computeStripSpikesData';
 
-const makeLog = (filePath: string, players: any[], fightName = 'Eternal Coliseum') => ({
-    status: 'success',
-    filePath,
-    details: {
-        durationMS: 60000,
-        fightName,
-        players,
-        targets: [],
-        skillMap: {},
-        buffMap: {},
-    },
-});
+type StubPlayer = {
+    account: string;
+    profession: string;
+    role: 'squad' | 'friendly_player';
+    strips: number;
+    stripTime: number;
+    stripDownContrib: number;
+};
 
-const makePlayer = (account: string, profession: string, strips: number, stripTime = 0, stripDownContrib = 0) => ({
+/**
+ * A native-container log: one entity per player, strips on
+ * `blocks.support` (ms) and the strip down-contribution on
+ * `blocks.contribution`. `stripTime` is given in seconds, the unit the
+ * module displays, and stored as ms the way axilog reports it.
+ */
+const makeLog = (filePath: string, players: StubPlayer[], fightName = 'Eternal Coliseum') => {
+    const entities = players.map((p, id) => ({
+        id,
+        role: p.role,
+        account: p.account,
+        character: p.account.split('.')[0],
+        elite_spec: p.profession,
+    }));
+    const support: Record<string, any> = {};
+    const contribution: Record<string, any> = {};
+    players.forEach((p, id) => {
+        support[id] = { strips: p.strips, strips_duration_ms: p.stripTime * 1000 };
+        contribution[id] = { downs_contribution: { strips: p.stripDownContrib, strips_duration_ms: 0 } };
+    });
+    return {
+        status: 'success',
+        filePath,
+        details: {
+            durationMS: 60000,
+            fightName,
+            native: {
+                entities,
+                blocks: {
+                    support: { by_entity: support },
+                    contribution: { by_entity: contribution },
+                },
+            },
+        },
+    };
+};
+
+const makePlayer = (account: string, profession: string, strips: number, stripTime = 0, stripDownContrib = 0): StubPlayer => ({
     account,
     profession,
-    notInSquad: false,
-    support: [{ boonStrips: strips, boonStripsTime: stripTime, boonStripDownContribution: stripDownContrib }],
-    dpsAll: [{ damage: 0 }],
-    statsAll: [{ connectedDamageCount: 0 }],
-    damage1S: [[0]],
-    targetDamage1S: [[[0]]],
-    targetDamageDist: [[[]]],
-    totalDamageDist: [[]],
+    role: 'squad',
+    strips,
+    stripTime,
+    stripDownContrib,
 });
 
 describe('computeStripSpikesData', () => {
@@ -81,10 +110,10 @@ describe('computeStripSpikesData', () => {
         expect(result.players).toHaveLength(2);
     });
 
-    it('skips notInSquad players', () => {
+    it('skips non-squad entities', () => {
         const logs = [
             makeLog('fight-1', [
-                { ...makePlayer('Alice.1234', 'Spellbreaker', 10), notInSquad: true },
+                { ...makePlayer('Alice.1234', 'Spellbreaker', 10), role: 'friendly_player' },
                 makePlayer('Bob.5678', 'Scourge', 5),
             ]),
         ];

@@ -17,6 +17,7 @@ import {
     DPS_REPORT_CACHE_KEY,
 } from '../dpsReportCache';
 import { readDetailsParseKey } from '../../shared/detailsParseKey';
+import { CARRIED_PATHS } from '../nativeCarrySet';
 
 const makeStore = (initial: Record<string, any> = {}) => {
     const data: Record<string, any> = { ...initial };
@@ -61,6 +62,21 @@ describe('buildDetailsParseKey', () => {
         for (const variant of variants) expect(variant).not.toBe(KEY);
         expect(new Set(variants).size).toBe(variants.length);
         expect(KEY).toContain(`schema=${DETAILS_SCHEMA_VERSION}`);
+    });
+
+    it('changes with the native carry set, so a cached parse missing newly carried blocks is re-parsed', () => {
+        // Unit 6 added blocks.defenses/support/healing/cc.by_entity without an
+        // axilog bump: a details file cached at the same axilog version lacks
+        // them, and every reader of those blocks would read 0 if it were served.
+        const before = CARRIED_PATHS.filter((p) => !['blocks.defenses', 'blocks.support', 'blocks.healing', 'blocks.cc.by_entity'].includes(p));
+        const stale = buildDetailsParseKey({
+            parserVersion: '1.18.0', parseOptions: AXILOG_OPTIONS, pruneOptions: { keepReplayPositions: true }, carriedPaths: before,
+        });
+        expect(stale).not.toBe(KEY);
+        expect(detailsParseKeyIsCurrent({ parseKey: stale }, KEY)).toBe(false);
+        expect(buildDetailsParseKey({
+            parserVersion: '1.18.0', parseOptions: AXILOG_OPTIONS, pruneOptions: { keepReplayPositions: true }, carriedPaths: [...CARRIED_PATHS].reverse(),
+        })).toBe(KEY);
     });
 
     it('treats absent prune options as keeping replay positions, like pruneDetailsForStats', () => {

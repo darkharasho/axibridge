@@ -1,5 +1,10 @@
 import { Player } from './dpsReportTypes';
-import { getPlayerBoonGenerationMs } from './boonGeneration';
+import { getPlayerBoonGenerationMs, getEntityBoonGenerationMs } from './boonGeneration';
+import { getEntityCcApplied, getEntityCcReceived, getEntityStripsTaken } from './nativeSupport';
+import { getEntityAllyOutput } from './nativeHealing';
+import { getEntityDownContribution } from './nativeDamage';
+import { squadEntities } from './nativeRoster';
+import { getEncounterDurationMs } from './nativeEncounter';
 import { DisruptionMethod, METRICS_SPEC, DEFAULT_DISRUPTION_METHOD } from './metricsSettings';
 import { STABILITY_BOON_ID } from './constants';
 
@@ -157,4 +162,48 @@ export function computeSquadHealing(player: Player): number {
         }
     }
     return total;
+}
+
+// ── Native twins (unit 6). Same return shapes as the EI functions above;
+// durations are ms because native reports ms everywhere. ──
+
+export function computeEntityOutgoingCrowdControl(details: any, entityId: number, method: DisruptionMethod = DEFAULT_DISRUPTION_METHOD): number {
+    const cc = getEntityCcApplied(details, entityId);
+    return resolveDisruptionValue(cc?.count ?? 0, cc?.durationMs ?? 0, method);
+}
+
+export function computeEntityIncomingDisruptions(details: any, entityId: number, method: DisruptionMethod = DEFAULT_DISRUPTION_METHOD) {
+    const strips = getEntityStripsTaken(details, entityId);
+    const cc = getEntityCcReceived(details, entityId);
+    return {
+        strips: { total: resolveDisruptionValue(strips?.count ?? 0, strips?.durationMs ?? 0, method), missed: 0, blocked: 0 },
+        cc: { total: resolveDisruptionValue(cc?.count ?? 0, cc?.durationMs ?? 0, method), missed: 0, blocked: 0 },
+    };
+}
+
+/** One native scalar replaces EI's statsAll → totalDamageDist → statsTargets chain (37/37 equal). */
+export const computeEntityDownContribution = (details: any, entityId: number): number =>
+    getEntityDownContribution(details, entityId);
+
+export const computeEntitySquadBarrier = (details: any, entityId: number): number =>
+    getEntityAllyOutput(details, entityId)?.barrier ?? 0;
+
+export const computeEntitySquadHealing = (details: any, entityId: number): number =>
+    getEntityAllyOutput(details, entityId)?.healing ?? 0;
+
+/** Entity id → stability generated (self + squad), seconds. Native twin of `applySquadStabilityGeneration`. */
+export function computeSquadStabilityGenerationNative(details: any): Map<number, number> {
+    const out = new Map<number, number>();
+    const squad = squadEntities(details?.native ?? {});
+    const durationMs = getEncounterDurationMs(details) ?? 0;
+    if (!squad.length || !durationMs) return out;
+    const groupCounts = new Map<number, number>();
+    for (const e of squad) groupCounts.set(e.subgroup ?? 0, (groupCounts.get(e.subgroup ?? 0) ?? 0) + 1);
+    for (const e of squad) {
+        const groupCount = groupCounts.get(e.subgroup ?? 0) ?? 1;
+        const self = getEntityBoonGenerationMs(details, e.id, 'selfBuffs', STABILITY_BOON_ID, durationMs, groupCount, squad.length);
+        const sq = getEntityBoonGenerationMs(details, e.id, 'squadBuffs', STABILITY_BOON_ID, durationMs, groupCount, squad.length);
+        out.set(e.id, (self.generationMs + sq.generationMs) / 1000);
+    }
+    return out;
 }

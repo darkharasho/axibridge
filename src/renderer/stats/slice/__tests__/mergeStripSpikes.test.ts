@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseFile } from '@axiapps/axilog';
 import {
     createStripSpikesAccumulator,
     ingestLogStripSpikes,
@@ -20,11 +21,25 @@ const fixture = (name: string) => JSON.parse(
     readFileSync(resolve(process.cwd(), `test-fixtures/native/${name}.json`), 'utf8'),
 );
 
+// These carry-set snapshots predate the unit-6 carry set (generated at axilog
+// 1.10.2): they hold no `blocks.support`, so every strip value over them is
+// empty. Regenerating them needs the raw `testdata/` logs (follow-up); until
+// then the non-vacuous checks below run over ANON_LOGS. Do not hand-edit them.
 const LOGS = ['20260117-175120', '20260117-180135', '20260117-180259'].map(fixture).map((details, i) => ({
     id: `log-${i}`,
     filePath: `test-${i}.zevtc`,
     details,
 }));
+
+/** Three copies of the anonymized fixture, parsed in full: these do carry strips. */
+let anonLogs: any[] | null = null;
+const ANON_LOGS = () => {
+    if (!anonLogs) {
+        const native = parseFile(resolve(process.cwd(), 'test-fixtures/axilog/wvw-small.anon.zevtc'), { everything: true } as any);
+        anonLogs = [0, 1, 2].map((i) => ({ id: `anon-${i}`, filePath: `anon-${i}.zevtc`, details: { native } }));
+    }
+    return anonLogs;
+};
 
 const OPTS = { splitPlayersByClass: false };
 
@@ -64,9 +79,18 @@ describe('strip spikes merge equivalence', () => {
         expect(framedFinalize(LOGS, true)).toEqual(directFinalize(LOGS));
     });
 
+    it('is not vacuous: frame parity holds over logs that actually carry strips', () => {
+        const logs = ANON_LOGS();
+        const direct = directFinalize(logs);
+        expect(direct.players.reduce((s, p) => s + p.totalStrips, 0)).toBe(437 * 3);
+        expect(framedFinalize(logs)).toEqual(direct);
+        expect(framedFinalize(logs, true)).toEqual(direct);
+    });
+
     it('sums strip totals across the slice rather than returning empty state', () => {
-        const all = framedFinalize(LOGS);
-        const one = framedFinalize([LOGS[0]]);
+        const logs = ANON_LOGS();
+        const all = framedFinalize(logs);
+        const one = framedFinalize([logs[0]]);
         expect(all.players.length).toBeGreaterThan(0);
         expect(all.fights).toHaveLength(3);
         expect(one.fights).toHaveLength(1);

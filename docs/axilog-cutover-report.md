@@ -1065,6 +1065,98 @@ and the oracle appears to prove that condition uptime was entirely dead. It was 
 artefact of skipping the shim. The oracle now asserts `buffStateSourcesSeen === 1158` on the EI side
 first, so the baseline cannot silently go hollow again.
 
+### Unit 6 — defense, support, healing, migrated (2026-12-04)
+
+Crowd control, incoming disruptions, down contribution, outgoing healing/barrier, incoming damage and
+boon strips now come from axilog's native `blocks.cc`, `blocks.defenses`, `blocks.support`,
+`blocks.contribution`, `blocks.healing` and `blocks.damage`. Two new readers own the block shapes:
+`packages/bridge-metrics/src/nativeSupport.ts` (`cc.by_entity`, `defenses`, `support`, the strip half
+of `contribution`) and `nativeHealing.ts` (`healing`); `nativeDamage.ts` gained
+`getEntityDamageTakenTotal` and `getEntityIncomingSkillRows`. `combatMetrics.ts` gained entity-keyed
+twins with unchanged return types (the EI `player` versions stay for units 8 and 10).
+`computeHealEffectivenessData` and `computeStripSpikesData` were rewritten over
+`squadEntities(details.native)` with their exported types unchanged, and `computeFightDiffMode` /
+`computeFightBreakdown` moved their unit-6 reads onto the twins. Oracles:
+`packages/bridge-metrics/src/__tests__/{nativeSupport,nativeHealing,combatMetrics.native}.test.ts`
+and `src/test/__tests__/unit6DefenseSupport.oracle.test.ts`. No axilog or schema change was needed
+(schema 1.0, axilog 1.24.0).
+
+**Field map** (37 squad players on `wvw-small.anon.zevtc`, joined `instanceID` ↔ `instid`):
+
+| EI field | Native source | Result |
+|---|---|---|
+| `statsAll[0].appliedCrowdControl` / `…Duration` | `cc.by_entity[id].applied_total` / `applied_duration_ms` | 37/37 exact (both ms) |
+| `defenses[0].receivedCrowdControl` / `…Duration` | `defenses.by_entity[id].received_cc_count` / `received_cc_duration_ms` | 37/37 exact (both ms) |
+| `defenses[0].boonStrips` / `boonStripsTime` | `defenses…boon_strips_taken` / `boon_strips_taken_duration_ms` | 37/37; EI time = native ms / 1000 |
+| `support[0].boonStrips` / `boonStripsTime` | `support.by_entity[id].strips` / `strips_duration_ms` | 37/37; EI time = native ms / 1000 |
+| `support[0].boonStripDownContribution` (+ `Time`) | `contribution…downs_contribution.strips` / `strips_duration_ms` | 37/37; EI time = native ms / 1000 |
+| `computeDownContribution(player)` (3-step chain) | `contribution…downs_contribution.damage` | 37/37 exact |
+| Σ `extHealingStats.outgoingHealingAllies` | Σ `healing…detail.by_ally[*].healing` | 37/37 exact |
+| Σ `extBarrierStats.outgoingBarrierAllies` | Σ `healing…detail.by_ally[*].barrier` | 37/37 exact |
+| Σ `extBarrierStats.outgoingBarrier` | `healing…barrier_out` | 37/37 exact |
+| `defenses[0].damageBarrier` | `defenses…barrier_damage` | 37/37 exact |
+| `defenses[0].damageTaken` | `damage…taken` | 37/37 exact |
+| `extHealingStats.totalHealingDist[0][]` | `healing…detail.by_skill[id]` `{ total, hits }` | 197/197 rows exact |
+| `totalDamageTaken[][]` | `damage…by_skill_taken[id]` `{ total, outcomes?.attempt_hits ?? hits }` | 1391/1391 rows exact |
+| `skillMap`/`buffMap` names | `catalogs.skills[id]` (`catalogs.buffs` fallback) | 240/240 raw names; 2 gain a variant label; icons 0/240 → 235/240 |
+| `stabGeneration` (`applySquadStabilityGeneration`) | `getEntityBoonGenerationMs` self + squad, id 1122 | 9/37 exact, max |Δ| 0.886 s (EI rounding) |
+
+**`by_ally`, not the scalars.** EI's `outgoingHealingAllies`/`outgoingBarrierAllies` are positional
+over every friendly player and include self-healing; native's equivalent is `detail.by_ally`. The
+row scalars measure something else: `outgoing_total` matches EI's allies healing on 23/37,
+`outgoing_allies` on 18/37, and `barrier_out` matches allies barrier on 36/37 (it fails exactly where
+a player put barrier on a non-player — it is EI's `outgoingBarrier`, the every-target total, which
+is what the fight-diff "Barrier Generated (All Allies)" row reads).
+
+**Strip durations: EI seconds, native ms.** Both EI `boonStripsTime` fields are seconds (EI = native
+/ 1000 exactly, 37/37 each). `computeIncomingDisruptions` passed `defenses[0].boonStripsTime` to
+`resolveDisruptionValue` as `durationMs`, so under the `duration` method incoming strips read 1000×
+too low and under `tiered` every strip landed in the short tier. The default method is `count`, so no
+default display moves. The native twin feeds ms; the oracle allowlists the difference (native right).
+`computeStripSpikesData` displays `stripTime` in seconds, so its reader divides by 1000 and the number
+is unchanged. Entity 3's 2,151,338.49 s of stripped duration on a 49 s fight is real (the remaining
+duration of long boons) and matches EI exactly.
+
+**Incoming `hits` is the attempt count.** EI's `totalDamageTaken[].hits` is
+`outcomes.attempt_hits`; native `hits` alone matches 819/1391 rows. 8 rows (all skill 23279
+`Self Cast OnActivate`) carry no `outcomes`, and there native `hits` equals EI. The rule
+`outcomes?.attempt_hits ?? hits` gives 1391/1391.
+
+**Stability rounding.** EI rounds generation to 3 dp; stability is an intensity buff, so generation
+is multiplied by `durationMs × count` without dividing by 100. 0.0005 × 49,285 ms × 36 ≈ 0.89 s, the
+observed max |Δ| of 0.886 s. Native is right; the oracle bounds it at exactly that, not an open
+tolerance. The fight-diff "Squad Stability" metric no longer depends on `applySquadStabilityGeneration`
+having mutated `player.stabGeneration` first.
+
+**`coverage.healing: "unsupported"`.** A log recorded without the arcdps healing addon has no
+`blocks.healing`. The readers return `null` ("not measured"), and consumers map it to the 0 they
+showed when EI omitted `extHealingStats`, because `HealEffectivenessFight` and the `number` returns
+cannot carry the distinction (follow-up). Strip spikes go one step further: a fight whose
+`blocks.support` is absent still counts toward fight ordinals but contributes no player values, so it
+does not dilute `logs`, totals and peaks with fabricated zeros. `runs_extension` is `false` on 19/41
+rows while all 41 carry `detail`; relayed numbers are real numbers and are not zeroed.
+
+**Carry set.** Added `blocks.defenses` (20.0 KB on the fixture), `blocks.support` (10.6 KB),
+`blocks.healing` (48.2 KB — whole, because heal effectiveness reads `detail.by_skill`; 30.4 KB
+without it) and `blocks.cc.by_entity` (3.8 KB; `cc.squad` is still not carried). ≈ 82.6 KB total.
+They landed before any app consumer switched, and the real-seam guard in
+`src/main/__tests__/nativeCarrySet.test.ts` asserts every unit-6 reader gives the same answer on the
+carry set as on a full `{ everything: true }` parse. Because these paths were added without an
+axilog bump, the details cache key (`buildDetailsParseKey`) now includes the sorted carry set, so
+details cached before this unit at the same axilog version are re-parsed instead of being served
+without the new blocks (which every unit-6 reader would read as absent). Any future carry-set change
+invalidates the same way.
+
+**Allowlist — four reviewed entries, all "native is right":** incoming-strip `duration`/`tiered`
+units; stability 3-dp rounding (bounded); heal-effectiveness icons (absent → present); 73014
+`Harrier's Toss` and 72089 `Path to Victory` gain ` (Primal Burst)` via `variant_label`, consistent
+with unit 4.
+
+**Fixture vacuity.** `test-fixtures/native/*.json` (generated at axilog 1.10.2) carry no
+`defenses`/`support`/`healing`, so strip/heal checks over them compare empty to empty. The strip
+frame-parity and slice-total guards in `mergeStripSpikes.test.ts` now run over the anonymized fixture
+instead; the JSON fixtures are untouched (follow-up 4 below).
+
 ---
 
 ## 6. Test evidence
@@ -1173,3 +1265,15 @@ Gates:
 7. **~~Enemy profession~~ and skill/buff icons** (§4.3) — enemy profession **resolved in 0.3.2**
    (§1.6). Skill and buff icons still need a GW2 skill database axilog does not carry. Lowest
    priority: cosmetic, with working fallbacks.
+8. **`dashboardMetrics.getPlayerStrips` feeds EI `support[0].boonStripsTime` (seconds) as ms** — the
+   same bug unit 6 fixed for incoming strips (§5, Unit 6). Only the non-default `duration`/`tiered`
+   methods are affected. Fix when unit 8 migrates it.
+9. **`computeSquadHealing`/`computeSquadBarrier` sum all allies, not the squad.** 9.6 % of the
+   fixture's healing (80,366 of 838,003) goes to `friendly_player` rows. `computeFightBreakdown`'s
+   old "squad-scoped" comment on `squadBarrierGenerated` was wrong (now corrected; numbers unchanged).
+   Decide with unit 8 whether the metric should be squad-only.
+10. **`HealEffectivenessFight` cannot distinguish "healing addon absent" from "healed zero".** Add a
+    coverage flag when the report shape is next revised.
+11. **Regenerate `test-fixtures/native/*.json`** (needs the raw `testdata/` logs, not in this
+    worktree) so the frame tests carry `blocks.support`/`healing`/`defenses` and stop comparing empty
+    to empty for those slices.

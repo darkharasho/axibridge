@@ -16,6 +16,14 @@ import {
 import { listBoonIds, getBuffMeta, getEntityBuffUptime } from '@axiapps/bridge-metrics/nativeBoons';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
 import { hasCcTakenEvents, readCcTakenEvents } from '@axiapps/bridge-metrics/nativeSeries';
+import {
+    getEntityCcApplied,
+    getEntityStripsTaken,
+    getEntityStrips,
+    getEntityStripDownContribution,
+} from '@axiapps/bridge-metrics/nativeSupport';
+import { getEntityAllyOutput, getEntityHealingSkillRows } from '@axiapps/bridge-metrics/nativeHealing';
+import { getEntityIncomingSkillRows } from '@axiapps/bridge-metrics/nativeDamage';
 
 const report = () => ({
     axilog: { schema: '1.0', version: '0.3.5' },
@@ -150,11 +158,10 @@ describe('carry-set — blocks.cc.taken_events (attributed incoming CC)', () => 
         expect(out.blocks.cc.taken_events['7']).toHaveLength(1);
     });
 
-    it('leaves the rest of blocks.cc behind', () => {
-        // `squad`/`by_entity` are already served by `blocks.series`; carrying
-        // them would duplicate that data inside every published fight.
+    it('carries cc.by_entity (unit 6) and still leaves cc.squad behind', () => {
         const out = buildNativeCarrySet(ccReport) as any;
-        expect(Object.keys(out.blocks.cc)).toEqual(['taken_events']);
+        expect(Object.keys(out.blocks.cc).sort()).toEqual(['by_entity', 'taken_events']);
+        expect(out.blocks.cc.squad).toBeUndefined();
     });
 
     it('omits the container entirely when axilog never ran the pass', () => {
@@ -162,6 +169,26 @@ describe('carry-set — blocks.cc.taken_events (attributed incoming CC)', () => 
         // manufacture an empty object and claim the pass ran.
         const out = buildNativeCarrySet({ axilog: { schema: '1.0' }, blocks: { cc: { squad: {} } } }) as any;
         expect(out.blocks?.cc).toBeUndefined();
+    });
+});
+
+describe('carry-set — unit 6 (defense, support, healing)', () => {
+    const base = { axilog: { schema: '1.0' }, entities: [], coverage: {} };
+
+    it('declares the four unit-6 paths', () => {
+        for (const p of ['blocks.defenses', 'blocks.support', 'blocks.healing', 'blocks.cc.by_entity']) {
+            expect(CARRIED_PATHS).toContain(p);
+        }
+    });
+
+    it('omits blocks.healing when axilog omitted it (coverage unsupported), rather than inventing one', () => {
+        const out = buildNativeCarrySet({
+            ...base,
+            coverage: { healing: 'unsupported' },
+            blocks: { support: { by_entity: {} } },
+        }) as any;
+        expect(out.blocks.healing).toBeUndefined();
+        expect(out.blocks.support).toEqual({ by_entity: {} });
     });
 });
 
@@ -321,6 +348,22 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
             const ccRows = squad.flatMap((e: any) => readCcTakenEvents(details.native, String(e.id)));
             expect(ccRows.length).toBeGreaterThan(0);
             expect(ccRows.every((r: any) => r.controlKind)).toBe(true);
+
+            // Unit 6 — blocks.defenses / support / healing / cc.by_entity. Equality, not
+            // just non-emptiness: every reader must give the same answer on the carry
+            // set as on the full report the oracle uses.
+            const full: any = { native: binding.parseFile(COMMITTED_FIXTURE, { everything: true }) };
+            for (const e of squad) {
+                expect(getEntityCcApplied(details, e.id)).toEqual(getEntityCcApplied(full, e.id));
+                expect(getEntityStripsTaken(details, e.id)).toEqual(getEntityStripsTaken(full, e.id));
+                expect(getEntityStrips(details, e.id)).toEqual(getEntityStrips(full, e.id));
+                expect(getEntityStripDownContribution(details, e.id)).toEqual(getEntityStripDownContribution(full, e.id));
+                expect(getEntityAllyOutput(details, e.id)).toEqual(getEntityAllyOutput(full, e.id));
+                expect(getEntityHealingSkillRows(details, e.id)).toEqual(getEntityHealingSkillRows(full, e.id));
+                expect(getEntityIncomingSkillRows(details, e.id)).toEqual(getEntityIncomingSkillRows(full, e.id));
+            }
+            expect(squad.some((e: any) => (getEntityStrips(details, e.id)?.count ?? 0) > 0)).toBe(true);
+            expect(squad.some((e: any) => (getEntityAllyOutput(details, e.id)?.barrier ?? 0) > 0)).toBe(true);
         }, 120_000);
     },
 );

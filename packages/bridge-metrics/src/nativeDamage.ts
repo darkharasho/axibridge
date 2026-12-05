@@ -141,3 +141,21 @@ export const getEntitySkillRows = (
         };
     });
 };
+
+export const getEntityDamageTakenTotal = (details: any, entityId: number): number =>
+    Number(damageOf(details, entityId)?.taken ?? 0);
+
+/**
+ * Incoming per-skill damage. `hits` is EI's `hits` — the ATTEMPT count,
+ * `outcomes.attempt_hits` — not native `hits` (819/1391 on the fixture).
+ * Rows with no `outcomes` (8/1391, all skill 23279) fall back to `hits`,
+ * which equals EI there.
+ */
+export const getEntityIncomingSkillRows = (
+    details: any, entityId: number,
+): Array<{ skillId: number; total: number; hits: number }> =>
+    Object.entries<any>(damageOf(details, entityId)?.by_skill_taken ?? {}).map(([id, v]) => ({
+        skillId: Number(id),
+        total: Number(v?.total ?? 0),
+        hits: Number(v?.outcomes?.attempt_hits ?? v?.hits ?? 0),
+    }));

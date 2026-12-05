@@ -34,6 +34,8 @@
         "./nativeDamage": { "types": "./dist/nativeDamage.d.ts", "import": "./dist/nativeDamage.js", "require": "./dist/nativeDamage.cjs" },
         "./nativeBoons": { "types": "./dist/nativeBoons.d.ts", "import": "./dist/nativeBoons.js", "require": "./dist/nativeBoons.cjs" },
         "./nativeConditions": { "types": "./dist/nativeConditions.d.ts", "import": "./dist/nativeConditions.js", "require": "./dist/nativeConditions.cjs" },
+        "./nativeSupport": { "types": "./dist/nativeSupport.d.ts", "import": "./dist/nativeSupport.js", "require": "./dist/nativeSupport.cjs" },
+        "./nativeHealing": { "types": "./dist/nativeHealing.d.ts", "import": "./dist/nativeHealing.js", "require": "./dist/nativeHealing.cjs" },
         "./nativeFocus": { "types": "./dist/nativeFocus.d.ts", "import": "./dist/nativeFocus.js", "require": "./dist/nativeFocus.cjs" }
     },
     "typesVersions": {

@@ -83,6 +83,19 @@ describe('ingestLogFightBreakdown boon strips & applications', () => {
                 },
             ],
             targets: [],
+            // Strips come from native (unit 6); boonsAppliedCount is still EI.
+            native: {
+                entities: [{ id: 1, role: 'squad' }, { id: 2, role: 'squad' }],
+                blocks: {
+                    support: { by_entity: { 1: { strips: 12, strips_duration_ms: 0 }, 2: { strips: 8, strips_duration_ms: 0 } } },
+                    defenses: {
+                        by_entity: {
+                            1: { boon_strips_taken: 5, boon_strips_taken_duration_ms: 0 },
+                            2: { boon_strips_taken: 1, boon_strips_taken_duration_ms: 0 },
+                        },
+                    },
+                },
+            },
         },
     });
 
@@ -105,8 +118,9 @@ describe('ingestLogFightBreakdown boon strips & applications', () => {
 });
 
 describe('ingestLogFightBreakdown barrier generated vs absorbed', () => {
-    // One healer barriering two squad members (400 + 300) plus a non-squad ally (500).
-    // outgoingBarrier is the all-allies total; outgoingBarrierAllies is squad-only.
+    // One healer barriering two squad members (400 + 300) plus a non-squad target (500).
+    // Native: barrier_out is the every-target total; detail.by_ally is per ally.
+    // The EI fields are left in place to show they are no longer read.
     const mkBarrierLog = () => ({
         filePath: 'f1',
         details: {
@@ -127,6 +141,21 @@ describe('ingestLogFightBreakdown barrier generated vs absorbed', () => {
                 },
             ],
             targets: [],
+            native: {
+                entities: [{ id: 1, role: 'squad' }, { id: 2, role: 'squad' }],
+                blocks: {
+                    defenses: { by_entity: { 1: { barrier_damage: 250 }, 2: { barrier_damage: 150 } } },
+                    healing: {
+                        by_entity: {
+                            1: {
+                                barrier_out: 1200,
+                                detail: { by_ally: { 1: { healing: 0, barrier: 400 }, 2: { healing: 0, barrier: 300 } } },
+                            },
+                            2: { barrier_out: 0, detail: { by_ally: {} } },
+                        },
+                    },
+                },
+            },
         },
     });
 
