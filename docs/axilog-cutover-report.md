@@ -1566,6 +1566,81 @@ frozen legacy copies), by owner:
 | Unit 8 leftovers outside the aggregators | `packages/bridge-metrics/src/computePlayerAggregation.ts` (special-buff output half — no native source, above); `src/shared/commanderMetrics/{index,survival,outcome,matchup,sustainAndEngage}.ts` (the Commander view's per-fight data, `players`/`targets`/`skillMap`; listed under unit 8 in the unit-7 plan, not migrated); `src/renderer/ExpandableLogCard.tsx` (`players`, `targets`, `buffMap`) |
 | No owner in the spec's unit table | `packages/bridge-metrics/src/reviveDerivation.ts` + `src/renderer/stats/computeReviveDetail.ts` (revive derivation: `players`, `skillMap`); `src/renderer/stats/computeIncomingSkillsByPlayer.ts` (`players`, `skillMap`, `buffMap`); `src/renderer/stats/computeControlTimeline.ts` and `computeStabPerformance.ts` (`players`); `computeTagDistanceDeaths.ts` and `computeFightBreakdown.ts` (`players` roster gate, fight-breakdown `targets`); `src/renderer/stats/utils/computePrimaryCommander.ts` (`players`); `src/shared/movementData.ts` (replay cast marks, follow-up 14); `src/shared/squadGuilds.ts` (`players`); `packages/bridge-metrics/src/nativeBoons.ts` (`resolveBoonSourceSkill`'s `skillMap` fallback) and `skillCanonicalId.ts` (`canonicalSkillId` over `skillMap`, used by the EI callers above); `src/renderer/StatsView.tsx` (per-fight drill-downs: `players`, `targets`, `skillMap`, `buffMap`) |
 
+
+### Unit 9 — rollup & web report (2026-12-05)
+
+The producers of published artifacts that still read EI log data are on native, and nothing new is
+published: the report meta and the public share card keep their exact key sets, and the oracle
+asserts the published meta carries no filesystem path. Per spec decision 2 the published
+`report.json` keeps its shape; its `stats` were already produced by the aggregators migrated in
+units 4-8c.
+
+**What reads log data.** As with `attendance.ts`, three of the files the spec lists for unit 9 read
+only published payloads and need no change:
+- `packages/bridge-metrics/src/rollup.ts` reads published `report.json` payloads
+  (`stats.commanderStats`, `stats.attendanceData`, `meta`).
+- `packages/bridge-metrics/src/reportMetrics.ts` reads the published `RunSummary` (its `players` is
+  the summary's own roster).
+- `src/web/reportApp.tsx` reads the published `ReportPayload` (`card.players` is a computed card).
+
+What moved:
+- `src/renderer/stats/utils/buildReportMeta.ts`: the commanders and title come from tagged native
+  squad entities (`character`, else `account`). The window comes from native encounter times, with
+  `uploadTime` as the only fallback; the shim's `timeStartStd`/`timeStart` fields only ever
+  projected the same numbers.
+- `src/renderer/stats/utils/computePrimaryCommander.ts`: the vote runs over native squad entities.
+  The tag is `commander.segments`; the `native.squad` role fallback is unchanged.
+  `computeDominantGuildId`'s EI shim (its "TODO(unit 8)") is deleted.
+- `src/shared/shareSummary.ts` (the public share card): reads the native encounter and roster.
+- `src/web/share/buildShareReport.ts`: recognises a native squad first. Share links are immutable,
+  so an upload from before the native carry set is still recognised by its EI `players` array, and
+  renders as a summary-only fight.
+
+Oracles: `src/test/__tests__/unit9RollupWebReport.oracle.test.ts` (8 tests) against frozen
+`src/test/legacy/{buildReportMeta,computePrimaryCommander,shareSummary}Ei.ts`. Corpus checks:
+`scripts/corpus-oracle/checks/unit9.ts`; identity rows are redacted because every value is public.
+
+**Field map** (fixture):
+
+| Published field | EI | Native | Result |
+|---|---|---|---|
+| meta `commanders`, `title` | tagged squad `name ?? account` | tagged squad entities, `character ?? account` | equal |
+| meta `primaryCommander{,Account}` | vote over EI `players[]` | vote over squad entities | equal |
+| meta `dateStart`/`dateEnd`/`id` prefix/`guildId` | native times (shim fallback) | native times (`uploadTime` fallback) | equal |
+| card `f` | `fightName` "Detailed WvW - Green Alpine Borderlands" | `Detailed WvW - ${map}` (WvW), `encounter_name` (PvE) | equal |
+| card `m` | shim `zone` | `getEncounterLabel` | equal |
+| card `d` | `durationMS` | `encounter.duration_ms` | equal |
+| card `t` | shim `timeStart`, unix **seconds** | `encounter.started_at_unix` | equal |
+| card `sq` | `players.length` (squad + allies, 41) | squad + `friendly_player` entities | 41 = 41 |
+| card `en` | `targets.length` (32) | curated enemies | 32 = 32 |
+
+Corpus-check measurement on the fixture: `unit9.meta` 10/10, `primaryCommander` 3/3,
+`shareCard` 7/7. **No allowlist entries.**
+
+**What users will see.** Nothing changes on the fixture. Two edge cases change:
+- **A log with no native data:** no longer names a commander in the report header, and its window
+  falls back to `uploadTime`.
+- **An EI-only share link:** renders as a summary-only fight. Since unit 8b that was already all its
+  data could produce.
+
+**Findings.**
+- The share card's `t` is documented as "epoch ms" but has always been unix seconds (the EI shim's
+  `timeStart`). Kept in seconds so published cards and the Worker that renders them stay
+  consistent.
+- `sq` ("squad size") counts the squad *and* non-squad allies, as `players.length` did. Kept.
+
+**Remaining EI JSON reads** (updated from §5, Unit 8c):
+
+| Owner | Reads |
+|---|---|
+| Unit 9 | none left. `buildShareReport.ts` keeps one deliberate `players` shape check for immutable pre-carry-set share links. |
+| Unit 10 (Discord) | `src/main/discord.ts` (`players`, `targets`, `buffMap` via `applySquadStabilityGeneration`) |
+| Step N (the EI shim, pruning and cache plumbing) | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts` (`playerCount`), `src/main/access.ts`, `src/renderer/app/hooks/useDetailsHydration.ts`, `src/renderer/app/hooks/useUploadListeners.ts`, `src/renderer/stats/hooks/useStatsAggregationWorker.ts`, `src/renderer/stats/frameCache/frameKey.ts` |
+| Unit 8 leftovers outside the aggregators | `computePlayerAggregation.ts` (special-buff output half — no native source); `src/shared/commanderMetrics/{index,survival,outcome,matchup,sustainAndEngage}.ts`; `src/renderer/ExpandableLogCard.tsx` |
+| No owner in the spec | `reviveDerivation.ts` + `computeReviveDetail.ts`; `computeIncomingSkillsByPlayer.ts`; `computeControlTimeline.ts`; `computeStabPerformance.ts`; `computeTagDistanceDeaths.ts` and `computeFightBreakdown.ts`; `src/shared/movementData.ts` (follow-up 14); `src/shared/squadGuilds.ts`; `nativeBoons.resolveBoonSourceSkill`'s `skillMap` fallback; `skillCanonicalId.canonicalSkillId`; `src/renderer/StatsView.tsx` drill-downs |
+
+(`computePrimaryCommander.ts` left the no-owner row: it fed the published meta, so it moved here.)
+
 ---
 
 ## 6. Test evidence

@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildShareReport, ShareReportShapeError } from '../buildShareReport';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 /** A minimal but real native `details` block: one squad commander, one pug,
  *  one enemy target. Modeled on the `nativeDeathLog` fixture pattern used by
  *  `incrementalAggregation.test.ts` — enough fields for the aggregator to
  *  ingest without throwing. */
-const makeDetails = () => ({
+/** Restated as native rows (unit 9: the report reads the native squad). */
+const makeDetails = () => withPlayerStatsNative({
     durationMS: 6000,
     fightName: 'Skirmish',
     players: [

@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { buildShareSummary, SUMMARY_BUDGET_BYTES, truncateToBytes } from '../shareSummary';
 
-const details = {
-    fightName: 'Detonator',
-    zone: 'Eternal Battlegrounds',
-    durationMS: 182000,
-    timeStart: 1758240000000,
-    players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
-    targets: [{ name: 'E1' }, { name: 'E2' }]
-};
+// Native details (unit 9: the card reads the native report). A WvW fight is
+// named after its map; a PvE encounter by its encounter name.
+const native = (encounter: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    native: {
+        encounter: { duration_ms: 182000, started_at_unix: 1758240000, ...encounter },
+        entities: [
+            { id: 1, role: 'squad', account: 'A.1' },
+            { id: 2, role: 'squad', account: 'B.2' },
+            { id: 3, role: 'friendly_player', account: 'C.3' },
+            { id: 4, role: 'enemy_player' },
+            { id: 5, role: 'enemy_player' },
+            { id: 6, role: 'npc' },
+        ],
+        ...extra,
+    },
+});
+const wvw = (map: string) => native({ kind: 'wvw', map });
+const pve = (name: string) => native({ kind: 'pve', map: '', encounter_name: name });
+const details = wvw('Eternal Battlegrounds');
 
 /**
  * Detect lone surrogates (half of a surrogate pair left unpaired).
@@ -33,13 +44,16 @@ const hasLoneSurrogate = (s: string): boolean => {
 describe('buildShareSummary', () => {
     it('extracts fight name, map, duration and start', () => {
         const summary = buildShareSummary(details);
-        expect(summary.f).toBe('Detonator');
+        expect(summary.f).toBe('Detailed WvW - Eternal Battlegrounds');
         expect(summary.m).toBe('Eternal Battlegrounds');
         expect(summary.d).toBe(182000);
-        expect(summary.t).toBe(1758240000000);
+        // Unix SECONDS, as the EI shim's `timeStart` always published it.
+        expect(summary.t).toBe(1758240000);
+        expect(buildShareSummary(pve('Detonator'))).toMatchObject({ f: 'Detonator', m: 'Detonator' });
     });
 
     it('counts squad and enemies from the rosters', () => {
+        // Squad plus non-squad allies (EI's players.length); enemy players only.
         const summary = buildShareSummary(details);
         expect(summary.sq).toBe(3);
         expect(summary.en).toBe(2);
@@ -54,19 +68,19 @@ describe('buildShareSummary', () => {
     });
 
     it('truncates an absurdly long fight name', () => {
-        const summary = buildShareSummary({ ...details, fightName: 'x'.repeat(500) });
+        const summary = buildShareSummary(pve('x'.repeat(500)));
         expect(summary.f.length).toBeLessThanOrEqual(80);
     });
 
     it('stays within the KV summary budget even at worst case', () => {
-        const summary = buildShareSummary({ ...details, fightName: 'x'.repeat(500), zone: 'y'.repeat(500) });
+        const summary = buildShareSummary(pve('x'.repeat(500) + 'y'.repeat(500)));
         expect(Buffer.byteLength(JSON.stringify(summary), 'utf8')).toBeLessThanOrEqual(SUMMARY_BUDGET_BYTES);
     });
 
     it('respects 128-byte field cap for fight name with multi-byte UTF-8', () => {
         // 100 copies of '字' (3 bytes each) = 300 bytes, 100 chars
         const mbInput = '字'.repeat(100);
-        const summary = buildShareSummary({ ...details, fightName: mbInput });
+        const summary = buildShareSummary(pve(mbInput));
         const fBytes = new TextEncoder().encode(summary.f).length;
         expect(fBytes).toBeLessThanOrEqual(128);
         // Verify no broken UTF-8: round-trip must reproduce the original string exactly
@@ -78,7 +92,7 @@ describe('buildShareSummary', () => {
     it('respects 128-byte field cap for zone with multi-byte UTF-8', () => {
         // 100 copies of '字' (3 bytes each) = 300 bytes, 100 chars
         const mbInput = '字'.repeat(100);
-        const summary = buildShareSummary({ ...details, zone: mbInput });
+        const summary = buildShareSummary(wvw(mbInput));
         const mBytes = new TextEncoder().encode(summary.m).length;
         expect(mBytes).toBeLessThanOrEqual(128);
         // Verify no broken UTF-8: round-trip must reproduce the original string exactly
@@ -91,7 +105,7 @@ describe('buildShareSummary', () => {
         // The exact probe: 'a'.repeat(79) + '𝕏' (U+1D54F is an astral character, a surrogate pair)
         // Old implementation: raw.slice(0, MAX_TEXT) = raw.slice(0, 80) cuts after the high
         // surrogate, leaving a lone high surrogate 0xD835. This should be rejected.
-        const summary = buildShareSummary({ ...details, fightName: 'a'.repeat(79) + '\u{1D54F}' });
+        const summary = buildShareSummary(pve('a'.repeat(79) + '\u{1D54F}'));
         expect(hasLoneSurrogate(summary.f)).toBe(false);
         // Round-trip must be stable: lone surrogates decode back as U+FFFD, changing the string
         const encoded = new TextEncoder().encode(summary.f);
@@ -102,7 +116,7 @@ describe('buildShareSummary', () => {
     it('truncates astral characters at byte boundaries without splitting them', () => {
         // 🔥 is U+1F525, 4 bytes in UTF-8. 128 / 4 = 32, so 32 emoji fit exactly.
         // But test with 100 to force truncation, which must land cleanly.
-        const summary = buildShareSummary({ ...details, fightName: '🔥'.repeat(100) });
+        const summary = buildShareSummary(pve('🔥'.repeat(100)));
         expect(summary.f.length).toBeGreaterThan(0); // some emoji should remain
         expect(hasLoneSurrogate(summary.f)).toBe(false);
         const fBytes = new TextEncoder().encode(summary.f).length;
@@ -128,7 +142,10 @@ describe('buildShareSummary', () => {
     it('round-trips encoded fields through TextEncoder/Decoder without mutation', () => {
         // This is the most direct model of what KV does: it stores the JSON-stringified
         // summary, and later decodes it. A lone surrogate would be replaced by U+FFFD.
-        const summary = buildShareSummary({ ...details, fightName: 'a'.repeat(79) + '\u{1D54F}', zone: '🔥'.repeat(100) });
+        // f from the encounter name (with an astral at the 80-char cut), m from
+        // the map: a WvW fight is `Detailed WvW - <map>`, so drive f via PvE.
+        const fSummary = buildShareSummary(pve('a'.repeat(79) + '\u{1D54F}'));
+        const summary = { f: fSummary.f, m: buildShareSummary(wvw('🔥'.repeat(100))).m };
         const fRoundTrip = new TextDecoder().decode(new TextEncoder().encode(summary.f));
         const mRoundTrip = new TextDecoder().decode(new TextEncoder().encode(summary.m));
         expect(fRoundTrip).toBe(summary.f);

@@ -3,12 +3,14 @@ import { brotliCompressSync } from 'zlib';
 import { compressReport } from '../../../main/shareService';
 import { decodeShareBody, ShareBodyDecodeError } from '../shareBodyDecode';
 import { buildShareReport } from '../buildShareReport';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 /** A minimal but real native `details` block: one squad commander, one pug,
  *  one enemy target. Modeled on the `makeDetails` fixture in
  *  `buildShareReport.test.ts` — enough fields for the aggregator to ingest
  *  without throwing. */
-const makeDetails = () => ({
+/** Restated as native rows (unit 9: the report reads the native squad). */
+const makeDetails = () => withPlayerStatsNative({
     durationMS: 6000,
     fightName: 'Skirmish',
     players: [

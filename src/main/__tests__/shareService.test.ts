@@ -8,13 +8,13 @@ import {
     type ShareTarget
 } from '../shareService';
 
+// The share card reads the native report since unit 9: a PvE encounter named
+// 'Detonator' (a WvW fight would be `Detailed WvW - <map>`).
 const details = {
-    fightName: 'Detonator',
-    zone: 'Eternal Battlegrounds',
-    durationMS: 182000,
-    timeStart: 1758240000000,
-    players: [{ name: 'A' }],
-    targets: [{ name: 'E' }]
+    native: {
+        encounter: { kind: 'pve', encounter_name: 'Detonator', duration_ms: 182000, started_at_unix: 1758240000 },
+        entities: [{ id: 1, role: 'squad', account: 'A.1' }, { id: 2, role: 'enemy_player' }],
+    },
 };
 
 const okTarget = (): ShareTarget & { putObject: ReturnType<typeof vi.fn> } => ({

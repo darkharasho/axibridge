@@ -2,6 +2,7 @@ import { buildReportMeta } from '../../renderer/stats/utils/buildReportMeta';
 import { computeStatsSync } from '../../renderer/stats/incrementalAggregation';
 import { DEFAULT_STATS_VIEW_SETTINGS } from '../../renderer/global.d';
 import type { ReportPayload, ReportMeta } from '../../shared/reportTypes';
+import { hasNativeSquad } from '@axiapps/bridge-metrics';
 
 /**
  * Thrown when the bytes at a share pointer's `loc` cannot be turned into a
@@ -40,7 +41,11 @@ export const buildShareReport = (raw: unknown): ReportPayload => {
     }
 
     const details = raw as any;
-    if (!Array.isArray(details.players)) {
+    // A single log's details: a native squad roster (every upload since the
+    // native carry set). Share links are immutable, so an upload from before
+    // that is still recognised by its EI `players` array — it renders as a
+    // summary-only fight, which is all its data supports now.
+    if (!hasNativeSquad(details) && !Array.isArray(details.players)) {
         throw new ShareReportShapeError(NOT_A_REPORT_MESSAGE);
     }
 

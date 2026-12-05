@@ -27,8 +27,8 @@ describe('buildReportMeta window', () => {
         expect(new Date(meta.dateEnd).getTime()).toBe(1768702180 * 1000 + 1000);
     });
 
-    it('still uses the EI chain for a log with no native report', () => {
-        const meta = buildReportMeta([{ players: [], timeStartStd: '2026-01-18 02:09:40 +00' }]);
+    it('ignores the EI shim times for a log with no native report (unit 9): uploadTime only', () => {
+        const meta = buildReportMeta([{ players: [], timeStartStd: '2020-01-01 00:00:00 +00', uploadTime: '2026-01-18T02:09:40Z' }]);
         expect(new Date(meta.dateStart).getTime()).toBe(Date.parse('2026-01-18T02:09:40Z'));
     });
 
@@ -57,16 +57,20 @@ describe('buildReportMeta guild — the unit 1 interim regression', () => {
 });
 
 describe('buildReportMeta commanders', () => {
-    it('collects tagged squad commanders and ignores pugs', () => {
-        const meta = buildReportMeta([{
-            players: [
-                { name: 'Cmdr', account: ':C.1', hasCommanderTag: true },
-                { name: 'Pug', account: ':P.2', hasCommanderTag: true, notInSquad: true },
-                { name: 'Rando', account: ':R.3' },
-            ],
-        }]);
+    it('collects tagged squad commanders (native) and ignores pugs', () => {
+        const tag = { guid: 'g', segments: [[0, 1]], variant: 'v' };
+        const meta = buildReportMeta([nativeDetails({ started_at_unix: 1768702180, duration_ms: 1000 }, [
+            { id: 0, role: 'squad', character: 'Cmdr', account: ':C.1', commander: tag },
+            { id: 1, role: 'friendly_player', character: 'Pug', account: ':P.2', commander: tag },
+            { id: 2, role: 'squad', character: 'Rando', account: ':R.3' },
+        ])]);
         expect(meta.commanders).toEqual(['Cmdr']);
         expect(meta.title).toBe('Cmdr');
+    });
+
+    it('names no commander from EI players alone (no native report)', () => {
+        const meta = buildReportMeta([{ players: [{ name: 'Cmdr', account: ':C.1', hasCommanderTag: true }] }]);
+        expect(meta.commanders).toEqual([]);
     });
 
     it('titles an untagged session Unknown Commander', () => {
