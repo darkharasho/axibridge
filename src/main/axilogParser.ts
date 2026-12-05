@@ -252,8 +252,11 @@ export const applyEiCompatShims = (details: any, _logPath: string): any => {
     // the fixture, and a duplicate agent-instance entry gets its own instid,
     // so it maps to its own entity rather than double-counting).
     //
-    // There is NO native counterpart for EI's `boonStripDownContributionTime`,
-    // so it stays absent rather than being derived from a strips ratio.
+    // axilog 1.24.0 fills `boonStripDownContribution` and
+    // `boonStripDownContributionTime` itself, so a fresh parse never reaches
+    // the fill below. It stays for details files cached by an older axilog,
+    // which `readCachedDetailsFile` hands back without checking the parse key.
+    // Those older files have no strip duration, so the time stays absent.
     // Only ever FILLS a missing value, like the icon backfill above.
     const entityIdByInstid = new Map<number, number>();
     for (const entity of nativeEntities) {
@@ -303,15 +306,17 @@ export const applyEiCompatShims = (details: any, _logPath: string): any => {
     const encounter = details.native?.encounter;
     let nativeMap = typeof encounter?.map === 'string' ? encounter.map.trim() : '';
 
-    // axilog names only the five WvW maps GW2EI has a combat-replay case for
-    // (`axilog-core/src/wvw/maps.rs`); every other WvW map id falls back to the
-    // generic `"World vs World"`. Obsidian Sanctum (899) is one of those, so
-    // without this an OS night lists as N identical "World vs World" fights --
-    // the same symptom the PvE `encounter_name` fix above was written for.
+    // Before 1.24.0, axilog named only the five WvW maps GW2EI has a
+    // combat-replay case for (`axilog-core/src/wvw/maps.rs`); every other WvW
+    // map id fell back to the generic `"World vs World"`. Obsidian Sanctum
+    // (899) and Armistice Bastion (1315) were among them, so an OS night listed
+    // as N identical "World vs World" fights -- the same symptom the PvE
+    // `encounter_name` fix above was written for. axilog 1.24.0 names both;
+    // this stays for details files cached by an older axilog.
     //
     // `fightName` is rewritten alongside `zone` because it, not `zone`, is what
     // the replay/history/sector-owner paths read.
-    const namedByMapId: Record<number, string> = { 899: 'Obsidian Sanctum' };
+    const namedByMapId: Record<number, string> = { 899: 'Obsidian Sanctum', 1315: 'Armistice Bastion' };
     const unnamedMap = namedByMapId[Number(encounter?.map_id)];
     if (unnamedMap && (!nativeMap || nativeMap === 'World vs World')) {
         nativeMap = unnamedMap;

@@ -124,12 +124,13 @@ describe('applyEiCompatShims', () => {
         expect(details.encounterDuration).toBe('0m 49s 285ms');
     });
 
-    it('names Obsidian Sanctum, which axilog can only call "World vs World"', () => {
-        // axilog's WvW map table covers the five maps GW2EI has a combat-replay
-        // case for; 899 is not one, so it falls back to the generic name and a
-        // night in OS would otherwise list as N identical "World vs World"
-        // fights. `fightName` matters as much as `zone`: it is what the replay,
-        // history and sector-owner paths read.
+    it('names Obsidian Sanctum in details cached by axilog before 1.24.0', () => {
+        // Before 1.24.0, axilog's WvW map table covered only the five maps
+        // GW2EI has a combat-replay case for; 899 fell back to the generic
+        // name, and a night in OS listed as N identical "World vs World"
+        // fights. Cached details from then still carry it. `fightName` matters
+        // as much as `zone`: it is what the replay, history and sector-owner
+        // paths read.
         const details: any = {
             fightName: 'Detailed WvW - World vs World',
             players: [],
@@ -138,6 +139,17 @@ describe('applyEiCompatShims', () => {
         applyEiCompatShims(details, FIXTURE);
         expect(details.fightName).toBe('Detailed WvW - Obsidian Sanctum');
         expect(details.zone).toBe('Obsidian Sanctum');
+    });
+
+    it('names Armistice Bastion in details cached by axilog before 1.24.0', () => {
+        const details: any = {
+            fightName: 'Detailed WvW - World vs World',
+            players: [],
+            native: { axilog: {}, encounter: { map_id: 1315, map: 'World vs World' } },
+        };
+        applyEiCompatShims(details, FIXTURE);
+        expect(details.fightName).toBe('Detailed WvW - Armistice Bastion');
+        expect(details.zone).toBe('Armistice Bastion');
     });
 
     it("bakes axilog's variant_label into skillMap names, idempotently", () => {
