@@ -48,3 +48,25 @@ Tasks:
    `src/test/__tests__/unit11aRevives.oracle.test.ts` (summary, section, sentinels, profession trap).
 4. Corpus check `scripts/corpus-oracle/checks/unit11a.ts`; full-corpus run of every check;
    cutover report; viewer rebuild (bridge-metrics changed).
+
+## 11b — fight-level renderer stats
+
+| Module | EI read | Native source |
+|---|---|---|
+| all five | roster `players[]` minus `notInSquad`; `account`/`name`, `group`, `profession` | `squadEntities`; `account`/`character`, `subgroup`, `elite_spec` (`getEntityProfession`) |
+| all with labels/durations | `fightName`, `durationMS` | `getEncounterLabel`, `getEncounterDurationMs` (the slice frame label seed carries both) |
+| `computeIncomingSkillsByPlayer` | `totalDamageTaken` (`totalDamage`, `hits`); `skillMap`/`buffMap` names and icons; `canonicalSkillId` over `skillMap` | `getEntityIncomingSkillDetail` (attempt hits); `getSkillInfo`, then `catalogs.buffs`; `canonicalNativeSkillId` |
+| `computeStabPerformance` | `damageTaken1S` / `powerDamageTaken1S` | `getEntityDamageTakenSeries` (`damage_taken`, else `power_damage_taken`) |
+| `computeTagDistanceDeaths`, `computeFightBreakdown` | `players.length > 0` outcome gate | `hasNativeSquad` |
+| `computeFightBreakdown` | `partitionSquadPlayers` primaries; `targets[]` (no fakes/NPCs), professions, `teamID`; `dpsAll[0].damage`; `defenses[0].{damageTaken,downCount,deadCount}`; `statsAll[0].saved` (follow-up 18, kept); `boonsAppliedCount` (from `boonsStates`) | `getFightSquadMembers` / `getFightFriendlyMembers`; `curatedTargetEntities`, `getFightEnemyClassLabels`, entity team colour; `getEntityOutgoingDamage`; `getEntityDamageTakenTotal`, `getEntityDefenseTotals`; `rotation.aftercast.saved_count`; `countEntityBoonApplications` (new, `nativeBoons`) |
+
+Tasks:
+
+1. Freeze the five modules in `src/test/legacy/`.
+2. Rewrite them over the native squad; `countEntityBoonApplications` folds `blocks.boons` states as
+   axilog folds EI's `boonsStates`; the slice label seed gains the native zone and duration.
+3. Restate the EI-shaped unit tests natively; oracle
+   `src/test/__tests__/unit11bFightStats.oracle.test.ts` with sentinels and the profession trap
+   (both sides computed by `src/test/unit11bFightStats.ts`).
+4. Corpus check `scripts/corpus-oracle/checks/unit11b.ts`; full-corpus run; cutover report; viewer
+   rebuild.
