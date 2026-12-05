@@ -27,3 +27,14 @@
 4. **Fight-outcome copies** — `computeFightDiffMode`, `computeTimelineAndMapData` call the shared helpers; oracle on their outcome/downs fields.
 5. **`incrementalAggregation` `fightName` / `durationMS` fallback** — move only if native has a source; otherwise record why they stay.
 6. **Corpus check `unit8c.ts`, cutover report, viewer, EI-read inventory.**
+
+---
+
+## Execution notes (2026-12-04)
+
+- All six tasks shipped. Tasks 1-3 landed as one commit (the roster rewrite touches every slice).
+- Task 5: both items had a native source. `fightName` → `getEncounterLabel` (`encounter_name` /
+  `encounter.map`); the `durationMS` fallback was dead (the boon roster is native) and is removed.
+- Allowlist: target-mode skill hits (EI double count), one merged-row icon, special-buff table order.
+- The special-buff `statesPerSource` output half keeps its EI join (no native source).
+- The EI-read inventory is in the cutover report (§5, Unit 8c).

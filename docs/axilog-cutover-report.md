@@ -1490,6 +1490,82 @@ the `durationMS` fallback in the boon-table projection. The private fight-outcom
 read EI. Unit 8a's remaining slices (skill damage maps, mitigation, roster iteration/identity) are
 unchanged (follow-up 16).
 
+
+### Unit 8c — the aggregators' last EI reads (2026-12-04)
+
+Closes follow-ups 16 and 17. `computePlayerAggregation.ingestLogPlayerData` now walks
+`squadEntities(native)`: identity is the entity's (`account`, `character`, `elite_spec`), the commander
+flag is `commander.segments`, the distance to tag is native `dist_to_com` (else `stack_dist`; unknown
+reads 0, as the deleted EI combat-replay reconstruction's own fallback did), fight durations are
+`encounter.duration_ms`, and the revive-summary key resolves each EI row the revive derivation walks
+to its native entity, so both use one identity. The global `skillDamageMap` and
+`incomingSkillDamageMap` read native per-skill rows, and mitigation reads `by_skill_taken.outcomes`,
+`blocks.minions` and the curated enemies' `by_skill`; the precomputed `player_damage_mitigation`
+input (never present on an axilog parse) is gone. New readers in `nativePlayerTotals.ts`:
+`getEntityGlobalSkillRows`, `getEntityIncomingSkillDetail`, `listCuratedEnemySkillRows`,
+`getEntityMinionTakenRows`; `nativeEncounter.ts` gained `getEncounterLabel`. `computeFightDiffMode`
+and `computeTimelineAndMapData` lost their private fight-outcome copies and call the shared helpers;
+fight diff also reads its roster, target focus, cleanses and aftercast saves natively. The replay
+payload is labelled from `getEncounterLabel` (`encounter_name` for PvE, `encounter.map` for WvW)
+instead of EI `fightName`, and `buildBoonTables` and its frame projection dropped the `durationMS`
+fallback. Oracles: `src/test/__tests__/unit8cAggregatorLeftovers.oracle.test.ts` (18 tests) against
+`src/test/legacy/computePlayerAggregationEi.ts`, `computeFightDiffModeEi.ts` and
+`computeTimelineAndMapDataEi.ts`; corpus checks `scripts/corpus-oracle/checks/unit8c.ts`. No axilog or
+schema change and no carry-set change.
+
+**Field map** (fixture):
+
+| EI read | Native source | Result |
+|---|---|---|
+| `targets[].totalDamageDist[0]` `{totalDamage, connectedHits, min}` | curated enemy `damage…by_skill` `{total, connected_hits, min}` | 323/323 rows; global enemy stats equal |
+| `totalDamageTaken[0]` outcomes + `hits` | `by_skill_taken…outcomes` + `attempt_hits` | mitigation player rows and cumulative counts equal |
+| `minions[].totalDamageTakenDist[0]` outcomes | `blocks.minions…taken` | minion rows and counts equal |
+| `totalDamageTaken[]` + `skillMap`/`buffMap` (incoming map) | `by_skill_taken` + `getSkillInfo` / buff-catalog fallback | equal (names, icons, damage, hits, player split) |
+| `totalDamageDist` / `targetDamageDist` (global map) | `by_skill` (`connected_hits`), curated `per_target…by_skill`, `downs_contribution_by_skill` | damage, down contribution, names equal; see allowlist |
+| `players[]` loop, `name`, `hasCommanderTag`, `statsAll` distance / `combatReplayData` reconstruction | squad entities, `character`, `commander.segments`, `dist_to_com`/`stack_dist` | identity, commander, distance, stacked count, names, timestamps, revives equal |
+| fight diff `statsTargets` focus, `statsAll[0].saved`, `getPlayerCleansesArcdps` | curated `per_target` `total` / `detail.connected_hits`, `aftercast.saved_count`, `computeEntityCleansesArcdps` | whole fight-diff entry equal |
+| timeline `players`/`targets` counts and outcome | shared helpers | equal |
+| `fightName` (replay label) | `encounter_name` / `encounter.map` | label and map key equal |
+
+Corpus-check measurement on the fixture: `skillDamage.target` 684/684, `skillDamage.total` 912/912,
+`incomingSkills` 895/895, `mitigation` 650/650, `identity` 370/370, `fightDiff` 51/51, `timeline`
+4/4, `replayLabel` 1/1; excluded twins `targetHits` 228/228 one-sided (native ≤ EI), `icon` 0/1.
+
+**Allowlist — three reviewed entries.**
+- *Target-mode global skill hits (native right).* EI accumulated each skill's target hits from
+  `connectedHits`, which `targetDamageDist` rows never carry, so the target sum read 0 and the
+  total-damage supplement added the skill's FULL connected hits on top of the target hits already
+  counted: 168 of the fixture's 228 skills double-counted. Native adds only the remainder. Both values
+  are recomputed from the native blocks in the oracle and asserted exactly.
+- *Merged-row icon in the global map (native right).* Rows are drawn by the canonical id (unit 7's
+  rule); EI drew whichever member it pushed first. One row (`s31348`).
+- *Special-buff table order (neither wrong).* The roster is entity order now, and
+  `computeSpecialTables` does not sort tables or rows; compared keyed (unit 7 oracle).
+
+**What users will see.** Top Skills / skill-damage "hits" in target mode drop to the true count for
+supplemented skills (no more double counting). A canonical-merged skill can show different art. An EI
+row with no native entity is no longer aggregated at all (the roster is the native squad).
+Otherwise no displayed number moves on the fixture.
+
+**Findings.**
+- The fight-diff metric labelled "Allies Revived (Players)" counts members with `statsAll[0].saved`
+  > 0 — EI's *aftercast-save* count, not revives. Kept as it was (native `aftercast.saved_count`);
+  the metric's meaning needs an owner decision.
+- **The special-buff output half stays on EI by necessity**: per-source special-buff states have no
+  native source (`squad_buffs` carries uptime only; follow-up 12). It reads EI `players[]`,
+  `buffUptimes` and `buffMap`, and is empty on every axilog parse.
+
+**Remaining EI JSON reads** (`details.players` / `targets` / `buffMap` / `skillMap`, outside tests and
+frozen legacy copies), by owner:
+
+| Owner | Reads |
+|---|---|
+| Unit 9 (rollup & web report) | `src/web/share/buildShareReport.ts` (roster presence), `src/shared/shareSummary.ts` (squad/enemy counts), `src/renderer/stats/utils/buildReportMeta.ts` (`players`) |
+| Unit 10 (Discord) | `src/main/discord.ts` (`players`, `targets`, `buffMap` via `applySquadStabilityGeneration`), `src/main/embedMitigation.ts` (`players`) |
+| Step N (the EI shim, pruning and cache plumbing) | `src/main/axilogParser.ts` (`applyEiCompatShims`: `players`, `skillMap`, `buffMap`), `src/main/detailsProcessing.ts` (pruning and summaries: `players`, `targets`), `src/main/skillNameCache.ts` (`skillMap`, `buffMap`), `src/main/index.ts` (`playerCount`), `src/main/access.ts` (recorder lookup), `src/renderer/app/hooks/useDetailsHydration.ts` (cache check on `targets[].buffs`), `src/renderer/app/hooks/useUploadListeners.ts` (`playerCount`), `src/renderer/stats/hooks/useStatsAggregationWorker.ts` (worker pruning), `src/renderer/stats/frameCache/frameKey.ts` (roster gate) |
+| Unit 8 leftovers outside the aggregators | `packages/bridge-metrics/src/computePlayerAggregation.ts` (special-buff output half — no native source, above); `src/shared/commanderMetrics/{index,survival,outcome,matchup,sustainAndEngage}.ts` (the Commander view's per-fight data, `players`/`targets`/`skillMap`; listed under unit 8 in the unit-7 plan, not migrated); `src/renderer/ExpandableLogCard.tsx` (`players`, `targets`, `buffMap`) |
+| No owner in the spec's unit table | `packages/bridge-metrics/src/reviveDerivation.ts` + `src/renderer/stats/computeReviveDetail.ts` (revive derivation: `players`, `skillMap`); `src/renderer/stats/computeIncomingSkillsByPlayer.ts` (`players`, `skillMap`, `buffMap`); `src/renderer/stats/computeControlTimeline.ts` and `computeStabPerformance.ts` (`players`); `computeTagDistanceDeaths.ts` and `computeFightBreakdown.ts` (`players` roster gate, fight-breakdown `targets`); `src/renderer/stats/utils/computePrimaryCommander.ts` (`players`); `src/shared/movementData.ts` (replay cast marks, follow-up 14); `src/shared/squadGuilds.ts` (`players`); `packages/bridge-metrics/src/nativeBoons.ts` (`resolveBoonSourceSkill`'s `skillMap` fallback) and `skillCanonicalId.ts` (`canonicalSkillId` over `skillMap`, used by the EI callers above); `src/renderer/StatsView.tsx` (per-fight drill-downs: `players`, `targets`, `skillMap`, `buffMap`) |
+
 ---
 
 ## 6. Test evidence
@@ -1624,10 +1700,14 @@ Gates:
     in the spec's unit table; migrate with the replay surfaces.
 15. **Regenerate `test-fixtures/native/*.json`** (extends 11) so the frame tests also carry
     `blocks.rotation` and `blocks.squad_buffs`.
-16. **Finish unit 8a** — the rest of `computePlayerAggregation.ts` (fight-level aggregates, the global
+16. **~~Finish unit 8a~~ RESOLVED in unit 8c.** **Finish unit 8a** — the rest of `computePlayerAggregation.ts` (fight-level aggregates, the global
     skill damage maps, mitigation, the roster iteration and identity); see "What remains of unit 8a"
     under §5, Unit 8a. The `test-fixtures/native` regeneration (11/15) should also carry
     `blocks.minions`, `damage_mods.by_entity` and `self_effects`.
-17. **Finish the fight-outcome consolidation** — `computeFightDiffMode.ts` and
+17. **~~Finish the fight-outcome consolidation~~ RESOLVED in unit 8c.** **Finish the fight-outcome consolidation** — `computeFightDiffMode.ts` and
     `computeTimelineAndMapData.ts` still keep private EI `getFightDownsDeaths`/`getFightOutcome`
     copies; point them at the shared native helpers (unit 8b).
+18. **Decide the fight-diff "Allies Revived (Players)" metric** — it counts members with an aftercast
+    save (EI `statsAll[0].saved`, native `aftercast.saved_count`), not revives (unit 8c finding).
+19. **Migrate the remaining EI readers** listed under §5, Unit 8c, owner by owner, before the EI JSON
+    can be dropped.
