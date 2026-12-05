@@ -196,6 +196,11 @@ goes absent whenever that option is off. A fight routinely draws a full CC
 lane and a "CC taken not recorded" marker, which is why the four lanes are
 gated on their own series rather than on a shared flag.
 
+axilog's squad block is not a drop-in for the incoming pair even if it
+gained one: its squad lanes cover every friendly player on the recorder's
+team, while these are summed over squad members only (on the 184-fight
+corpus the two rosters differ in 72 fights).
+
 On the timeline each measure draws outgoing above and incoming below one
 shared zero line, normalized independently. Independent scaling is
 required, not cosmetic: the two asymmetries above make incoming CC read
@@ -1637,7 +1642,7 @@ Expanded view: dense table with modifiers as columns and players as rows.
 
 - EI JSON versions can add/remove fields; missing fields always fall back to `0`.
 - `distToCom` and `stackDist` are not guaranteed to exist in every log; `distanceToTag` may be `0`.
-- Incoming CC/strips use weighted skill mappings; mismatches can occur if EI changes skill ids or hit accounting.
+- Incoming CC/strips come from axilog's per-player `cc_taken`/`strips_taken` lanes (and `received_cc_count`/`boon_strips_taken` totals), not from EI skill mappings. The squad-wide replay lanes are summed over squad members only and go absent when Include Timeline Arrays is off.
 - Stability generation depends on buff metadata presence (`buffMap`) and correct `durationMS`.
 - Damage uses `dpsAll[0].damage` (player total) rather than summing per-target totals, which may differ when targets are filtered or merged.
 - Skill usage totals are raw cast counts unless the per-second view is selected; missing `activeTimes` falls back to log duration for rate calculations.
