@@ -3,59 +3,17 @@ import { computeBoonTimeline } from './computeBoonTimeline';
 import { computeBoonUptimeTimeline } from './computeBoonUptimeTimeline';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName } from './utils/labelUtils';
-import { partitionSquadPlayers } from '../../shared/playerIdentity';
+import { getFightOutcome, getFightSquadCount, getFightFriendlyCount, getFightEnemyCount, hasNativeSquad } from './computePlayerAggregation';
 
-const hasDetailedRoster = (log: any) => {
-    const players = Array.isArray(log?.details?.players) ? log.details.players : [];
-    return players.length > 0;
-};
+/** A log is detailed when it carries a native squad roster (as `incrementalAggregation`'s gate, unit 8b). */
+const hasDetailedRoster = (log: any) => hasNativeSquad(log?.details);
 
-const getFightDownsDeaths = (details: any) => {
-    const players = details?.players || [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
-    let squadDownsDeaths = 0;
-    let enemyDownsDeaths = 0;
-    let squadDeaths = 0;
-    let enemyDeaths = 0;
-
-    squadPlayers.forEach((p: any) => {
-        const defenses = p.defenses?.[0];
-        if (!defenses) return;
-        const downCount = Number(defenses.downCount || 0);
-        const deadCount = Number(defenses.deadCount || 0);
-        squadDownsDeaths += downCount + deadCount;
-        squadDeaths += deadCount;
-    });
-
-    squadPlayers.forEach((p: any) => {
-        if (!p.statsTargets || p.statsTargets.length === 0) return;
-        p.statsTargets.forEach((targetStats: any) => {
-            if (!Array.isArray(targetStats)) return;
-            targetStats.forEach((phaseStats: any) => {
-                if (!phaseStats) return;
-                const downed = Number(phaseStats.downed || 0);
-                const killed = Number(phaseStats.killed || 0);
-                enemyDownsDeaths += downed + killed;
-                enemyDeaths += killed;
-            });
-        });
-    });
-
-    return { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths };
-};
-
-const getFightOutcome = (details: any) => {
-    const { squadDownsDeaths, enemyDownsDeaths } = getFightDownsDeaths(details);
-    if (squadDownsDeaths > 0 || enemyDownsDeaths > 0) {
-        return enemyDownsDeaths > squadDownsDeaths;
-    }
-    if (typeof details?.success === 'boolean') return details.success;
-    return false;
-};
-
+/**
+ * Win/loss for the timeline (unit 8c): the shared native `getFightOutcome` when
+ * the log has a native squad, else `success`, then the dashboard summary.
+ */
 const resolveFightOutcomeForDisplay = (details: any, log: any): boolean | null => {
-    const players = Array.isArray(details?.players) ? details.players : [];
-    if (players.length > 0) return getFightOutcome(details);
+    if (hasNativeSquad(details)) return getFightOutcome(details);
     if (typeof details?.success === 'boolean') return details.success;
     const summary = log?.dashboardSummary;
     if (summary && typeof summary === 'object') {
@@ -115,18 +73,16 @@ export function computeTimelineAndMapData(logs: any[], validLogs: any[], splitPl
     const timelineData = sortedFightLogs
         .map(({ log }) => {
             const details = log?.details;
-            const players = Array.isArray(details?.players) ? details.players : [];
-            const targets = Array.isArray(details?.targets) ? details.targets : [];
             const summary = log?.dashboardSummary && typeof log.dashboardSummary === 'object'
                 ? log.dashboardSummary
                 : null;
-            const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
-            const enemyTargets = targets.filter((t: any) => !t.isFake);
+            const nativeSquadCount = getFightSquadCount(details);
+            const nativeEnemyCount = getFightEnemyCount(details);
             const summarySquadCount = Math.max(0, Number(summary?.squadCount || 0));
             const summaryEnemyCount = Math.max(0, Number(summary?.enemyCount || 0));
-            const squadCount = squadPrimaries.length > 0 ? squadPrimaries.length : summarySquadCount;
-            const enemies = enemyTargets.length > 0 ? enemyTargets.length : summaryEnemyCount;
-            const friendlyCount = players.length > 0 ? squadPrimaries.length + pugPrimaries.length : squadCount;
+            const squadCount = nativeSquadCount > 0 ? nativeSquadCount : summarySquadCount;
+            const enemies = nativeEnemyCount > 0 ? nativeEnemyCount : summaryEnemyCount;
+            const friendlyCount = hasNativeSquad(details) ? nativeSquadCount + getFightFriendlyCount(details) : squadCount;
             return {
                 timestamp: resolveFightTimestamp(details, log),
                 squadCount,

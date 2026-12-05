@@ -2,72 +2,31 @@ import {
     squadEntities, enemyPlayerEntities, getEntityProfession,
     getEntityDamageTotal, getEntityVsTargetSeries,
     getEntityDamageTakenTotal, getEntityBarrierAbsorbed, getEntityBarrierOut, getEntityStrips,
-    resolveDisruptionValue, computeSquadStabilityGenerationNative, computeEntitySquadHealing,
+    resolveDisruptionValue, getEncounterDurationMs, computeSquadStabilityGenerationNative, computeEntitySquadHealing,
     computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeEntityDownContribution,
-    DEFAULT_DISRUPTION_METHOD,
+    DEFAULT_DISRUPTION_METHOD, computeEntityCleansesArcdps, curatedTargetEntities,
 } from '@axiapps/bridge-metrics';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { formatDurationMs } from './utils/dashboardUtils';
-import { getPlayerCleansesArcdps } from '../../shared/dashboardMetrics';
-import { resolveProfessionLabel } from './computePlayerAggregation';
+import { resolveProfessionLabel, getFightDownsDeaths, getFightOutcome, getFightEnemyCount, getFightEnemyClassLabels } from './computePlayerAggregation';
 
-const getFightDownsDeaths = (details: any) => {
-    const players = details?.players || [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
-    let squadDownsDeaths = 0;
-    let enemyDownsDeaths = 0;
-    let squadDeaths = 0;
-    let enemyDeaths = 0;
-
-    squadPlayers.forEach((p: any) => {
-        const defenses = p.defenses?.[0];
-        if (!defenses) return;
-        const downCount = Number(defenses.downCount || 0);
-        const deadCount = Number(defenses.deadCount || 0);
-        squadDownsDeaths += downCount + deadCount;
-        squadDeaths += deadCount;
-    });
-
-    squadPlayers.forEach((p: any) => {
-        if (!p.statsTargets || p.statsTargets.length === 0) return;
-        p.statsTargets.forEach((targetStats: any) => {
-            if (!Array.isArray(targetStats)) return;
-            targetStats.forEach((phaseStats: any) => {
-                if (!phaseStats) return;
-                const downed = Number(phaseStats.downed || 0);
-                const killed = Number(phaseStats.killed || 0);
-                enemyDownsDeaths += downed + killed;
-                enemyDeaths += killed;
-            });
-        });
-    });
-
-    return { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths };
-};
-
-const getFightOutcome = (details: any) => {
-    const { squadDownsDeaths, enemyDownsDeaths } = getFightDownsDeaths(details);
-    if (squadDownsDeaths > 0 || enemyDownsDeaths > 0) {
-        return enemyDownsDeaths > squadDownsDeaths;
-    }
-    if (typeof details?.success === 'boolean') return details.success;
-    return false;
+/** Class label for a curated target: elite spec, else name, else id (EI `profession || name || id`). */
+const classLabelOf = (entity: any): string => {
+    const profession = getEntityProfession(entity);
+    return profession !== 'Unknown' ? profession : String(entity?.name || entity?.id);
 };
 
 export function ingestLogFightDiffMode(log: any, idx: number) {
     const details = log.details;
     if (!details) return null;
-    const players = Array.isArray(details.players) ? details.players : [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
-    const allTargets = Array.isArray(details.targets) ? details.targets : [];
-    // Damage, defense, barrier, strips, stability, healing, CC and down
-    // contribution come from native; `squadPlayers` survives only for
-    // cleanses, `saved` and `boonsAppliedCount`, which unit 8 owns.
+    // Unit 8c: everything here reads native, including the fight outcome
+    // (the shared helper, not a private EI copy), the squad roster and the
+    // per-target focus.
     const members = squadEntities(details?.native);
     const timestamp = resolveFightTimestamp(details, log);
     const mapName = resolveMapName(details, log);
-    const durationMs = Number(details.durationMS || 0);
+    const durationMs = Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
     const { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths } = getFightDownsDeaths(details);
     const targetFocusMap = new Map<string, { label: string; damage: number; hits: number }>();
     const upsertTargetFocus = (label: string, damage: number, hits: number) => {
@@ -77,30 +36,21 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
         targetFocusMap.set(label, existing);
     };
 
-    squadPlayers.forEach((player: any) => {
-        const statsTargets = Array.isArray(player?.statsTargets) ? player.statsTargets : [];
-        statsTargets.forEach((targetStats: any, targetIndex: number) => {
-            const statsEntry = Array.isArray(targetStats) ? targetStats[0] : targetStats;
-            // EI detailed WvW target slices commonly populate totalDmg/connectedDmg
-            // while leaving damage unset.
-            const damage = Number(
-                statsEntry?.damage ??
-                statsEntry?.totalDmg ??
-                statsEntry?.connectedDmg ??
-                0
-            );
-            const hits = Number(
-                statsEntry?.connectedHits ??
-                statsEntry?.connectedDamageCount ??
-                statsEntry?.hits ??
-                0
-            );
+    // Per-target focus: curated `per_target[t]` (EI `statsTargets[t]`):
+    // damage `total` (EI `totalDmg`), hits `detail.connected_hits` (EI
+    // `connectedDamageCount`), labelled by the target entity's class.
+    const curated = curatedTargetEntities(details);
+    const curatedById = new Map(curated.map((entity: any) => [String(entity.id), entity]));
+    members.forEach((member) => {
+        const perTarget = details?.native?.blocks?.damage?.by_entity?.[String(member.id)]?.per_target ?? {};
+        Object.entries<any>(perTarget).forEach(([targetId, row]) => {
+            const target = curatedById.get(targetId);
+            if (!target) return;
+            const damage = Number(row?.total ?? 0);
+            const hits = Number(row?.detail?.connected_hits ?? 0);
             if (damage <= 0 && hits <= 0) return;
-            const target = allTargets[targetIndex];
-            if (target?.isFake) return;
-            const rawLabel = target?.profession || target?.name || target?.id || `Target ${targetIndex + 1}`;
-            const label = resolveProfessionLabel(rawLabel);
-            upsertTargetFocus(label || String(rawLabel), damage, hits);
+            const rawLabel = classLabelOf(target);
+            upsertTargetFocus(resolveProfessionLabel(rawLabel) || String(rawLabel), damage, hits);
         });
     });
 
@@ -121,26 +71,13 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
         });
     }
 
-    // Fallback 2: use target-level total damage taken distributions when player target slices are missing.
+    // Fallback 2: the curated targets' own damage taken.
     if (targetFocusMap.size === 0) {
-        allTargets.forEach((target: any, targetIndex: number) => {
-            if (target?.isFake) return;
-            const damageRows = Array.isArray(target?.totalDamageTaken)
-                ? target.totalDamageTaken
-                : (Array.isArray(target?.totalDamageDist) ? target.totalDamageDist : []);
-            let damage = 0;
-            let hits = 0;
-            damageRows.forEach((entry: any) => {
-                damage += Number(entry?.totalDamage || entry?.damage || 0);
-                hits += Number(entry?.connectedHits || entry?.hits || 0);
-            });
-            if (damage <= 0 && Number(target?.damageTaken || 0) > 0) {
-                damage = Number(target.damageTaken || 0);
-            }
-            if (damage <= 0 && hits <= 0) return;
-            const rawLabel = target?.profession || target?.name || target?.id || `Target ${targetIndex + 1}`;
-            const label = resolveProfessionLabel(rawLabel);
-            upsertTargetFocus(label || String(rawLabel), damage, hits);
+        curated.forEach((target: any) => {
+            const damage = getEntityDamageTakenTotal(details, target.id);
+            if (damage <= 0) return;
+            const rawLabel = classLabelOf(target);
+            upsertTargetFocus(resolveProfessionLabel(rawLabel) || String(rawLabel), damage, 0);
         });
     }
 
@@ -148,12 +85,7 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
     // count-share focus so the comparison remains informative instead of empty.
     if (targetFocusMap.size === 0) {
         const counts = new Map<string, number>();
-        allTargets.forEach((target: any, targetIndex: number) => {
-            if (target?.isFake) return;
-            const rawLabel = target?.profession || target?.name || target?.id || `Target ${targetIndex + 1}`;
-            const label = resolveProfessionLabel(rawLabel) || String(rawLabel);
-            counts.set(label, (counts.get(label) || 0) + 1);
-        });
+        getFightEnemyClassLabels(details).forEach((label) => counts.set(label, (counts.get(label) || 0) + 1));
         counts.forEach((count, label) => {
             if (count > 0) upsertTargetFocus(label, count, 0);
         });
@@ -170,17 +102,21 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
         hits: row.hits,
         share: totalTargetDamage > 0 ? row.damage / totalTargetDamage : 0
     }));
-    const enemyCount = allTargets.filter((target: any) => !target?.isFake).length;
-    const squadCount = squadPlayers.length;
+    const enemyCount = getFightEnemyCount(details);
+    const squadCount = members.length;
     const totalOutgoingDamage = members.reduce((sum, member) => sum + getEntityDamageTotal(details, member.id), 0);
     const totalIncomingDamage = members.reduce((sum, m) => sum + getEntityDamageTakenTotal(details, m.id), 0);
     const incomingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierAbsorbed(details, m.id), 0);
     // EI extBarrierStats.outgoingBarrier: barrier onto every target, = native barrier_out.
     const outgoingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierOut(details, m.id), 0);
-    const squadRevivedPlayers = squadPlayers.reduce((sum: number, player: any) => (
-        Number(player?.statsAll?.[0]?.saved || 0) > 0 ? sum + 1 : sum
+    // NOTE: EI's `statsAll[0].saved` is the aftercast-save count (casts that
+    // skipped their aftercast), not a revive count, despite this metric's
+    // label; native's equal is `rotation.aftercast.saved_count`. Kept as it
+    // was — fixing the metric's meaning is not part of the migration.
+    const squadRevivedPlayers = members.reduce((sum, m) => (
+        Number(details?.native?.blocks?.rotation?.by_entity?.[String(m.id)]?.aftercast?.saved_count ?? 0) > 0 ? sum + 1 : sum
     ), 0);
-    const squadCleanses = squadPlayers.reduce((sum: number, player: any) => sum + Number(getPlayerCleansesArcdps(player) || 0), 0);
+    const squadCleanses = members.reduce((sum, m) => sum + computeEntityCleansesArcdps(details, m.id), 0);
     // Strips use the default method like getPlayerStrips did, but with ms
     // durations (EI fed seconds as ms; only non-default methods differ).
     const squadStrips = members.reduce((sum, m) => {

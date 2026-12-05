@@ -169,3 +169,36 @@ describe('unit 8c sentinels', () => {
         r.playerStats.forEach((s: any) => { expect(s.totalDist).toBe(0); expect(s.distCount).toBe(1); });
     });
 });
+
+import { ingestLogFightDiffMode } from '../../renderer/stats/computeFightDiffMode';
+import { ingestLogFightDiffMode as ingestLogFightDiffModeEi } from '../legacy/computeFightDiffModeEi';
+import { computeTimelineAndMapData } from '../../renderer/stats/computeTimelineAndMapData';
+import { computeTimelineAndMapData as computeTimelineAndMapDataEi } from '../legacy/computeTimelineAndMapDataEi';
+
+describe('unit 8c oracle — fight-outcome copies removed', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const log = { filePath: 'anon.zevtc', status: 'success', details: { ...ei, native } };
+    const eiLog = { ...log, details: ei };
+
+    it('fight diff mode equals EI on every metric, the outcome and the target focus', () => {
+        const next: any = ingestLogFightDiffMode(log, 0);
+        const prev: any = ingestLogFightDiffModeEi(eiLog, 0);
+        expect(next).toEqual(prev);
+        expect(next.targetFocus.length).toBeGreaterThan(5);
+        expect(Object.fromEntries(next.squadMetrics.map((m: any) => [m.metricId, m.value]))).toMatchObject({ squadCount: 37, enemyCount: 32, enemyDeaths: 6 });
+    });
+
+    it('timeline and map data equal EI', () => {
+        const next: any = computeTimelineAndMapData([log], [log]);
+        const prev: any = computeTimelineAndMapDataEi([eiLog], [eiLog]);
+        expect(next.timelineData).toEqual(prev.timelineData);
+        expect(next.timelineData[0]).toMatchObject({ squadCount: 37, enemies: 32 });
+    });
+
+    it('sentinel: an EI-only log is a timeline placeholder (success / summary), not a detailed fight', () => {
+        const { native: _n, ...eiOnly } = log.details;
+        const r: any = computeTimelineAndMapData([{ ...log, details: { ...eiOnly, success: false } }], []);
+        expect(r.timelineData[0]).toMatchObject({ isWin: false, squadCount: 0, enemies: 0 });
+        expect(ingestLogFightDiffMode({ ...log, details: eiOnly }, 0)).toMatchObject({ targetFocus: [] });
+    });
+});
