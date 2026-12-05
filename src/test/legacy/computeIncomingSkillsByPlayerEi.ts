@@ -7,7 +7,7 @@
  */
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
 import { getFocusLog, hasCastsBySkill } from '@axiapps/bridge-metrics/nativeFocus';
-import { canonicalSkillId } from '@axiapps/bridge-metrics';
+import { canonicalSkillId } from './skillCanonicalIdEi';
 import { resolveBuffMetaById } from '../../shared/conditionsMetrics';
 
 /**

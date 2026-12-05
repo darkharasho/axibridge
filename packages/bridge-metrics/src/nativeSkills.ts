@@ -12,7 +12,7 @@
  * say: `aftercast` is always on). Readers return `null` for that, `[]` for
  * "ran, cast nothing".
  */
-import { canonicalSkillId, withVariantLabel } from './skillCanonicalId';
+import { canonicalSkillIdInMap, withVariantLabel } from './skillCanonicalId';
 
 /**
  * Elite Insights' placeholder for a skill it has no art for
@@ -44,7 +44,7 @@ export interface NativeCast { skillId: number; castTimeMs: number; durationMs: n
 
 const catalogOf = (details: any): Record<string, any> | null => details?.native?.catalogs?.skills ?? null;
 
-/** `{ "s<signed>": { name: "Name (Label)" } }` — the shape canonicalSkillId already indexes. */
+/** `{ "s<signed>": { name: "Name (Label)" } }` — the shape canonicalSkillIdInMap indexes. */
 const labelledMapCache = new WeakMap<object, { skillMap: Record<string, { name: string }>; members: Map<number, number[]> }>();
 const labelledOf = (catalog: Record<string, any>) => {
     let cached = labelledMapCache.get(catalog);
@@ -55,10 +55,9 @@ const labelledOf = (catalog: Record<string, any>) => {
         skillMap[`s${toSignedSkillId(Number(key))}`] = { name: withVariantLabel(entry.name, entry.variant_label) };
     }
     const members = new Map<number, number[]>();
-    const holder = { skillMap };
     for (const key of Object.keys(skillMap)) {
         const id = Number(key.slice(1));
-        const canonical = canonicalSkillId(holder, id);
+        const canonical = canonicalSkillIdInMap(skillMap, id);
         (members.get(canonical) ?? members.set(canonical, []).get(canonical)!).push(id);
     }
     members.forEach((ids) => ids.sort((a, b) => a - b));
@@ -70,7 +69,7 @@ const labelledOf = (catalog: Record<string, any>) => {
 export const canonicalNativeSkillId = (details: any, signedId: number): number => {
     const catalog = catalogOf(details);
     if (!catalog) return signedId;
-    return canonicalSkillId({ skillMap: labelledOf(catalog).skillMap }, signedId);
+    return canonicalSkillIdInMap(labelledOf(catalog).skillMap, signedId);
 };
 
 export const getSkillInfo = (details: any, signedId: number): NativeSkillInfo => {

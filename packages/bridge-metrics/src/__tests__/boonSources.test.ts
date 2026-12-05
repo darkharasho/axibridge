@@ -10,6 +10,7 @@ import { parseFile, parseFileEi } from '@axiapps/axilog';
 import { buildBoonTables } from '../boonGeneration';
 import { collectBoonSourceSkills, getEntityBoonSources } from '../nativeBoons';
 import { squadEntities } from '../nativeRoster';
+import { GENERIC_SKILL_ICON } from '../nativeSkills';
 
 const FIXTURE = path.resolve(__dirname, '../../../../test-fixtures/axilog/wvw-small.anon.zevtc');
 const MIGHT = 740;
@@ -53,8 +54,9 @@ describe('boon sources', () => {
             .rows.find((r) => r.account === (a.entity.account || a.entity.character))!;
         expect(row.sources).toEqual({
             skills: [
-                { name: 'Banner of Strength', ms: 600 },
-                { name: 'Signet of Might', ms: 400 },
+                // Synthetic catalog rows with no art: EI's generic placeholder (unit 11c).
+                { name: 'Banner of Strength', icon: GENERIC_SKILL_ICON, ms: 600 },
+                { name: 'Signet of Might', icon: GENERIC_SKILL_ICON, ms: 400 },
             ],
             unnamedMs: 50,
             otherMs: 450,
@@ -83,7 +85,7 @@ describe('boon sources', () => {
         const row = buildBoonTables([{ details: projected }]).boonTables
             .find((t) => t.id === `b${MIGHT}`)!
             .rows.find((r) => r.sources)!;
-        expect(row.sources!.skills).toEqual([{ name: 'Banner of Strength', ms: 10 }]);
+        expect(row.sources!.skills).toEqual([{ name: 'Banner of Strength', icon: GENERIC_SKILL_ICON, ms: 10 }]);
         expect(row.sources!.unnamedMs).toBe(5);
     });
 });

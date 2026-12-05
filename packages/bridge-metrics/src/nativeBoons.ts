@@ -8,6 +8,7 @@
  * `catalogs.buffs` states `kind` and `stacking` outright, which retires both
  * the hardcoded boon-id table and the `classification` string sniffing.
  */
+import { getSkillInfo, GENERIC_SKILL_ICON } from './nativeSkills';
 
 export interface NativeBuffMeta {
     id: number;
@@ -229,31 +230,32 @@ export interface BoonSourceSkillMeta {
 const PLACEHOLDER_SKILL_NAME = /^(Skill )?\d+$/;
 
 /**
- * Display name for a `sources` skill id: the EI-shaped `skillMap` first
- * (it carries axilog's curated variant labels), then `catalogs.skills`.
- * A projection that dropped both can pre-resolve into `boonSourceSkills`.
+ * Display name for a `sources` skill id, from the native skill catalog
+ * (`getSkillInfo`: the variant-labelled name EI's shimmed `skillMap` carried)
+ * and the skill's own art. A projection that dropped `catalogs.skills` can
+ * pre-resolve into `boonSourceSkills` (a stored frame keeps that).
+ *
+ * Unit 11c: no longer reads the EI-shaped `skillMap`; the pre-migration copy
+ * is src/test/legacy/boonSourceSkillEi.ts.
  */
 export const resolveBoonSourceSkill = (details: any, id: number): BoonSourceSkillMeta => {
     const pre = details?.boonSourceSkills?.[String(id)];
     if (pre) return pre;
-    const candidates = [
-        details?.skillMap?.[`s${id}`],
-        details?.skillMap?.[String(id)],
-        nativeOf(details)?.catalogs?.skills?.[String(id)],
-    ];
-    let icon: string | undefined;
-    for (const entry of candidates) {
-        if (!entry) continue;
-        icon = icon || (typeof entry.icon === 'string' && entry.icon ? entry.icon : undefined);
-        const name = typeof entry.name === 'string' ? entry.name.trim() : '';
-        if (name && !PLACEHOLDER_SKILL_NAME.test(name)) return { name, icon };
-    }
-    return { name: null, icon };
+    const catalog = nativeOf(details)?.catalogs?.skills;
+    if (!catalog) return { name: null };
+    const info = getSkillInfo(details, id);
+    if (!info.known) return { name: null };
+    // The skill's own art, else EI's generic placeholder — what the shimmed
+    // `skillMap` carried (it never borrowed a same-name variant's art).
+    const own = catalog[String(id)]?.icon;
+    const icon = typeof own === 'string' && own ? own : GENERIC_SKILL_ICON;
+    const name = info.name.trim();
+    return { name: name && !PLACEHOLDER_SKILL_NAME.test(name) ? name : null, icon };
 };
 
 /**
  * Every skill id any `sources` row references, resolved. Lets a projection
- * that drops `skillMap`/`catalogs.skills` keep the boon split readable.
+ * that drops `catalogs.skills` keep the boon split readable.
  */
 export const collectBoonSourceSkills = (details: any): Record<string, BoonSourceSkillMeta> => {
     const out: Record<string, BoonSourceSkillMeta> = {};

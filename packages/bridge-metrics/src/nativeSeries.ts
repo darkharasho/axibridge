@@ -225,3 +225,29 @@ export const readCcTakenEvents = (native: any, entityId: string): NativeCcTakenE
     out.sort((a, b) => a.timeMs - b.timeMs);
     return out;
 };
+
+/**
+ * An entity's CUMULATIVE outgoing healing per second from the arcdps healing
+ * extension (`blocks.series.by_entity[id].healing_1s`, EI's
+ * `extHealingStats.healing1S[0]`). `null` when not measured: no extension in
+ * the log, an enemy, or the `timeseries` gate off.
+ */
+export const getEntityHealingSeries = (details: any, entityId: number): number[] | null => {
+    const series = details?.native?.blocks?.series?.by_entity?.[String(entityId)]?.healing_1s;
+    if (!series) return null;
+    return decodeSeries(series as NativeSeries);
+};
+
+/**
+ * An entity's health as a STEP function, `[[time_ms, percent], ...]`
+ * (`blocks.series.by_entity[id].health_percents`, EI's `healthPercents`). Not a
+ * fixed-rate series: a value holds until the next pair. `null` when the entity
+ * emitted no health update or the `timeseries` gate was off.
+ */
+export const getEntityHealthPercents = (details: any, entityId: number): Array<[number, number]> | null => {
+    const raw = details?.native?.blocks?.series?.by_entity?.[String(entityId)]?.health_percents;
+    if (!Array.isArray(raw)) return null;
+    return raw
+        .filter((pair: any) => Array.isArray(pair) && pair.length >= 2)
+        .map((pair: any) => [Number(pair[0]), Number(pair[1])] as [number, number]);
+};

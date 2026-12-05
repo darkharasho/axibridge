@@ -12,7 +12,7 @@
  *
  * DO NOT "fix" anything in here. Its value is that it is unchanged.
  */
-import { canonicalSkillId } from '@axiapps/bridge-metrics';
+import { canonicalSkillId } from './skillCanonicalIdEi';
 import type { SkillUsageLogRecord, SkillUsageSummary } from '../../renderer/stats/statsTypes';
 import { resolveFightTimestamp } from '../../renderer/stats/utils/timestampUtils';
 import {

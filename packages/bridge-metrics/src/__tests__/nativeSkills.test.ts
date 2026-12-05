@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import * as path from 'path';
 import { parseFile, parseFileEi } from '@axiapps/axilog';
-import { canonicalSkillId, withVariantLabel } from '../skillCanonicalId';
+import { withVariantLabel } from '../skillCanonicalId';
+import { canonicalSkillId } from '../../../../src/test/legacy/skillCanonicalIdEi';
 import { squadEntities } from '../nativeRoster';
 import {
     GENERIC_SKILL_ICON, toSignedSkillId, getSkillInfo, canonicalNativeSkillId,
