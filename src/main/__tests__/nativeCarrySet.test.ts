@@ -32,6 +32,7 @@ import {
     getEntitySupportTotals,
     getEntityTargetStats,
     getEntityDamageModTotals,
+    getEntitySelfEffectRows,
 } from '@axiapps/bridge-metrics/nativePlayerTotals';
 
 const report = () => ({
@@ -205,10 +206,9 @@ describe('carry-set — unit 6 (defense, support, healing)', () => {
 describe('carry-set — unit 7 (rotation & skills)', () => {
     const base = { axilog: { schema: '1.0' }, entities: [], coverage: {} };
 
-    it('declares the two unit-7 paths and not self_effects', () => {
+    it('declares the two unit-7 paths', () => {
         expect(CARRIED_PATHS).toContain('blocks.rotation');
         expect(CARRIED_PATHS).toContain('blocks.squad_buffs');
-        expect(CARRIED_PATHS).not.toContain('blocks.self_effects');
     });
 
     it('carries a gate-off rotation row as-is (aftercast without casts), not an invented empty list', () => {
@@ -222,10 +222,11 @@ describe('carry-set — unit 7 (rotation & skills)', () => {
 });
 
 describe('carry-set — unit 8a (player aggregation)', () => {
-    it('declares blocks.minions, catalogs.minions and damage_mods.by_entity, and not hit_stats', () => {
+    it('declares blocks.minions, catalogs.minions, damage_mods.by_entity and self_effects, and not hit_stats', () => {
         expect(CARRIED_PATHS).toContain('blocks.minions');
         expect(CARRIED_PATHS).toContain('catalogs.minions');
         expect(CARRIED_PATHS).toContain('blocks.damage_mods.by_entity');
+        expect(CARRIED_PATHS).toContain('blocks.self_effects');
         expect(CARRIED_PATHS).not.toContain('blocks.damage_mods');
         expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
     });
@@ -433,8 +434,10 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
                 expect(getEntityTargetStats(details, e.id)).toEqual(getEntityTargetStats(full, e.id));
                 expect(getEntityAllyRows(details, e.id)).toEqual(getEntityAllyRows(full, e.id));
                 expect(getEntityDamageModTotals(details, e.id)).toEqual(getEntityDamageModTotals(full, e.id));
+                expect(getEntitySelfEffectRows(details, e.id)).toEqual(getEntitySelfEffectRows(full, e.id));
             }
             expect(squad.some((e: any) => Object.keys(getEntityDamageModTotals(details, e.id)?.outgoing ?? {}).length > 0)).toBe(true);
+            expect(squad.some((e: any) => (getEntitySelfEffectRows(details, e.id)?.length ?? 0) > 0)).toBe(true);
             const minionNames = squad.flatMap((e: any) => Object.keys(getEntityMinionDamageTaken(details, e.id) ?? {}));
             expect(minionNames.length).toBeGreaterThan(0);
             expect(minionNames.every((n: string) => n !== 'Unknown')).toBe(true);

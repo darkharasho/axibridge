@@ -11,7 +11,7 @@ import { parseFile, parseFileEi } from '@axiapps/axilog';
 import {
     getEntityDefenseTotals, getEntitySupportTotals, getEntityTargetStats, getEntityMinionDamageTaken,
     computeEntityCleansesArcdps, computeEntityStrips, getEntityVindicatorDodgeCasts, getEntityTargetSkillHits,
-    normalizeMinionName, getEntityOutgoingDamage, getEntityDamageModTotals,
+    normalizeMinionName, getEntityOutgoingDamage, getEntityDamageModTotals, getEntitySelfEffectRows,
 } from '../nativePlayerTotals';
 import { getEntityAllyRows } from '../nativeHealing';
 import { getPlayerCleansesArcdps, getPlayerStrips } from '../dashboardMetrics';
@@ -111,6 +111,24 @@ describe('nativePlayerTotals oracle', () => {
         expect(rows).toBe(728);
         expect(getEntityDamageModTotals(without('damage_mods'), 17)).toBeNull();
         expect(getEntityDamageModTotals(details, 999_999)).toEqual({ outgoing: {}, incoming: {} });
+    });
+
+    it('self effects are the conditions EI never put in squad buffUptimes (absent -> present)', () => {
+        const eiConditionRows = pairs.reduce((s, [p]) => s + (p.buffUptimes ?? [])
+            .filter((b: any) => native.catalogs.buffs[String(b.id)]?.kind === 'condition').length, 0);
+        expect(eiConditionRows).toBe(0);
+        let rows = 0;
+        for (const [, e] of pairs) {
+            for (const r of getEntitySelfEffectRows(details, e.id)!) {
+                rows += 1;
+                const raw = native.blocks.self_effects.by_entity[String(e.id)][String(r.buffId)];
+                expect(r.uptimePct).toBe(raw.uptime_pct);
+                expect(r.avgStacks).toBe(raw.avg_stacks);
+            }
+        }
+        expect(rows).toBeGreaterThan(0);
+        expect(getEntitySelfEffectRows(without('self_effects'), 17)).toBeNull();
+        expect(getEntitySelfEffectRows(details, 999_999)).toEqual([]);
     });
 
     it('carries the per-target Critical Rate denominator EI never did', () => {

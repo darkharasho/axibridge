@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { type DivergenceAllowlist } from '../axilogOracle';
 import { shimmedOracleFixture } from '../shimmedOracle';
-import { computePlayerAggregation } from '@axiapps/bridge-metrics';
+import { computePlayerAggregation, NON_DAMAGING_CONDITIONS, getBuffMeta, normalizeConditionLabel } from '@axiapps/bridge-metrics';
 import { computePlayerAggregation as computePlayerAggregationEi } from '../legacy/computePlayerAggregationEi';
 
 const ALLOWLIST: DivergenceAllowlist = {
@@ -32,18 +32,37 @@ const ALLOWLIST: DivergenceAllowlist = {
             + 'every other offense column (131/131). Numerator = sum of curated crit_count, weight = sum of curated '
             + 'critable_direct_count; asserted exactly.',
     },
+    'incoming.nonDamagingUptime': {
+        reason: 'Native is right (absent -> present). axilog\'s EI output never put a condition in squad players\' '
+            + 'buffUptimes (0 of 1,343 rows), so incoming non-damaging conditions (Weakness, Cripple, Chill, '
+            + 'Immobilize, Vulnerability, ...) had no applicationsFromUptime on any axilog parse, though EI-proper '
+            + 'logs had them. blocks.self_effects carries them; the value is asserted exactly against the EI '
+            + 'formula (avg stacks for intensity, else uptime %, times active time).',
+    },
 };
 
 const STAB_BOUND = 0.886;
 
 const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayersByClass: false };
 
+/**
+ * Incoming conditions minus what self_effects adds: the `applicationsFromUptime`
+ * field, and entries that exist only because of it (no applications, no
+ * damage, no skills — the damage rows unit 5c reads never touched them).
+ */
+const withoutNonDamaging = (conditions: Record<string, any>) => Object.fromEntries(Object.entries(conditions)
+    .map(([name, v]) => [name, Object.fromEntries(Object.entries<any>(v).filter(([f]) => f !== 'applicationsFromUptime'))] as const)
+    .filter(([, v]: any) => v.applications || v.damage || Object.keys(v.skills ?? {}).length));
+const uptimeNames = (conditions: Record<string, any>) =>
+    Object.entries<any>(conditions).filter(([, v]) => v.applicationsFromUptime !== undefined).map(([n]) => n);
+
 /** playerStats keyed, Sets as sorted arrays, with the allowlisted scalars held out. */
 const comparable = (stats: Map<string, any>, drop: string[] = []) => Object.fromEntries([...stats].map(([k, v]) => [k, Object.fromEntries(
     Object.entries(v)
         .filter(([f]) => !['stab', 'dps', ...drop].includes(f))
         .map(([f, x]) => [f, x instanceof Set ? [...x].sort() : x])
-        .map(([f, x]) => [f, f === 'offenseTotals' || f === 'offenseRateWeights' ? { ...(x as any), criticalRate: undefined } : x]),
+        .map(([f, x]) => [f, f === 'offenseTotals' || f === 'offenseRateWeights' ? { ...(x as any), criticalRate: undefined } : x])
+        .map(([f, x]) => [f, f === 'incomingConditions' ? withoutNonDamaging(x as any) : x]),
 )]));
 
 /** `revivesCompleted` is written by the revive derivation (Task 9), not the support row. */
@@ -64,6 +83,13 @@ describe('unit 8a oracle — per-player totals', () => {
 
     it('matches EI on every playerStats field except the allowlisted scalars', () => {
         expect(comparable(next.playerStats)).toEqual(comparable(prev.playerStats));
+    });
+
+    it('leaves everything outside playerStats and incomingCondiTotals as it was', () => {
+        // The unit-7 slices carry their own allowlisted icon differences (unit 7 oracle).
+        const strip = ({ playerStats: _a, incomingCondiTotals: _b, playerSkillBreakdownMap: _c, healingBreakdownMap: _d,
+            specialBuffAgg: _e, specialBuffMeta: _f, ...rest }: any) => rest;
+        expect(strip(next)).toEqual(strip(prev));
     });
 
     it('is not vacuous: the moved totals are populated', () => {
@@ -123,6 +149,39 @@ describe('unit 8a oracle — per-player totals', () => {
             expect([k, all.some((s) => (s.healingTotals[k] ?? 0) > 0)]).toEqual([k, true]);
         }
         expect(all.reduce((n, s) => n + (s.healingTotals.resUtility ?? 0), 0)).toBeGreaterThan(0);
+    });
+
+    it('incoming non-damaging conditions gain uptime seconds from self_effects (allowlisted)', () => {
+        expect(ALLOWLIST['incoming.nonDamagingUptime']).toBeDefined();
+        prev.playerStats.forEach((s) => expect(uptimeNames(s.incomingConditions)).toEqual([]));
+        expect(uptimeNames(prev.incomingCondiTotals)).toEqual([]);
+        const expected = new Map<string, Record<string, number>>();
+        const squadTotals: Record<string, number> = {};
+        for (const p of ei.players.filter((x: any) => !x.notInSquad)) {
+            const e: any = native.entities.find((x: any) => x.instid === p.instanceID);
+            const active = native.blocks.replay.by_entity[String(e.id)].active_ms;
+            const out: Record<string, number> = {};
+            for (const [id, row] of Object.entries<any>(native.blocks.self_effects.by_entity[String(e.id)] ?? {})) {
+                const meta = getBuffMeta({ native }, id)!;
+                const name = normalizeConditionLabel(meta.name);
+                if (meta.kind !== 'condition' || !NON_DAMAGING_CONDITIONS.has(name) || !(row.uptime_pct > 0)) continue;
+                const seconds = ((meta.stacking ? row.avg_stacks : row.uptime_pct / 100) * active) / 1000;
+                out[name] = (out[name] ?? 0) + seconds;
+                squadTotals[name] = (squadTotals[name] ?? 0) + seconds;
+            }
+            expected.set(p.account, out);
+        }
+        let cells = 0;
+        next.playerStats.forEach((s, k) => {
+            const got = Object.fromEntries(Object.entries<any>(s.incomingConditions)
+                .filter(([, v]) => v.applicationsFromUptime !== undefined).map(([n, v]) => [n, v.applicationsFromUptime]));
+            expect(Object.keys(got).sort()).toEqual(Object.keys(expected.get(k)!).sort());
+            for (const [n, v] of Object.entries(expected.get(k)!)) expect(got[n]).toBeCloseTo(v, 6);
+            cells += Object.keys(got).length;
+        });
+        expect(cells).toBeGreaterThan(0);
+        for (const [n, v] of Object.entries(squadTotals)) expect(next.incomingCondiTotals[n].applicationsFromUptime).toBeCloseTo(v, 6);
+        expect(withoutNonDamaging(next.incomingCondiTotals)).toEqual(withoutNonDamaging(prev.incomingCondiTotals));
     });
 
     it('under the duration method, strips are EI x 1000 and nothing else moves (allowlisted)', () => {
@@ -217,6 +276,12 @@ describe('unit 8a sentinels — per-player totals', () => {
             expect(s.damageModTotals).toEqual({});
             expect(s.incomingDamageModTotals).toEqual({});
         });
+    });
+
+    it('no incoming non-damaging condition rows when blocks.self_effects was not computed', () => {
+        const r = run(withoutBlock('self_effects'));
+        r.playerStats.forEach((s) => expect(uptimeNames(s.incomingConditions)).toEqual([]));
+        expect(uptimeNames(r.incomingCondiTotals)).toEqual([]);
     });
 
     it('a squad player with no native entity contributes no native-derived totals', () => {

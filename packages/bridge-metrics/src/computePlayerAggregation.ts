@@ -28,6 +28,7 @@ import {
     getEntityVindicatorDodgeCasts,
     getEntityTargetSkillHits,
     getEntityDamageModTotals,
+    getEntitySelfEffectRows,
 } from './nativePlayerTotals';
 import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
 import { GENERIC_SKILL_ICON, getEntityCasts, getSkillInfo, toSignedSkillId } from './nativeSkills';
@@ -265,13 +266,6 @@ const makeBuffClassifier = (details: any) => {
             }
             if (!meta?.classification) return true;
             return meta.classification === 'Boon';
-        },
-        isCondition: (buffId: number | string, meta?: { classification?: string }) => {
-            if (hasCatalog) {
-                const kind = getBuffMeta(details, buffId)?.kind;
-                if (kind) return kind === 'condition';
-            }
-            return !meta?.classification || meta.classification === 'Condition';
         },
     };
 };
@@ -779,7 +773,14 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     // `joinedIdentityKeys` guards attendance above.
     const revivesCreditedKeys = new Set<string>();
 
-    players.forEach((p, playerIndex) => {
+    // Squad-wide incoming non-damaging condition seconds, summed per log and
+    // folded into the accumulator once after the roster loop. Adding each
+    // player straight into the cross-log total made the result depend on how
+    // fights were grouped (float addition is not associative), so a merged
+    // per-fight frame drifted from the direct aggregation in the last bit.
+    const logIncomingUptimeSeconds = new Map<string, number>();
+
+    players.forEach((p) => {
         if (p.notInSquad) return;
         const identity = getPlayerIdentity(p, splitPlayersByClass);
         const key = identity.key;
@@ -914,6 +915,37 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
 
+        // Incoming non-damaging conditions -- blocks.self_effects (unit 8a).
+        // Same math the EI buffUptimes loop used: `uptime` is avg stacks for
+        // intensity effects and a percent otherwise, scaled by active time.
+        // axilog's EI output never carried condition uptimes on squad players,
+        // so on an axilog parse these rows are new (absent -> present).
+        if (entityId !== null) {
+            getEntitySelfEffectRows(details, entityId)?.forEach((row) => {
+                const meta = getBuffMeta(details, row.buffId);
+                if (meta?.kind !== 'condition') return;
+                const conditionName = normalizeConditionLabel(meta.name);
+                if (!conditionName || !NON_DAMAGING_CONDITIONS.has(conditionName)) return;
+                if (!(row.uptimePct > 0)) return;
+                const uptimeFactor = meta.stacking ? (row.avgStacks ?? 0) : row.uptimePct / 100;
+                const totalMs = uptimeFactor * activeMs;
+                const seconds = Number.isFinite(totalMs) && totalMs > 0 ? totalMs / 1000 : 0;
+                const conditionIcon = getDefaultConditionIcon(conditionName);
+
+                logIncomingUptimeSeconds.set(conditionName, (logIncomingUptimeSeconds.get(conditionName) ?? 0) + seconds);
+
+                const incomingEntry = s.incomingConditions[conditionName] || {
+                    applications: 0,
+                    damage: 0,
+                    skills: {},
+                    icon: conditionIcon
+                };
+                incomingEntry.applicationsFromUptime = (incomingEntry.applicationsFromUptime || 0) + seconds;
+                if (!incomingEntry.icon && conditionIcon) incomingEntry.icon = conditionIcon;
+                s.incomingConditions[conditionName] = incomingEntry;
+            });
+        }
+
         if (Array.isArray(p.buffUptimes) && p.buffUptimes.length > 0) {
             const classifier = makeBuffClassifier(details);
             // OPTIMIZATION: Pre-filter to non-damaging buffs only to skip 30-40 of 50 buffs upfront
@@ -941,35 +973,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                 const hasTotalMs = Number.isFinite(totalMs) && totalMs > 0;
                 const hasUptimeMs = Number.isFinite(uptimeMs) && uptimeMs > 0;
                 if (!hasTotalMs && !hasUptimeMs) return;
-
-                const conditionName = normalizeConditionLabel(meta?.name);
-                if (conditionName && NON_DAMAGING_CONDITIONS.has(conditionName) && classifier.isCondition(buff.id, meta)) {
-                    // buffUptimes on squad players = conditions ON the player = incoming from enemies.
-                    // Outgoing non-damaging conditions are sourced from target.buffs.statesPerSource
-                    // via computeOutgoingConditions() (applicationsFromBuffs / applicationsFromBuffsActive).
-                    const seconds = totalMs / 1000;
-                    const conditionIcon = meta?.icon;
-
-                    const incomingSummary = acc.incomingCondiTotals[conditionName] || {
-                        name: conditionName,
-                        icon: conditionIcon,
-                        applications: 0,
-                        damage: 0
-                    };
-                    incomingSummary.applicationsFromUptime = (incomingSummary.applicationsFromUptime || 0) + seconds;
-                    if (!incomingSummary.icon && conditionIcon) incomingSummary.icon = conditionIcon;
-                    acc.incomingCondiTotals[conditionName] = incomingSummary;
-
-                    const incomingEntry = s.incomingConditions[conditionName] || {
-                        applications: 0,
-                        damage: 0,
-                        skills: {},
-                        icon: conditionIcon
-                    };
-                    incomingEntry.applicationsFromUptime = (incomingEntry.applicationsFromUptime || 0) + seconds;
-                    if (!incomingEntry.icon && conditionIcon) incomingEntry.icon = conditionIcon;
-                    s.incomingConditions[conditionName] = incomingEntry;
-                }
 
                 // Has-guarded: the native write above wins. Kept for the
                 // statesPerSource output half below (unit 8 / finding F3);
@@ -1438,6 +1441,19 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             foldDamageMods(damageMods.outgoing, s.damageModTotals);
             foldDamageMods(damageMods.incoming, s.incomingDamageModTotals);
         }
+    });
+
+    logIncomingUptimeSeconds.forEach((seconds, conditionName) => {
+        const conditionIcon = getDefaultConditionIcon(conditionName);
+        const incomingSummary = acc.incomingCondiTotals[conditionName] || {
+            name: conditionName,
+            icon: conditionIcon,
+            applications: 0,
+            damage: 0
+        };
+        incomingSummary.applicationsFromUptime = (incomingSummary.applicationsFromUptime || 0) + seconds;
+        if (!incomingSummary.icon && conditionIcon) incomingSummary.icon = conditionIcon;
+        acc.incomingCondiTotals[conditionName] = incomingSummary;
     });
 
     targets.forEach((t: any) => {

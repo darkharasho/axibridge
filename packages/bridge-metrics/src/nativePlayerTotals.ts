@@ -305,3 +305,23 @@ export const getEntityDamageModTotals = (
     }
     return { outgoing, incoming };
 };
+
+export interface NativeSelfEffectRow { buffId: number; uptimePct: number; avgStacks?: number }
+
+/**
+ * Conditions and control effects HELD by this squad entity, from
+ * `blocks.self_effects` — the squad-side condition uptimes EI kept in each
+ * player's `buffUptimes`. axilog's EI output never put a condition in
+ * `buffUptimes` (0 of 1,343 squad rows on the fixture), so this is the only
+ * source. `avgStacks` only for intensity effects. `null` when the block is
+ * absent (it rides the `timeseries` gate, and its `coverage` entry settles it).
+ */
+export const getEntitySelfEffectRows = (details: any, entityId: number): NativeSelfEffectRow[] | null => {
+    const row = rowOf(details, 'self_effects', entityId);
+    if (row === undefined) return null;
+    return Object.entries<any>(row ?? {}).map(([buffId, v]) => ({
+        buffId: Number(buffId),
+        uptimePct: num(v?.uptime_pct),
+        ...(typeof v?.avg_stacks === 'number' ? { avgStacks: v.avg_stacks } : {}),
+    }));
+};
