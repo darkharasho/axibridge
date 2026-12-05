@@ -1,5 +1,11 @@
 # Release Notes
 
+Version v3.34.0 — December 5, 2026
+
+## Fixes
+- AxiBridge now remembers duplicate copies of a fight after a restart. If arcdps and axidps both record the same fight, or a squadmate's log of it arrives later, it is still counted once. Entries older than 30 days are dropped.
+- Older `.zevtc` logs from arcdps and axidps still work the same way.
+
 Version v3.33.0 — December 5, 2026
 
 ## Fixes
