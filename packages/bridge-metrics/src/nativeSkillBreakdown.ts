@@ -115,10 +115,19 @@ export const getEntityHealingBreakdown = (details: any, entityId: number): Nativ
         }
         return out;
     };
+    // `runs_extension` is the set of players whose OWN addon reported a heal or
+    // barrier event. The recorder is missing from it when they healed nobody,
+    // yet the addon's registration (`block.extension`) is only in the log
+    // because the recorder's arcdps loaded it, so their numbers are complete.
+    // EI's `runningExtension` seeds the PoV for exactly that reason (axilog
+    // docs/EI-PARITY.md); without it the recorder was marked "partial" in 79
+    // of 184 corpus fights. A block with no registration (empty) seeds nobody.
+    const recorder = nativeOf(details)?.encounter?.recorded_by;
+    const isRecorder = block.extension != null && typeof recorder === 'number' && recorder === entityId;
     return {
         healingSkills: fold(row?.detail?.by_skill),
         barrierSkills: fold(row?.detail?.barrier_by_skill),
-        hasHealAddon: row?.runs_extension === true,
+        hasHealAddon: row?.runs_extension === true || isRecorder,
     };
 };
 
