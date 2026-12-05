@@ -530,3 +530,15 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
 
     return summary;
 };
+
+/**
+ * "Allies Revived": how many times a downed squad member was picked back up by
+ * another player — a hand revive or a revive skill — under the same
+ * attribution the Revives page uses. Self-revives and recoveries nobody can be
+ * credited with are not counted. Follow-up 18: this metric used to read the
+ * aftercast-save count, which is not a revive count at all.
+ */
+export const countAllyRevives = (details: any): number => {
+    const summary = deriveReviveLogSummary(details);
+    return summary.byKind.hand + summary.byKind.utility;
+};

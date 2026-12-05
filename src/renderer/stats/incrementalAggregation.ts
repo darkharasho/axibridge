@@ -665,7 +665,7 @@ const enrichPrecomputedStats = (input: any, logs: any[]) => {
                 { metricId: 'enemyBarrierAbsorb', metricLabel: 'Barrier Generated (All Allies)', higherIsBetter: true, value: Number(fight?.outgoingBarrierAbsorbed || 0) },
                 { metricId: 'barrierOut', metricLabel: 'Barrier Generated (Squad)', higherIsBetter: true, value: Number(fight?.squadBarrierGenerated ?? fight?.outgoingBarrierAbsorbed ?? 0) },
                 { metricId: 'barrierUnused', metricLabel: 'Barrier Unused', higherIsBetter: false, value: Math.max(0, Number(fight?.squadBarrierGenerated ?? fight?.outgoingBarrierAbsorbed ?? 0) - Number(fight?.incomingBarrierAbsorbed || 0)) },
-                { metricId: 'alliesRevived', metricLabel: 'Allies Revived (Players)', higherIsBetter: true, value: Number(fight?.alliesRevived || 0) }
+                { metricId: 'alliesRevived', metricLabel: 'Allies Revived', higherIsBetter: true, value: Number(fight?.alliesRevived || 0) }
             ];
             return {
                 id: String(fight?.id || `fight-${idx + 1}`),
