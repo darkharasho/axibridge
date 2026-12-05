@@ -2055,6 +2055,105 @@ until Step N.
 | Not migrated | the special-buff output half (no native source) |
 | Step N | as above, plus `teamMapFromLog`'s `wvWMapData` and `extractSquadGuilds`' `players[]` fallbacks (details with no native report) |
 
+### Unit 11d — UI drill-downs (2026-12-05)
+
+Both surfaces had their data shaping inline in a React component. Each is now a pure function, and
+the component renders its result:
+- The log card (`ExpandableLogCard.tsx`) uses `buildLogCardData`, in `src/renderer/logCardData.ts`.
+- StatsView's Spike Damage and Incoming Strike drill-down fallbacks use
+  `src/renderer/stats/statsViewDrilldowns.ts`.
+
+The pre-migration inline code is lifted verbatim into `src/test/legacy/logCardDataEi.ts` and
+`statsViewDrilldownsEi.ts`. Oracle: `src/test/__tests__/unit11dUiDrilldowns.oracle.test.ts`. Both
+sides come from `src/test/unit11dDrilldowns.ts`, which the corpus check
+(`scripts/corpus-oracle/checks/unit11d.ts`) shares. Field map: the unit 11 plan (11d).
+
+- **The card** is the in-app twin of the Discord report and now reads the same unit 10 native
+  readers: squad and non-squad entities, the shared head-count helpers, curated enemies, entity team
+  colours, the native stability, distance and revive readers. Top-list ties break on the display
+  name. On the fixture it equals EI everywhere except the two allowlisted entries.
+- **The StatsView fallbacks** run only when a stored result predates a field (buckets, marker
+  indices, skill rows). They were inline EI duplicates of the spike aggregator that had drifted from
+  it. The native fallbacks *are* the aggregator modules (`computeSpikeDamageData`, a solo
+  `ingestLogSpikeDamage`, `ingestLogIncomingStrikeDamage`) plus the entity's replay row. A fallback
+  now shows exactly what the stored field it stands in for would hold.
+
+**Allowlist — seven reviewed entries.**
+- `card.topLists.Stability`: unit 6's 3-dp rounding (native is right).
+- `card.zone`: EI's `fightName` vs the native label. The rendered title is asserted equal.
+- `spike.downContribution`: the EI fallback read down contribution from `targetDamageDist` rows,
+  which carry none in axilog's EI output, so it showed zero (34 of 37 fixture members). Native is
+  right.
+- `spike.peakSkillName`: a tied highest hit.
+- `spike.skillRows`: EI added `totalDamageDist` rows (conditions, procs). The stored rows are strike
+  rows, which the native fallback returns, asserted equal to the aggregator's.
+- `spike.playerKey`: EI keyed `account|profession`; the stored result keys by account.
+- `incoming.rowOrder`: equal-damage row order. The rows match as a set.
+
+**Full corpus (184 fights):**
+
+| Check | Result |
+|---|---|
+| `unit11d.card` (counts, duration, title, totals, classes, team split, revive flag; every top list's values in order and its rows as a set) | 12210/12210 |
+| `unit11d.spike` (fight label and time, member count, per-member down/death markers and offset hints) | 4972/4972 |
+| `unit11d.incoming` (rows per enemy class, as a set) | 2894/2894 |
+| `unit11d.excluded.cardTieOrder` | 348/3312, 183 fights |
+| `unit11d.excluded.cardUnknownTeam` | 278/302, 12 fights |
+| `unit11d.excluded.cardStability` | 43/184, 141 fights |
+| `unit11d.excluded.spikeScope` | 25312/26152, 64 fights |
+| `unit11d.excluded.spikeDown` | 26775/29652, 131 fights |
+| `unit11d.excluded.spikeRows` | 3355/4236, 111 fights |
+| `unit11d.excluded.incomingOrder` | 2628/2894, 87 fights |
+
+Three findings explain the spike exclusions:
+- **`spikeScope` (native is right).** In 640 of 4236 member rows the EI fallback's highest hit came
+  from `totalDamageDist`: every target, NPCs and structures included, because axilog's EI
+  `targetDamageDist` has no per-target max. In 38 rows its series summed every EI target. The
+  aggregator measures against curated enemy players.
+- **`spikeDown`.** The EI fallback's down-contribution view was empty; the peak skill name follows
+  the peak hit.
+- **`cardTieOrder`.** The values match in every fight; only equal values reorder, and most of those
+  are zero-value ties.
+
+**Corpus coverage.**
+- The StatsView fallbacks are rarely reached in the app, because a fresh aggregation stores every
+  field they stand in for. The corpus exercises them by calling the functions directly on every
+  fight.
+- The card's per-team split has an unknown-colour enemy in 151 fights. In 139 of those both sides
+  give the combined summary anyway, so the strict comparison covers the split proper in only 33
+  fights.
+
+**Legacy logs.** A plain `.zevtc` parses to native like an `.axlog`, so both surfaces behave the
+same for it. Only details with no native report, meaning old cache entries, differ: the card then
+shows only the log record's own player count and duration, and the drill-down fallbacks return
+nothing. Every other migrated surface already behaves this way.
+
+**What users will see.**
+- *Log card, Stability list:* values move in the decimals (unit 6).
+- *Log card, every top list:* equal values are ordered by name.
+- *Log card, split-by-team:* an uncoloured enemy team gives the combined summary (12 fights, as in
+  Discord).
+- *Log card, old cache entries:* no stats, only the count and duration.
+- *Log card title:* the date fallback no longer tries to parse `fightName`, which never holds a
+  date.
+- *StatsView fallbacks* (when shown at all), now matching the stored values:
+  - The highest hit and bursts count against enemy players only, not NPCs or structures.
+  - The down-contribution view has values instead of zeros.
+  - Skill rows are strike rows.
+  - The bucket and skill-row fallbacks now find the player under the stored account key. The EI
+    fallback matched `account|profession` and returned nothing for a stored key.
+
+**Final inventory of EI JSON reads after unit 11d.**
+
+| Owner | Reads |
+|---|---|
+| Step N: parser, cache and plumbing | `src/main/axilogParser.ts` (the EI compat shim); `detailsProcessing.ts` (pruning, `boonsAppliedCount`, the dashboard summary from `players`/`targets`/`success`, timestamps); `skillNameCache.ts` (`skillMap`/`buffMap`); `index.ts` (`fightName` for the main-process fight label, `combatReplayMetaData` cache check, `fightName`/`encounterDuration` on import); `access.ts` (`recordedBy`, `players`); `dpsReportCache.ts`; `shareReplayStrip.ts` (prunes `combatReplayData` in a share payload); `useUploadListeners.ts` (`players.length`); `useStatsAggregationWorker.ts` (prunes `players`); `frameCache/frameKey.ts`; `slice/frameLabels.ts` seed (`fightName`, `durationMS`) |
+| Step N: fallbacks for details with no native report | `teamMapFromLog`'s `wvWMapData`; `extractSquadGuilds`' `players[]`; `buildShareReport`'s `players` gate; `timestampUtils`' `timeStart*`/`timeEnd*` after the native start; `dashboardUtils`' `encounterDuration`/`durationMS`/`timeStart*` label fallbacks; `labelUtils.resolveMapName`'s `fightName` after the native zone; the `details.success` fallback after the native outcome in `getFightOutcome`, `computeFightBreakdown`, `computeTagDistanceDeaths`, `incrementalAggregation`, `computeTimelineAndMapData` |
+| Follow-up 22 | Commander `kills` (`commanderMetrics/outcome.ts`, EI `targets[].combatReplayData.dead`) |
+| No native source | the special-buff output half in `computePlayerAggregation` (`players`, `buffMap`, `activeTimes`, `durationMS`) |
+| Leftover in migrated modules (identical values natively; one mechanical cleanup) | The zone/duration label chain, `details.fightName \|\| log.fightName` and `details.durationMS`, in `computeSpikeDamageData`, `computeStripSpikesData`, `computeAllDamageData`, `computeIncomingStrikeDamageData`, `computeBoonTimeline`, `computeBoonUptimeTimeline`, `computeHealEffectivenessData`, `computeEnemyAttention`, `computeRotationTimeline`, `computeCommanderStats`, `computeFightDiffMode`, `computeSkillUsageData` (its `label`), plus the `durationMS` bucket counts in the spike, incoming-strike and all-damage modules. They share the frame-label seed's `fullLabel` chain, so they move together (proposed follow-up 23). |
+| Dead after 11d | The EI player-row helper libraries in bridge-metrics (`dashboardMetrics`' `getPlayer*`/`getTargetStatTotal`/`createDistanceToTagResolver`, `combatMetrics`' EI `compute*` and `applySquadStabilityGeneration`) have no production caller left; `partitionSquadPlayers` only `detailsProcessing` (Step N). Delete at Step N. |
+
 ---
 
 ## 6. Test evidence
@@ -2210,3 +2309,7 @@ Gates:
     `blocks.replay.tracks` (GW2EI's `GetStatus` does; axilog's EI output follows it). Until then the
     Commander view's `kills` reads EI `targets[].combatReplayData.dead` (unit 11c): the native tracks
     miss deaths that never get back up, undercounting kills in 58 of 184 corpus fights.
+23. **Move the zone/duration label chain to native** in the twelve aggregator modules listed under
+    unit 11d (`details.fightName || log.fightName`, `details.durationMS`) together with the
+    frame-label seed's `fullLabel` chain. Values are identical natively; it is the last EI read in
+    the migrated modules.
