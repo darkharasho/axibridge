@@ -83,13 +83,20 @@ const computeIncomingDamage = (squadPlayers: any[], bucketCount: number): number
     return trySource('damageTaken1S') || trySource('powerDamageTaken1S') || new Array<number>(bucketCount).fill(0);
 };
 
-const computeDeaths = (player: any, bucketCount: number): number[] => {
+/**
+ * Deaths per 5 s bucket, from `blocks.replay.by_entity[id].dead` (fight-relative
+ * `[startMs, endMs]`, present even without `--replay`). The EI rotation's skill
+ * -28 is `RangerPetSpawned`, not a death, so it is not read.
+ */
+const computeDeaths = (details: any, entityId: number | undefined, bucketCount: number): number[] => {
     const out = new Array<number>(bucketCount).fill(0);
-    const deathSkill = (Array.isArray(player?.rotation) ? player.rotation : []).find((r: any) => Number(r?.id) === -28);
-    if (!deathSkill || !Array.isArray(deathSkill.skills)) return out;
-    deathSkill.skills.forEach((skill: any) => {
-        const bucketIdx = Math.min(bucketCount - 1, Math.floor(Number(skill?.castTime || 0) / 5000));
-        if (bucketIdx >= 0) out[bucketIdx]++;
+    if (entityId === undefined) return out;
+    const dead = details?.native?.blocks?.replay?.by_entity?.[entityId]?.dead;
+    if (!Array.isArray(dead)) return out;
+    dead.forEach((interval: any) => {
+        const start = Number(Array.isArray(interval) ? interval[0] : NaN);
+        if (!Number.isFinite(start) || start < 0) return;
+        out[Math.min(bucketCount - 1, Math.floor(start / 5000))]++;
     });
     return out;
 };
@@ -177,8 +184,8 @@ export function ingestLogStabPerformance(log: any, acc: StabPerfAccumulator): vo
     if (durationMs <= 0) return;
     const bucketCount = Math.max(1, Math.ceil(durationMs / 5000));
 
-    // Positions come from native; stab stacks, deaths and damage still read the
-    // EI player rows (units 4 and 5). The two are joined by ACCOUNT, which is
+    // Positions, stab stacks and deaths come from native; damage still reads
+    // the EI player rows (units 4 and 5). The two are joined by ACCOUNT, which is
     // the only key both surfaces share.
     const movement = buildNativeMovement(details);
     const scalars = getDistanceScalars(details);
@@ -206,7 +213,7 @@ export function ingestLogStabPerformance(log: any, acc: StabPerfAccumulator): vo
         const cmdDist = resolveCommanderDistance(scalar?.distToCom ?? undefined);
         const fallbackDist = cmdDist !== null ? cmdDist : Number(scalar?.stackDist || 0);
         const stacks = computeStabStacks(details, entityId, bucketCount).map(round1);
-        const deaths = computeDeaths(player, bucketCount);
+        const deaths = computeDeaths(details, entityId, bucketCount);
         const track = entityId === undefined || !movement ? null : movement.tracks.get(entityId) ?? null;
         const distances = computeDistances(track, tagTrack, fallbackDist, bucketCount).map(round0);
         const hasAny = stacks.some((v) => v > 0) || deaths.some((v) => v > 0) || distances.some((v) => v > 0);

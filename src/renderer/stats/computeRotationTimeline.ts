@@ -80,10 +80,12 @@ export function createRotationTimelineAccumulator(): RotationTimelineAccumulator
     return { fights: [], recorded: false };
 }
 
-/** Ids axilog cannot name from any source but that we can label ourselves. */
+/**
+ * Fallback for stored logs whose skill map lacks a name axilog now supplies.
+ * (-28 is `RangerPetSpawned`, which axilog names; it is not a death.)
+ */
 const SPECIAL_SKILL_NAMES: Record<number, string> = {
     23275: 'Dodge',
-    [-28]: 'Death',
 };
 
 /** Shown when no curated name exists. A raw id is never user-facing. */
