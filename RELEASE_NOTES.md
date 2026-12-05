@@ -1,5 +1,15 @@
 # Release Notes
 
+Version v3.32.0 — December 5, 2026
+
+## Faster parsing
+- AxiBridge now asks axilog only for its own output and no longer builds an Elite Insights-style copy of every fight. Parsing took about 40% less time across 184 test fights, and every stat came out the same.
+- Older `.zevtc` logs from arcdps and axidps, `.axlog` files and the fights you already have saved work the same way. Elite Insights JSON you import still works.
+
+## Fixes
+- Commander kills now match Elite Insights. An enemy that died and then left the map, or died just before the log ended, was sometimes not counted as a kill.
+- Deaths followed by the player leaving the map, or by the end of the log, now count. Across 184 test fights, 118 deaths in 54 fights were missing before. Time spent dead no longer counts as active time.
+
 Version v3.31.0 — December 5, 2026
 
 ## Everything reads axilog's output now
