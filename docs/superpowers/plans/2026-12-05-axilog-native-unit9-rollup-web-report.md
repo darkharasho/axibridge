@@ -38,3 +38,12 @@
 3. `buildShareSummary` from native. Oracle: card equal; key set unchanged; budget respected; sentinel: no native → fallbacks.
 4. `buildShareReport`: accept a native squad first, keep recognising legacy EI uploads; oracle that a share of the fixture's details renders the same payload; nothing new published (key sets of `meta` and `stats` unchanged, no path strings).
 5. Corpus check `unit9.ts`, cutover report, viewer, inventory.
+
+---
+
+## Execution notes (2026-12-05)
+
+- All five tasks shipped; no allowlist entries were needed.
+- `rollup.ts`, `reportMetrics.ts` and `reportApp.tsx` confirmed payload-only (no change).
+- The corpus check hands the legacy copies the same app-held details as the native side (the
+  pre-unit-9 code already read native times and guild), as the oracle test does.
