@@ -50,7 +50,13 @@ describe('buildReplayFightPayload — event arrays', () => {
     });
 
     it('detects damage spikes on the 1s series', () => {
-        const payload = buildReplayFightPayload(baseFight(), 0)!;
+        // Native cumulative damage lane (unit 8b): the same values as Alice's
+        // EI damage1S above.
+        const fight = baseFight();
+        fight.details.native.blocks.series = {
+            by_entity: { '1': { damage: { enc: 'raw', len: 11, data: [0, 5_000, 10_000, 15_000, 20_000, 25_000, 75_000, 80_000, 85_000, 90_000, 95_000] } } },
+        };
+        const payload = buildReplayFightPayload(fight, 0)!;
         expect(payload.damageSpikeEvents.length).toBeGreaterThan(0);
         const hit = payload.damageSpikeEvents.find(e => e.memberKey === 'Alice.0001');
         expect(hit).toBeTruthy();

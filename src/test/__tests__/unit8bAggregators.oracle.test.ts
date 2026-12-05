@@ -5,6 +5,16 @@
  */
 import { describe, expect, it } from 'vitest';
 import { shimmedOracleFixture } from '../shimmedOracle';
+import { type DivergenceAllowlist } from '../axilogOracle';
+
+const ALLOWLIST: DivergenceAllowlist = {
+    'replay.spikeOrder': {
+        reason: 'Neither side is wrong. Damage spikes in the same second were listed in roster order, which '
+            + 'is EI players[] order on one side and native entity order on the other; native now breaks the '
+            + 'tie on member key, as target-focus samples already did. Compared as sets ordered by (time, key); '
+            + 'the time order itself is asserted.',
+    },
+};
 import {
     computePlayerAggregation,
     getFightDownsDeaths,
@@ -22,7 +32,13 @@ import {
     getFightDownsDeaths as getFightDownsDeathsEi,
     getFightOutcome as getFightOutcomeEi,
 } from '../legacy/computePlayerAggregationEi';
-import { IncrementalAggregator } from '../../renderer/stats/incrementalAggregation';
+import { IncrementalAggregator, buildReplayFightPayload } from '../../renderer/stats/incrementalAggregation';
+import {
+    processIncomingDamagePerSecondEi,
+    processSquadCompEi,
+    computeSquadDpsSamplesEi,
+    computeDamageSpikeEventsEi,
+} from '../legacy/incrementalAggregationEi';
 import { ingestLogCommanderStats } from '../../renderer/stats/computeCommanderStats';
 import { ingestLogCommanderStats as ingestLogCommanderStatsEi } from '../legacy/computeCommanderStatsEi';
 
@@ -193,5 +209,55 @@ describe('unit 8b sentinels — commander stats', () => {
         });
         expect(ei.players.some((p: any) => p.hasCommanderTag)).toBe(true);
         expect(commanderRow({ ...ei, native: { ...native, entities } })).toBeUndefined();
+    });
+});
+
+describe('unit 8b oracle — incremental aggregation slices', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const log = { filePath: 'anon.zevtc', status: 'success', details: { ...ei, native } };
+    const agg = new IncrementalAggregator({ omitReplay: true } as any);
+    agg.ingestLog(log);
+    const frame: any = agg.exportFrameState();
+
+    it('incoming damage per second equals EI (damageTaken1S scaled to defenses damageTaken)', () => {
+        const prev = processIncomingDamagePerSecondEi({ ...log, details: ei }, 0);
+        expect(frame.incomingDamageEntries[0]).toEqual(prev);
+        expect(prev.total).toBeGreaterThan(0);
+        expect(prev.perSecond.length).toBeGreaterThan(40);
+    });
+
+    it('squad composition equals EI (party = subgroup, class = elite spec)', () => {
+        const prev = processSquadCompEi({ ...log, details: ei }, 0);
+        expect(frame.squadCompEntries[0]).toEqual(prev);
+        const classes = prev.result.parties.flatMap((party: any) => Object.keys(party.classCounts));
+        expect(classes).toContain('Amalgam');
+        expect(classes).not.toContain('Engineer');
+    });
+
+    it('replay DPS samples and damage spikes equal EI damage1S', () => {
+        const payload: any = buildReplayFightPayload(log, 0);
+        expect(payload.dpsSamples).toEqual(computeSquadDpsSamplesEi(ei));
+        expect(ALLOWLIST['replay.spikeOrder']).toBeDefined();
+        const byTimeKey = (rows: any[]) => [...rows].sort((a, b) => a.timeMs - b.timeMs || a.memberKey.localeCompare(b.memberKey));
+        expect(payload.damageSpikeEvents).toEqual(byTimeKey(computeDamageSpikeEventsEi(ei)));
+        expect(payload.damageSpikeEvents.length).toBeGreaterThan(3);
+        expect(payload.dpsSamples.length).toBeGreaterThan(40);
+    });
+});
+
+describe('unit 8b sentinels — incremental aggregation slices', () => {
+    const { ei, native } = shimmedOracleFixture();
+
+    it('no series block: no incoming-damage curve and no DPS samples, though EI damageTaken1S/damage1S are still there', () => {
+        const { series: _s, ...blocks } = native.blocks;
+        const details = { ...ei, native: { ...native, blocks } };
+        const agg = new IncrementalAggregator({ omitReplay: true } as any);
+        agg.ingestLog({ filePath: 'anon.zevtc', status: 'success', details });
+        const entry = (agg.exportFrameState() as any).incomingDamageEntries[0];
+        expect(entry.perSecond).toEqual([]);
+        expect(entry.total).toBeGreaterThan(0);
+        const payload: any = buildReplayFightPayload({ filePath: 'anon.zevtc', details }, 0);
+        expect(payload.dpsSamples).toEqual([]);
+        expect(payload.damageSpikeEvents).toEqual([]);
     });
 });
