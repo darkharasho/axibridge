@@ -2265,6 +2265,20 @@ projected. Its tests of the EI document's content (player rows, maps, the per-ta
 backfill) were removed: AxiBridge no longer reads that document, and axilog's tests cover its
 writer. `stepNPlumbing.test.ts` takes its EI side from `parseFileEi` directly.
 
+### Follow-up 20 — Discord "Distance to Tag" leaves the commander out (2026-12-05)
+
+Owner decision: the commander is left out of the Distance to Tag board. Their distance to their own
+tag is always about zero, so the row only pushed a real squad member off the list. The old filter
+tested `isCommander`, which no roster row carries, so it never excluded anyone. The filter now
+tests `hasEntityCommanderTag` on the player's native entity, the same commander test the rest of
+the app uses.
+
+The native board is therefore EI's rows minus the commanders, by design. The corpus check
+`unit10.excluded.tagCommander` lists how often that differs from EI (5 of 368 boards, in 5 of 184
+corpus fights; every strict unit 10 check still matches on all 184) and is allowlisted with this
+note; `unit10Discord.oracle.test.ts` asserts the native board equals EI's rows with the commanders
+removed.
+
 ## 6. Test evidence
 
 `src/main/__tests__/axilogParser.test.ts` — **36 tests**:
@@ -2408,8 +2422,8 @@ Gates:
     save (EI `statsAll[0].saved`, native `aftercast.saved_count`), not revives (unit 8c finding).
 19. **Migrate the remaining EI readers** listed under §5, Unit 8c, owner by owner, before the EI JSON
     can be dropped.
-20. **Decide the Discord "Distance to Tag" commander filter** — it tests `isCommander`, which no
-    roster row carries, so the commander was never excluded (unit 10 finding).
+20. ~~**Decide the Discord "Distance to Tag" commander filter**~~ Done: the commander is left out
+    (owner decision; see "Follow-up 20").
 21. **Ask axilog for each entity's team id**, not only its colour. An enemy team the WvW team table
     cannot colour reads `unknown`, the same as no team, so the Discord split-by-team embed falls
     back to the combined summary where EI showed an "Unknown team" (12 of 184 corpus fights; unit

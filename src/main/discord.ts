@@ -11,7 +11,7 @@ import {
 import { deriveReviveLogSummary, reviveeEntityKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
 import { hasNativeSquad, getFightSquadMembers, getFightFriendlyMembers } from '@axiapps/bridge-metrics/computePlayerAggregation';
 import { curatedTargetEntities } from '@axiapps/bridge-metrics/nativeDamage';
-import { getEntityProfession, squadEntities, friendlyPlayerEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityProfession, squadEntities, friendlyPlayerEntities, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { getEncounterDurationMs, getEncounterStartMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 import { buildNativeDistanceLookup } from '@axiapps/bridge-metrics/nativePositioning';
 import {
@@ -1341,11 +1341,11 @@ export class DiscordNotifier {
                                 item.fmtVal,
                                 item.title === 'Distance to Tag'
                                     ? {
-                                        // Unchanged from the EI embed: no roster row has ever
-                                        // carried `isCommander` (EI's flag is `hasCommanderTag`),
-                                        // so this has never excluded the commander. Kept as-is
-                                        // to keep the embed identical; see the unit 10 report.
-                                        filterFn: (p: any) => !p?.isCommander,
+                                        // The commander is the tag, so their distance is ~0 and
+                                        // they would top their own board. Left out, as the app's
+                                        // Closest to Tag board does (follow-up 20; the EI embed
+                                        // tested a flag no row carried and never excluded them).
+                                        filterFn: (p: any) => !hasEntityCommanderTag(p?.entity),
                                         allowZero: true
                                     }
                                     : undefined

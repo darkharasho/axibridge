@@ -13,6 +13,7 @@ import { type DivergenceAllowlist } from '../axilogOracle';
 import { shimmedOracleFixture } from '../shimmedOracle';
 import { DiscordNotifier } from '../../main/discord';
 import { DiscordNotifier as DiscordNotifierEi } from '../legacy/discordEi';
+import { hasEntityCommanderTag, squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
 
 export const ALLOWLIST: DivergenceAllowlist = {
     'embed.stability': {
@@ -21,6 +22,12 @@ export const ALLOWLIST: DivergenceAllowlist = {
             + 'the fixture. The Stability board shows whole numbers, so 3 of its 10 values move by 1 and two '
             + 'players whose EI values tied (504) are now ordered by their real values. Asserted: same players, '
             + 'each value within 1 of EI.',
+    },
+    'embed.tagCommander': {
+        reason: 'Owner decision (follow-up 20): the Distance to Tag board leaves the commander out, as the '
+            + 'app\'s Closest to Tag board does. The EI embed tested an `isCommander` flag no row carried, so it '
+            + 'always listed the commander (distance ~0) first. Asserted: native\'s rows are EI\'s rows without '
+            + 'the commander, in the same order.',
     },
     'embed.tieOrder': {
         reason: 'Neither side is wrong. Top-list ties were listed in EI players[] order (arcdps agent order), which '
@@ -67,10 +74,11 @@ describe('unit 10 oracle — Discord embed', () => {
         const next = await postedEmbeds(DiscordNotifier, { ...ei, native }, c);
         const prev = await postedEmbeds(DiscordNotifierEi, ei, c);
         expect(next.length).toBeGreaterThan(0);
-        // Everything except the Stability board is byte-identical.
+        // Everything except the Stability and Distance to Tag boards is byte-identical.
+        const OWN_CHECKS = new Set(['Stability:', 'Distance to Tag:']);
         const withoutStability = (body: string) => JSON.stringify({
             ...JSON.parse(body),
-            embeds: JSON.parse(body).embeds.map((e: any) => ({ ...e, fields: e.fields.filter((f: any) => f.name !== 'Stability:') })),
+            embeds: JSON.parse(body).embeds.map((e: any) => ({ ...e, fields: e.fields.filter((f: any) => !OWN_CHECKS.has(f.name)) })),
         });
         expect(next.map(withoutStability)).toEqual(prev.map(withoutStability));
         // The Stability board: same players, every value within 1 of EI (allowlisted).
@@ -88,6 +96,26 @@ describe('unit 10 oracle — Discord embed', () => {
         // A bridged board can shed rows to fit the relay budget; both sides shed alike.
         expect(a.size).toBeGreaterThanOrEqual(9);
         for (const [name, v] of b) expect(Math.abs(v - a.get(name)!)).toBeLessThanOrEqual(1);
+
+        // Distance to Tag: EI's rows without the commander, in the same order (allowlisted).
+        expect(ALLOWLIST['embed.tagCommander']).toBeDefined();
+        const commanders = new Set(squadEntities(native).filter(hasEntityCommanderTag).map((e: any) => e.character));
+        expect(commanders.size).toBeGreaterThan(0);
+        const tagRows = (body: string) => {
+            const field = JSON.parse(body).embeds.flatMap((e: any) => e.fields).find((f: any) => f.name === 'Distance to Tag:');
+            return String(field?.value ?? '').split('\n').map((l) => l.match(/Anon\d+/)?.[0]).filter(Boolean) as string[];
+        };
+        const eiTag = tagRows(prev[0]);
+        const nativeTag = tagRows(next[0]);
+        // Some layouts leave the board out entirely; then both sides do.
+        expect(nativeTag.length === 0).toBe(eiTag.length === 0);
+        if (eiTag.length > 0) {
+            expect(eiTag.some((n) => commanders.has(n))).toBe(true);
+            expect(nativeTag.some((n) => commanders.has(n))).toBe(false);
+            const eiWithout = eiTag.filter((n) => !commanders.has(n));
+            // Native fills the freed slot with the next player, so compare EI's shorter list as a prefix.
+            expect(nativeTag.slice(0, eiWithout.length)).toEqual(eiWithout);
+        }
     });
 
     it('uses the elite spec for class tokens (the profession trap)', async () => {

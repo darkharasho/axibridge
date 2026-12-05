@@ -96,7 +96,7 @@ const fieldRows = (next: any[], prev: any[], keep: (name: string) => boolean, pr
 /** Strict: tie order and the tied cut-off row are the reviewed difference (see `unit10.excluded.tieOrder`). */
 const strictValue = (name: string, value: string) => (TOP_LISTS.has(name) ? tieInsensitive(value) : value);
 /** Boards routed to their own excluded twins. */
-const EXCLUDED = new Set(['Stability:', 'Damage Mitigation:']);
+const EXCLUDED = new Set(['Stability:', 'Damage Mitigation:', 'Distance to Tag:']);
 
 /** True when some curated enemy's team colour is `unknown` (an id the team table cannot colour, or no team). */
 const unresolvedEnemyTeam = (ctx: FightContext) =>
@@ -126,6 +126,7 @@ const rowsFor = memo(async (ctx) => {
         tieOrder: fieldRows(next, prev, (n) => TOP_LISTS.has(n) && !EXCLUDED.has(n), 'ties'),
         stability: fieldRows(next, prev, (n) => n === 'Stability:', 'stability'),
         mitigation: fieldRows(next, prev, (n) => n === 'Damage Mitigation:', 'mitigation', strictValue),
+        tagCommander: fieldRows(next, prev, (n) => n === 'Distance to Tag:', 'tag', strictValue),
     };
 });
 
@@ -139,7 +140,7 @@ export const unit10Checks: Check[] = [
     {
         name: 'unit10.fields',
         unit: '10',
-        description: 'every embed field except Stability and Damage Mitigation; summaries byte for byte, top lists without tie order (redacted)',
+        description: 'every embed field except Stability, Damage Mitigation and Distance to Tag; summaries byte for byte, top lists without tie order (redacted)',
         run: async (ctx) => (await rowsFor(ctx)).fields,
     },
     {
@@ -168,6 +169,13 @@ export const unit10Checks: Check[] = [
         description: 'the per-team split in fights where an enemy team has no colour',
         note: 'Native gives each entity a team colour; an enemy team id the WvW team table cannot colour reads "unknown", exactly like arcdps team 0 (no team), so native cannot tell an unresolved team from no team and shows the combined Enemy Summary (the existing untagged-enemy rule). EI split those enemies into an "Unknown team" by raw id.',
         run: async (ctx) => (await rowsFor(ctx)).unknownTeam,
+    },
+    {
+        name: 'unit10.excluded.tagCommander',
+        unit: '10',
+        description: 'the Distance to Tag board (without tie order)',
+        note: 'Owner decision (follow-up 20): the commander is left out, as the app\'s Closest to Tag board does. The EI embed tested an `isCommander` flag no row carried, so it always listed the commander (distance ~0) at the top.',
+        run: async (ctx) => (await rowsFor(ctx)).tagCommander,
     },
     {
         name: 'unit10.excluded.stability',
