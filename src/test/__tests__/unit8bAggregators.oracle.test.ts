@@ -1,0 +1,138 @@
+/**
+ * Unit 8b oracle. Fight-level results, commander stats and the incremental
+ * aggregator's own reads, native vs the frozen pre-migration copies over
+ * SHIMMED EI, on the committed fixture parsed both ways at one axilog version.
+ */
+import { describe, expect, it } from 'vitest';
+import { shimmedOracleFixture } from '../shimmedOracle';
+import {
+    computePlayerAggregation,
+    getFightDownsDeaths,
+    getFightOutcome,
+    getFightSquadCount,
+    getFightFriendlyCount,
+    getFightEnemyCount,
+    getFightEnemyClassLabels,
+    hasNativeSquad,
+    partitionSquadPlayers,
+    resolveProfessionLabel,
+} from '@axiapps/bridge-metrics';
+import {
+    computePlayerAggregation as computePlayerAggregationEi,
+    getFightDownsDeaths as getFightDownsDeathsEi,
+    getFightOutcome as getFightOutcomeEi,
+} from '../legacy/computePlayerAggregationEi';
+import { IncrementalAggregator } from '../../renderer/stats/incrementalAggregation';
+import { ingestLogCommanderStats } from '../../renderer/stats/computeCommanderStats';
+
+const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayersByClass: false };
+const FIGHT_FIELDS = ['wins', 'losses', 'totalSquadSizeAccum', 'totalEnemiesAccum', 'totalSquadDeaths', 'totalSquadKills',
+    'totalEnemyDeaths', 'totalEnemyKills', 'totalSquadDowns', 'totalEnemyDowns', 'enemyProfessionCounts'] as const;
+
+describe('unit 8b oracle — fight-level results', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const details = { ...ei, native };
+
+    it('downs and deaths equal EI on both sides (13 / 15 / 0 / 6)', () => {
+        expect(getFightDownsDeaths(details)).toEqual(getFightDownsDeathsEi(ei));
+        expect(getFightDownsDeaths(details)).toEqual({ squadDownsDeaths: 13, enemyDownsDeaths: 15, squadDeaths: 0, enemyDeaths: 6 });
+        expect(getFightOutcome(details)).toBe(getFightOutcomeEi(ei));
+    });
+
+    it('squad, friendly and enemy counts equal EI', () => {
+        const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(ei.players);
+        expect(getFightSquadCount(details)).toBe(squadPrimaries.length);
+        expect(getFightSquadCount(details)).toBe(37);
+        expect(getFightFriendlyCount(details)).toBe(pugPrimaries.length);
+        expect(getFightEnemyCount(details)).toBe(ei.targets.filter((t: any) => !t.isFake).length);
+        expect(getFightEnemyCount(details)).toBe(32);
+    });
+
+    it('enemy class labels equal EI targets[].profession as a multiset (elite spec, not base profession)', () => {
+        const eiLabels = ei.targets.filter((t: any) => !t.isFake).map((t: any) => resolveProfessionLabel(t.profession || t.name || t.id));
+        expect([...getFightEnemyClassLabels(details)].sort()).toEqual([...eiLabels].sort());
+        expect(getFightEnemyClassLabels(details)).toContain('Harbinger');
+        expect(getFightEnemyClassLabels(details)).not.toContain('Necromancer');
+    });
+
+    it('the aggregator\'s fight-level fields equal the frozen EI copy', () => {
+        const next: any = computePlayerAggregation({ validLogs: [{ details }], ...opts });
+        const prev: any = computePlayerAggregationEi({ validLogs: [{ details: ei }], ...opts });
+        for (const f of FIGHT_FIELDS) expect([f, next[f]]).toEqual([f, prev[f]]);
+    });
+});
+
+describe('unit 8b oracle — the copies now call the shared helpers', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const log = { filePath: 'anon.zevtc', status: 'success', details: { ...ei, native } };
+
+    it('the incremental timeline entry and enemy classes match the EI values', () => {
+        const agg = new IncrementalAggregator({} as any);
+        agg.ingestLog(log);
+        const frame: any = agg.exportFrameState();
+        const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(ei.players);
+        expect(frame.timelineEntries[0]).toMatchObject({
+            squadCount: squadPrimaries.length,
+            friendlyCount: squadPrimaries.length + pugPrimaries.length,
+            enemies: ei.targets.filter((t: any) => !t.isFake).length,
+            isWin: getFightOutcomeEi(ei),
+        });
+        const eiCounts: Record<string, number> = {};
+        for (const t of ei.targets.filter((x: any) => !x.isFake)) {
+            const name = resolveProfessionLabel(t.profession && t.profession !== 'Unknown' ? t.profession : (t.name || t.id));
+            eiCounts[name] = (eiCounts[name] || 0) + 1;
+        }
+        expect(frame.enemyNameCounts).toEqual(eiCounts);
+    });
+
+    it('commander stats take kills, downs and the outcome from the shared helper', () => {
+        const commanders = new Map<string, any>();
+        ingestLogCommanderStats(log, 0, commanders);
+        const row = [...commanders.values()][0];
+        const { enemyDeaths, enemyDownsDeaths } = getFightDownsDeathsEi(ei);
+        expect([row.totalKills, row.totalDowns, row.wins]).toEqual([enemyDeaths, enemyDownsDeaths - enemyDeaths, getFightOutcomeEi(ei) ? 1 : 0]);
+    });
+
+    it('an EI-only log (no native) reaches the timeline from details.success, not from EI players', () => {
+        const { native: _n, ...eiOnly } = log.details;
+        const agg = new IncrementalAggregator({} as any);
+        agg.ingestLog({ ...log, details: { ...eiOnly, success: false } });
+        expect((agg.exportFrameState() as any).timelineEntries[0].isWin).toBe(false);
+    });
+});
+
+describe('unit 8b sentinels — fight-level results', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const withoutBlock = (block: string) => {
+        const { [block]: _omitted, ...blocks } = native.blocks;
+        return { ...ei, native: { ...native, blocks } };
+    };
+
+    it('no squad downs or deaths when blocks.defenses is absent, though EI defenses[0] still has them', () => {
+        const r = getFightDownsDeaths(withoutBlock('defenses'));
+        expect([r.squadDownsDeaths, r.squadDeaths]).toEqual([0, 0]);
+        expect(r.enemyDownsDeaths).toBe(15);
+    });
+
+    it('a WvW log with no enemy players has no enemies, no enemy downs and no classes', () => {
+        const noEnemies = { ...ei, native: { ...native, entities: native.entities.filter((e: any) => e.role !== 'enemy_player') } };
+        expect(getFightEnemyCount(noEnemies)).toBe(0);
+        expect(getFightEnemyClassLabels(noEnemies)).toEqual([]);
+        expect(getFightDownsDeaths(noEnemies).enemyDownsDeaths).toBe(0);
+    });
+
+    it('without native data the outcome falls back to details.success and the roster gate is closed', () => {
+        const { native: _n, ...eiOnly } = details();
+        expect(hasNativeSquad(eiOnly)).toBe(false);
+        expect(getFightOutcome({ ...eiOnly, success: true })).toBe(true);
+        expect(getFightOutcome({ ...eiOnly, success: false })).toBe(false);
+        expect(getFightSquadCount(eiOnly)).toBe(0);
+    });
+
+    it('a squad entity with no measurable activity does not count toward squad size', () => {
+        const idle = { id: 9999, instid: 9999, account: 'Idle.0000', character: 'Idle', role: 'squad', elite_spec: 'Firebrand', combat_participant: true };
+        expect(getFightSquadCount({ ...ei, native: { ...native, entities: [...native.entities, idle] } })).toBe(37);
+    });
+
+    function details() { return { ...ei, native }; }
+});

@@ -12,7 +12,8 @@
  *   `withBreakdownNative` does. Entities already in `details.native` are kept
  *   and joined by `instid`, else by account;
  * - every EI target index `t` becomes an `enemy_player` entity `900 + t` (900
- *   is the id unit-4/7 stubs already use for "the enemy");
+ *   is the id unit-4/7 stubs already use for "the enemy"; `elite_spec` from the
+ *   target's `profession`; an `isFake` target becomes an `npc`);
  * - `activeTimes[0]` -> `replay.by_entity[id].active_ms`; `durationMS` ->
  *   `encounter.duration_ms`;
  * - `defenses[0]` -> `blocks.defenses` (+ `damage.taken`);
@@ -114,7 +115,11 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
         Array.isArray(d.targets) ? d.targets.length : 0);
     for (let t = 0; t < maxTargets; t++) {
         if (!entities.some((e) => e.id === 900 + t)) {
-            entities.push({ id: 900 + t, role: 'enemy_player', profession: d.targets?.[t]?.profession });
+            const target = d.targets?.[t];
+            // EI target `profession` is the elite spec; a fake target is an NPC, not a curated enemy.
+            entities.push(target?.isFake
+                ? { id: 900 + t, role: 'npc', name: target?.name, combat_participant: true }
+                : { id: 900 + t, role: 'enemy_player', elite_spec: target?.profession, name: target?.name, combat_participant: true });
         }
     }
 

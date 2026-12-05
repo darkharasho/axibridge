@@ -11,8 +11,9 @@ import { buildRollupData } from '../rollup';
 import { withPlayerStatsNative } from '../../../../src/test/nativePlayerStubs';
 
 const FIXTURES = path.resolve(__dirname, '../../../../test-fixtures/boon-trimmed');
+// EI-shaped fixtures, restated as the native rows the aggregator reads.
 const loadLog = (name: string) => ({
-    details: JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8'))
+    details: withPlayerStatsNative(JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8')))
 });
 
 describe('computePlayerAggregation', () => {

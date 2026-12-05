@@ -11,12 +11,12 @@ import { PlayerSkillDamageEntry, PlayerHealingSkillEntry } from './aggregationTy
 import { PROFESSION_COLORS } from './professionUtils';
 import { resolveFightTimestamp } from './timestampUtils';
 import { PlayerRoleClassification } from './roles';
-import { normalizeAccountName, partitionSquadPlayers } from './playerIdentity';
-import { getEntityProfession, squadEntities } from './nativeRoster';
+import { normalizeAccountName } from './playerIdentity';
+import { getEntityProfession, getEntityAccountKey, squadEntities, friendlyPlayerEntities } from './nativeRoster';
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
 import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
 import { getEncounterDurationMs } from './nativeEncounter';
-import { getEntityDamageTakenTotal } from './nativeDamage';
+import { getEntityDamageTakenTotal, curatedTargetEntities } from './nativeDamage';
 import {
     getEntityDefenseTotals,
     getEntitySupportTotals,
@@ -133,37 +133,33 @@ export type SpecialBuffAggEntry = {
     durationMs: number;
 };
 
+/**
+ * Squad and enemy downs/deaths for one fight, from native (unit 8b): squad
+ * from `blocks.defenses` (`downs_taken`, `deaths`) over the squad entities,
+ * enemy from curated `per_target.detail` (`downed`, `killed`) — the same
+ * numbers EI's `defenses[0]` and `statsTargets` carried (13/15/0/6 on the
+ * fixture). This is the ONE implementation: `computeCommanderStats` and
+ * `incrementalAggregation` call it rather than keeping copies. A log without
+ * native data answers zeros, and `getFightOutcome` then falls back to
+ * `details.success`.
+ */
 export const getFightDownsDeaths = (details: any) => {
-    const players = details?.players || [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
     let squadDownsDeaths = 0;
     let enemyDownsDeaths = 0;
     let squadDeaths = 0;
     let enemyDeaths = 0;
-
-    squadPlayers.forEach((p: any) => {
-        const defenses = p.defenses?.[0];
-        if (!defenses) return;
-        const downCount = Number(defenses.downCount || 0);
-        const deadCount = Number(defenses.deadCount || 0);
-        squadDownsDeaths += downCount + deadCount;
-        squadDeaths += deadCount;
-    });
-
-    squadPlayers.forEach((p: any) => {
-        if (!p.statsTargets || p.statsTargets.length === 0) return;
-        p.statsTargets.forEach((targetStats: any) => {
-            if (!Array.isArray(targetStats)) return;
-            targetStats.forEach((phaseStats: any) => {
-                if (!phaseStats) return;
-                const downed = Number(phaseStats.downed || 0);
-                const killed = Number(phaseStats.killed || 0);
-                enemyDownsDeaths += downed + killed;
-                enemyDeaths += killed;
-            });
-        });
-    });
-
+    for (const entity of squadEntities(details?.native ?? {})) {
+        const defense = getEntityDefenseTotals(details, entity.id);
+        if (defense) {
+            squadDownsDeaths += defense.downCount + defense.deadCount;
+            squadDeaths += defense.deadCount;
+        }
+        const targets = getEntityTargetStats(details, entity.id);
+        if (targets) {
+            enemyDownsDeaths += targets.totals.downed + targets.totals.killed;
+            enemyDeaths += targets.totals.killed;
+        }
+    }
     return { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths };
 };
 
@@ -175,6 +171,71 @@ export const getFightOutcome = (details: any) => {
     if (typeof details?.success === 'boolean') return details.success;
     return false;
 };
+
+/** True when the log carries a native squad roster (the old `players.length > 0` gate). */
+export const hasNativeSquad = (details: any): boolean => squadEntities(details?.native ?? {}).length > 0;
+
+/**
+ * EI's `isCombatInactiveEntry`, natively: every damage, defenses, support, cc
+ * and healing number is zero and the entity generated no boon. `combat_participant`
+ * cannot answer this — it is always true for squad members.
+ */
+const isEntityCombatInactive = (details: any, entityId: number): boolean => {
+    const blocks = details?.native?.blocks ?? {};
+    const anyNonZero = (value: any): boolean => {
+        if (value == null) return false;
+        if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
+        if (Array.isArray(value)) return value.some(anyNonZero);
+        if (typeof value === 'object') return Object.values(value).some(anyNonZero);
+        return false;
+    };
+    const key = String(entityId);
+    const damage = blocks.damage?.by_entity?.[key];
+    if (damage && (Number(damage.total) || Number(damage.taken))) return false;
+    for (const block of ['defenses', 'support', 'cc']) {
+        if (anyNonZero(blocks[block]?.by_entity?.[key])) return false;
+    }
+    const healing = blocks.healing?.by_entity?.[key];
+    if (healing && (Number(healing.outgoing_total) || Number(healing.barrier_out))) return false;
+    for (const row of Object.values<any>(blocks.boons?.by_entity?.[key] ?? {})) {
+        if (anyNonZero(row?.generation)) return false;
+    }
+    return true;
+};
+
+/**
+ * Distinct squad members who fought — native counterpart of
+ * `partitionSquadPlayers(players).squadPrimaries.length`. Native already folds
+ * relogs into one entity; entities are still keyed by account so two rows for
+ * one person count once.
+ */
+export const getFightSquadCount = (details: any): number => {
+    const keys = new Set<string>();
+    for (const entity of squadEntities(details?.native ?? {})) {
+        if (isEntityCombatInactive(details, entity.id)) continue;
+        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
+    }
+    return keys.size;
+};
+
+/** Distinct non-squad players on the squad's team (EI's `pugPrimaries`). */
+export const getFightFriendlyCount = (details: any): number => {
+    const keys = new Set<string>();
+    for (const entity of friendlyPlayerEntities(details?.native ?? {})) {
+        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
+    }
+    return keys.size;
+};
+
+/** EI's `targets.filter(!isFake).length`: the curated enemy roster. */
+export const getFightEnemyCount = (details: any): number => curatedTargetEntities(details).length;
+
+/** Enemy class label per curated target — EI's `targets[]` profession, i.e. native `elite_spec`. */
+export const getFightEnemyClassLabels = (details: any): string[] =>
+    curatedTargetEntities(details).map((entity: any) => {
+        const profession = getEntityProfession(entity);
+        return resolveProfessionLabel(profession !== 'Unknown' ? profession : (entity?.name || entity?.id));
+    });
 
 const knownProfessionNames = new Set(Object.keys(PROFESSION_COLORS));
 const knownProfessionList = Object.keys(PROFESSION_COLORS)
@@ -643,7 +704,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             registerSpecialSourceIdentity(candidate, identity);
         });
     });
-    const targets = details.targets || [];
 
     // Basic Setup (Commander Tag, Distance Util)
     const replayMeta = (details as any).combatReplayMetaData || {};
@@ -727,8 +787,8 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     // Distinct people, not entries: relogs/build-swaps/subgroup moves emit a
     // new players[] entry for the same person and must not inflate the
     // average squad size (see partitionSquadPlayers doc comment).
-    acc.totalSquadSizeAccum += partitionSquadPlayers(players).squadPrimaries.length;
-    acc.totalEnemiesAccum += targets.filter((t: any) => !t.isFake).length;
+    acc.totalSquadSizeAccum += getFightSquadCount(details);
+    acc.totalEnemiesAccum += getFightEnemyCount(details);
 
     // Unit 8a: per-player totals read native. Stability generation is the
     // unit-6 native twin, keyed by entity id; EI players are no longer mutated.
@@ -1456,10 +1516,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         acc.incomingCondiTotals[conditionName] = incomingSummary;
     });
 
-    targets.forEach((t: any) => {
-        if (t?.isFake) return;
-        const name = resolveProfessionLabel(t?.profession || t?.name || t?.id);
-        if (!name) return;
+    getFightEnemyClassLabels(details).forEach((name) => {
         acc.enemyProfessionCounts[name] = (acc.enemyProfessionCounts[name] || 0) + 1;
     });
 

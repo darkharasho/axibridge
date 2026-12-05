@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 describe('computeStatsAggregation (enemy composition)', () => {
     it('builds enemyClassData from non-fake targets, not off-squad players', () => {
         const log = {
             status: 'success',
             filePath: 'enemy-comp-test',
-            details: {
+            details: withPlayerStatsNative({
                 players: [
                     { account: 'squad.one', profession: 'Guardian', notInSquad: false },
                     { account: 'ally.one', profession: 'Firebrand', notInSquad: true },
@@ -23,7 +24,7 @@ describe('computeStatsAggregation (enemy composition)', () => {
                 skillMap: {},
                 buffMap: {},
                 durationMS: 1000
-            }
+            })
         };
 
         const { stats } = computeStatsAggregation({ logs: [log as any] });

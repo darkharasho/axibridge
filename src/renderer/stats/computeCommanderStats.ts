@@ -2,7 +2,7 @@ import { normalizeConditionLabel, resolveBuffMetaById } from '../../shared/condi
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { formatDurationMs } from './utils/dashboardUtils';
-import { resolveProfessionLabel } from './computePlayerAggregation';
+import { resolveProfessionLabel, getFightDownsDeaths, getFightOutcome } from './computePlayerAggregation';
 import { partitionSquadPlayers } from '../../shared/playerIdentity';
 import { buildNativeMovement } from '../../shared/movementData';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
@@ -31,46 +31,6 @@ const makeIsBoon = (details: any) => {
 };
 
 type IsBoon = ReturnType<typeof makeIsBoon>;
-
-const getFightDownsDeaths = (details: any) => {
-    const players = details?.players || [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
-    let squadDownsDeaths = 0;
-    let enemyDownsDeaths = 0;
-    let squadDeaths = 0;
-    let enemyDeaths = 0;
-    squadPlayers.forEach((p: any) => {
-        const defenses = p.defenses?.[0];
-        if (!defenses) return;
-        const downCount = Number(defenses.downCount || 0);
-        const deadCount = Number(defenses.deadCount || 0);
-        squadDownsDeaths += downCount + deadCount;
-        squadDeaths += deadCount;
-    });
-    squadPlayers.forEach((p: any) => {
-        if (!p.statsTargets || p.statsTargets.length === 0) return;
-        p.statsTargets.forEach((targetStats: any) => {
-            if (!Array.isArray(targetStats)) return;
-            targetStats.forEach((phaseStats: any) => {
-                if (!phaseStats) return;
-                const downed = Number(phaseStats.downed || 0);
-                const killed = Number(phaseStats.killed || 0);
-                enemyDownsDeaths += downed + killed;
-                enemyDeaths += killed;
-            });
-        });
-    });
-    return { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths };
-};
-
-const getFightOutcome = (details: any) => {
-    const { squadDownsDeaths, enemyDownsDeaths } = getFightDownsDeaths(details);
-    if (squadDownsDeaths > 0 || enemyDownsDeaths > 0) {
-        return enemyDownsDeaths > squadDownsDeaths;
-    }
-    if (typeof details?.success === 'boolean') return details.success;
-    return false;
-};
 
 const parseCommanderBoonUptime = (player: any, buffMap: Record<string, any>, isBoon: IsBoon) => {
     const uptimes = Array.isArray(player?.buffUptimes) ? player.buffUptimes : [];
