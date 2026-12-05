@@ -1,0 +1,20 @@
+/**
+ * The check registry. One entry per named comparison; the runner iterates
+ * this array and knows nothing else about what is compared.
+ *
+ * Adding a migration unit's checks: write `checks/<unit>.ts` exporting a
+ * `Check[]` (see ../types.ts; rows carry anonymous keys only) and spread it
+ * in below. Nothing else changes.
+ */
+import type { Check } from '../types';
+import { rosterEncounterChecks } from './rosterEncounter';
+import { damageChecks } from './damage';
+import { boonsConditionsChecks } from './boonsConditions';
+import { defenseSupportChecks } from './defenseSupport';
+
+export const CHECKS: Check[] = [
+    ...rosterEncounterChecks,
+    ...damageChecks,
+    ...boonsConditionsChecks,
+    ...defenseSupportChecks,
+];
