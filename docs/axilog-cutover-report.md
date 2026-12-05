@@ -1286,6 +1286,16 @@ empty to empty over them. `mergeSkillUsage.test.ts`, `aggregatorFrames.test.ts` 
 fixtures are untouched (follow-up 11). `specialBuffOutputAgg` is empty on every axilog parse (F3), and
 the oracle asserts that emptiness on both sides rather than pretending to cover it.
 
+**Correction (found by the unit 11 full-corpus run).** The heal-addon flag missed the recorder.
+`runs_extension` lists the players whose own addon reported an event, so a recorder who healed nobody
+is missing from it. EI's `runningExtension` adds the recorder, because the addon's registration is in
+the log only when the recorder's arcdps loaded it (axilog `docs/EI-PARITY.md`). The Healing sections
+therefore marked the recorder's numbers "partial" in 79 of 184 fights. `getEntityHealingBreakdown` now
+also flags the recorder, but only when the healing block carries the addon registration
+(`blocks.healing.extension`). In 8 fights the block has no registration and no rows, and nobody is
+flagged there, as in EI. `unit7.breakdown.healing` went from 19571/19650 (79 fights) to 19650/19650.
+A sentinel covers each of those cases.
+
 
 ### Unit 8a — player aggregation, per-player totals migrated (2026-12-04)
 
@@ -1780,6 +1790,83 @@ Nothing else in the file reads EI fields.
 | Step N | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts`, `src/main/access.ts`, `useDetailsHydration.ts`, `useUploadListeners.ts`, `useStatsAggregationWorker.ts`, `frameCache/frameKey.ts` |
 | Unit 8 leftovers outside the aggregators | the special-buff output half (no native source); `src/shared/commanderMetrics/*`; `src/renderer/ExpandableLogCard.tsx` |
 | No owner | `reviveDerivation.ts` + `computeReviveDetail.ts`; `computeIncomingSkillsByPlayer.ts`; `computeControlTimeline.ts`; `computeStabPerformance.ts`; `computeTagDistanceDeaths.ts`; `computeFightBreakdown.ts`; `movementData.ts`; `squadGuilds.ts`; `wvwTeams.teamMapFromLog`'s `wvWMapData` fallback; the `skillMap` fallbacks in `nativeBoons`/`skillCanonicalId`; `StatsView.tsx` drill-downs |
+
+
+### Unit 11a — revives (2026-12-05)
+
+Unit 11 migrates the readers no unit owned. Split: **11a** revives; **11b** the fight-level renderer
+stats (`computeIncomingSkillsByPlayer`, `computeControlTimeline`, `computeStabPerformance`,
+`computeTagDistanceDeaths`, `computeFightBreakdown`); **11c** the shared helpers
+(`commanderMetrics/*`, `movementData`, `squadGuilds`, `teamMapFromLog`'s fallback, the `skillMap`
+fallbacks); **11d** the `StatsView.tsx` drill-downs and `ExpandableLogCard.tsx`. Plan:
+`docs/superpowers/plans/2026-12-05-axilog-native-unit11-unowned-readers.md`.
+
+The revive derivation (`packages/bridge-metrics/src/reviveDerivation.ts`) and the Revives section
+accumulator (`src/renderer/stats/computeReviveDetail.ts`) read the native report. The callers key
+natively: player aggregation passes its entity identity as `playerKey`, and the Discord Revives
+board uses `reviveeEntityKey`. Frozen EI copies: `src/test/legacy/reviveDerivationEi.ts` and
+`computeReviveDetailEi.ts`; the legacy aggregation and Discord copies now call the frozen derivation.
+Oracle: `src/test/__tests__/unit11aRevives.oracle.test.ts`. Corpus checks:
+`scripts/corpus-oracle/checks/unit11a.ts`.
+
+| EI read | Native source |
+|---|---|
+| roster: `players[]` minus `notInSquad` | `squadEntities(native)` |
+| `combatReplayData.{down,dead}` | `blocks.replay.by_entity[id].{down,dead}` (the interval half, on every parse) |
+| `rotation[].skills[].{castTime,duration}` | `blocks.rotation` casts (`getEntityCasts`), grouped by skill in first-cast order as EI's rotation was |
+| `skillMap` names (name-matched utilities) and icons | `catalogs.skills` (`getSkillInfo`), for ids the catalog knows |
+| `instanceID`/account join for axilog's `revives` channels | entity `instid`, then account |
+| `activeTimes[0]`, else `durationMS` (rate denominator) | `getEntityActiveMs`, else `encounter.duration_ms` |
+| key `account|profession` | `reviveeEntityKey`: account, else character, then the elite spec |
+
+`ReviveLogSummary.iolRevives` gained `entityId`, the revived entity whose later downs the IoL
+outcome reads. `playerIndex` now indexes the native squad, not EI `players[]`; nothing displays it.
+
+**Measured.** The fixture: the summary, every per-player row and the finalized section equal EI,
+in exact order (the anonymized names follow EI order). Full corpus, 184 fights:
+
+| Check | Result |
+|---|---|
+| `unit11a.summary` | 1840/1840 |
+| `unit11a.players` | 30020/30020 |
+| `unit11a.utilities` | 0/0 |
+| `unit11a.detail` (order-insensitive) | 47516/47516 |
+| `unit11a.excluded.detailOrder` | 553/736, 183 fights (all `players.order`) |
+
+The downstream readers stay at 100%: `unit8a.scalars` (which includes `revives`) and
+`unit10.fields` (which includes the Revives board).
+
+**Corpus coverage is thin, and that matters.** All 184 fights have revive data. But no rotation in
+the corpus casts a resurrect skill: no hand-resurrect casts and no utility casts, on either side. No
+fight has a usable axilog `revives` list. So every corpus recovery is "unattributed" on both sides.
+The corpus therefore checks the roster, the downs, the recoveries, active time and the section's
+bookkeeping, but not attribution. The fixture checks hand attribution, from axilog's `revives`
+channels. Utility and self attribution are covered only by the restated unit tests.
+
+**Tie order (neither wrong).** The section sorted players by total revives, utilities by revives and
+casters by revives then casts. It left ties, and the top caster among equals, in roster order: EI's
+arcdps agent order, which native does not carry. Native breaks those ties on the player key and the
+skill id. On the corpus only player order differs (183 fights; most rows tie at 0 revives). The
+values all match.
+
+**What users will see.**
+- In the Revives section, players with equal totals (often 0) are listed by name instead of agent
+  order. Ties between utilities and casters are ordered the same way.
+- Details with no native report (an old cache entry) show the Revives section as "no data" instead of
+  EI-derived counts. That is already true for every other native stat.
+- The Healing sections no longer mark the recorder "partial" when the recorder healed nobody (the
+  unit 7 correction above).
+
+**Remaining EI JSON reads** (updated):
+
+| Owner | Reads |
+|---|---|
+| Units 9, 10 and 11a | none in their files, except `discord.ts`'s `teamMapFromLog` fallback (11c) |
+| 11b | `computeIncomingSkillsByPlayer.ts`, `computeControlTimeline.ts`, `computeStabPerformance.ts`, `computeTagDistanceDeaths.ts`, `computeFightBreakdown.ts` |
+| 11c | `src/shared/commanderMetrics/*`; `movementData.ts`; `squadGuilds.ts`; `wvwTeams.teamMapFromLog`'s `wvWMapData` fallback; the `skillMap` fallbacks in `nativeBoons`/`skillCanonicalId` |
+| 11d | `StatsView.tsx` drill-downs; `ExpandableLogCard.tsx` (its Revives column already reads the native derivation, keyed from its EI rows) |
+| Not migrated | the special-buff output half (no native source) |
+| Step N | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts`, `src/main/access.ts`, `useDetailsHydration.ts`, `useUploadListeners.ts`, `useStatsAggregationWorker.ts`, `frameCache/frameKey.ts` |
 
 ---
 
