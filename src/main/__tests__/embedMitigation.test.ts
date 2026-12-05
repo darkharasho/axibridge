@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildFightMitigationByAccount } from '../embedMitigation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 // Minimal synthetic EI JSON with hand-computable mitigation.
 // Enemy skill 100: totalDamage 3000 over 3 connected hits → avg 1000;
@@ -11,8 +12,12 @@ import { buildFightMitigationByAccount } from '../embedMitigation';
 //                   = 1 × 500 + 2 × 1000 = 2500.
 // Player "Bob.5678" has an entry for skill 999 with zero connected enemy hits →
 //   excluded → Bob has zero total → omitted from the map.
-const syntheticDetails = {
+// Since unit 8c the aggregator reads native rows; the EI shape is restated
+// through withPlayerStatsNative (targets -> enemy entities, totalDamageTaken
+// -> by_skill_taken), keeping the hand-derived expectations.
+const syntheticDetails = withPlayerStatsNative({
     targets: [{
+        profession: 'Necromancer', isFake: false,
         totalDamageDist: [[
             { id: 100, totalDamage: 3000, connectedHits: 3, min: 500 },
             { id: 999, totalDamage: 0, connectedHits: 0, min: 0 },
@@ -32,7 +37,7 @@ const syntheticDetails = {
             ]],
         },
     ],
-};
+});
 
 describe('buildFightMitigationByAccount', () => {
     it('computes the hand-derived total for a synthetic fight', () => {
@@ -54,7 +59,7 @@ describe('buildFightMitigationByAccount', () => {
         const raw = JSON.parse(readFileSync(
             path.resolve(__dirname, '../../../test-fixtures/dmg-mit/20260205-190624.json'), 'utf8'));
         // Fixture files may be the EI JSON itself or a wrapper with .details — handle both.
-        const details = raw.details ?? raw;
+        const details = withPlayerStatsNative(raw.details ?? raw);
         const map = buildFightMitigationByAccount(details);
         expect(map.size).toBeGreaterThan(0);
         for (const v of map.values()) {
