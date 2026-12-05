@@ -1,3 +1,6 @@
+import {
+    squadEntities, getEntityProfession, getEntityStrips, getEntityStripDownContribution,
+} from '@axiapps/bridge-metrics';
 import { buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { applyLabel, type FrameFightLabels } from './slice/frameLabels';
@@ -140,26 +143,31 @@ export function ingestLogStripSpikes(log: any, acc: StripSpikesAccumulator, opti
     let maxStripTime = 0;
     let maxStripDownContrib = 0;
 
-    const players = Array.isArray(details.players) ? details.players : [];
-    players.forEach((player: any) => {
-        if (player?.notInSquad) return;
-        const account = String(player?.account || player?.name || 'Unknown');
-        const characterName = String(player?.character_name || player?.display_name || player?.name || '');
-        const profession = String(player?.profession || 'Unknown');
-        const key = splitPlayersByClass && profession !== 'Unknown' ? `${account}::${profession}` : account;
+    // Strips come from blocks.support (ms), the down-contribution share from
+    // blocks.contribution. EI reported both durations in seconds; stripTime keeps
+    // displaying seconds. An absent support block is "not measured": the fight
+    // still counts toward ordinals but contributes no player values.
+    const support = details?.native?.blocks?.support;
+    if (support?.by_entity) {
+        squadEntities(details.native).forEach((entity) => {
+            const account = String(entity?.account || entity?.character || 'Unknown');
+            const characterName = String(entity?.character || '');
+            const profession = String(getEntityProfession(entity) || 'Unknown');
+            const key = splitPlayersByClass && profession !== 'Unknown' ? `${account}::${profession}` : account;
 
-        const support = Array.isArray(player?.support) ? player.support[0] : player?.support;
-        const strips = Number(support?.boonStrips || 0);
-        const stripTime = Number(support?.boonStripsTime || 0);
-        const stripDownContrib = Number(support?.boonStripDownContribution || 0);
+            const out = getEntityStrips(details, entity.id);
+            const down = getEntityStripDownContribution(details, entity.id);
+            const strips = out?.count ?? 0;
+            const stripTime = (out?.durationMs ?? 0) / 1000;
+            const stripDownContrib = down?.count ?? 0;
 
-        values[key] = { strips, stripTime, stripDownContrib };
-        seeds[key] = { account, characterName, profession };
-
-        if (strips > maxStrips) maxStrips = strips;
-        if (stripTime > maxStripTime) maxStripTime = stripTime;
-        if (stripDownContrib > maxStripDownContrib) maxStripDownContrib = stripDownContrib;
-    });
+            values[key] = { strips, stripTime, stripDownContrib };
+            seeds[key] = { account, characterName, profession };
+            if (strips > maxStrips) maxStrips = strips;
+            if (stripTime > maxStripTime) maxStripTime = stripTime;
+            if (stripDownContrib > maxStripDownContrib) maxStripDownContrib = stripDownContrib;
+        });
+    }
 
     const fight: StripFight = {
         id: fightId,

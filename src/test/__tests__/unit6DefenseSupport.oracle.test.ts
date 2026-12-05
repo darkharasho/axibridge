@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { oracleFixture, expectEqualOrAllowlisted, type DivergenceAllowlist } from '../axilogOracle';
 import { ingestLogHealEffectiveness } from '../../renderer/stats/computeHealEffectivenessData';
 import { ingestLogHealEffectivenessEi } from '../legacy/computeHealEffectivenessDataEi';
+import { computeStripSpikesData } from '../../renderer/stats/computeStripSpikesData';
+import { computeStripSpikesDataEi } from '../legacy/computeStripSpikesDataEi';
 
 const VARIANT_LABELLED = new Set(['Harrier\'s Toss', 'Path to Victory']);
 
@@ -76,5 +78,47 @@ describe('unit 6 sentinels — heal effectiveness', () => {
         }, 0)!;
         expect(fight.incomingDamage).toBe(0);
         expect(fight.healingSkills).toEqual([]);
+    });
+});
+
+describe('unit 6 oracle — strip spikes', () => {
+    const { ei, native } = oracleFixture();
+
+    it.each([false, true])('matches EI exactly (splitPlayersByClass=%s)', (split) => {
+        const next = computeStripSpikesData([{ filePath: 'f', details: { ...ei, native } }], split);
+        // Same details on both sides: fight label and timestamp come from code
+        // this unit does not touch (and which already reads native), so only
+        // the per-player strip values are under test.
+        const prev = computeStripSpikesDataEi([{ filePath: 'f', details: { ...ei, native } }], split);
+        expect(next).toEqual(prev);
+        expect(next.players).toHaveLength(37);
+    });
+
+    it('pins the top strip-downer', () => {
+        const next = computeStripSpikesData([{ filePath: 'f', details: { ...ei, native } }]);
+        const e3 = native.entities.find((e: any) => e.id === 3)!;
+        expect(next.fights[0].values[e3.account]).toEqual({ strips: 75, stripTime: 2151338.49, stripDownContrib: 9 });
+        expect(next.players.reduce((s, p) => s + p.totalStrips, 0)).toBe(437);
+        expect(next.players.reduce((s, p) => s + p.totalStripDownContrib, 0)).toBe(40);
+    });
+});
+
+describe('unit 6 sentinels — strip spikes', () => {
+    const { native } = oracleFixture();
+
+    it('emits no player values for a fight whose support block was never computed', () => {
+        const { support: _omitted, ...blocks } = native.blocks;
+        const n = { ...native, blocks, coverage: { ...native.coverage, support: 'not_computed' as const } };
+        const out = computeStripSpikesData([{ filePath: 'f', details: { native: n } }]);
+        expect(out.fights).toHaveLength(1);
+        expect(out.fights[0].values).toEqual({});
+        expect(out.players).toEqual([]);
+    });
+
+    it('reads strip down-contribution as 0 when only contribution is absent', () => {
+        const { contribution: _omitted, ...blocks } = native.blocks;
+        const out = computeStripSpikesData([{ filePath: 'f', details: { native: { ...native, blocks } } }]);
+        expect(out.players.reduce((s, p) => s + p.totalStrips, 0)).toBe(437);
+        expect(out.players.every((p) => p.totalStripDownContrib === 0)).toBe(true);
     });
 });
