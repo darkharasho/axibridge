@@ -142,6 +142,13 @@ describe('nativeBoons', () => {
         expect(getEntityActiveMs(details, 999999, 1234)).toBe(1234);
     });
 
+    it('keeps a recorded zero active time instead of falling back', () => {
+        // A member who was never active: EI kept activeTimes 0, so no
+        // special-buff or generation time may be credited to them.
+        const zero = { native: { blocks: { replay: { by_entity: { 5: { active_ms: 0 } } } } } };
+        expect(getEntityActiveMs(zero, 5, 1234)).toBe(0);
+    });
+
     it('returns empty for a missing native container rather than throwing', () => {
         expect(getEntityBuffStates({} as any, 1, 740)).toEqual([]);
         expect(listBoonIds({} as any)).toEqual([]);
