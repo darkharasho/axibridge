@@ -17,6 +17,7 @@ import { oracleFixture, expectEqualOrAllowlisted, type DivergenceAllowlist } fro
 import { computeAllDamageData } from '../../renderer/stats/computeAllDamageData';
 import { computeSpikeDamageData } from '../../renderer/stats/computeSpikeDamageData';
 import { computeIncomingStrikeDamageData } from '../../renderer/stats/computeIncomingStrikeDamageData';
+import { getEntitySkillRows } from '@axiapps/bridge-metrics';
 
 const CONDITIONS = ['Bleeding', 'Burning', 'Confusion', 'Torment', 'Poison'];
 
@@ -29,6 +30,7 @@ describe('damage oracle — EI shapes vs native blocks', () => {
 
     const data = computeAllDamageData([log]);
     const squad = native.entities.filter((e: any) => e.role === 'squad');
+    const eiPlayer = (account: string) => ei.players.find((p: any) => p.account === account && !p.notInSquad);
 
     it('totals the same squad damage as EI', () => {
         const eiTotal = ei.players
@@ -66,14 +68,84 @@ describe('damage oracle — EI shapes vs native blocks', () => {
         expect(withOutcomes.length).toBeGreaterThan(0);
     });
 
-    it('decodes each member series to that member reported total', () => {
-        // Cumulative RLE: the per-second buckets must sum back to the block
-        // total. A short run padded with zeros instead of the last value would
-        // pass every shape check and fail exactly here.
+    it('decodes each member series to EI targetDamage1S, enemy players only', () => {
+        // Cumulative RLE: a short run padded with zeros instead of the last
+        // value would pass every shape check and fail exactly here. The
+        // reference is EI's `targetDamage1S` summed over targets, which the
+        // pre-native path bucketed; it never covered NPCs, so neither do the
+        // buckets (they no longer sum to the block total, which includes them).
+        let differsFromTotal = 0;
         for (const player of data.fights[0].players) {
-            const bucketSum = player.buckets5s.reduce((s, v) => s + v, 0);
-            if (player.totalDamage === 0) continue;
-            expect(bucketSum).toBe(player.totalDamage);
+            const ei1s = eiPlayer(player.account).targetDamage1S.map((t: any) => t[0]);
+            const len = Math.max(0, ...ei1s.map((s: number[]) => s.length));
+            const cumulative = Array.from({ length: len }, (_, i) =>
+                ei1s.reduce((sum: number, s: number[]) => sum + Number(s[i] ?? 0), 0));
+            const perSecond = cumulative.map((v, i) => Math.max(0, v - (i > 0 ? cumulative[i - 1] : 0)));
+            const expected = Array.from({ length: player.buckets5s.length }, (_, b) =>
+                perSecond.slice(b * 5, b * 5 + 5).reduce((sum, v) => sum + v, 0));
+            expect(player.buckets5s).toEqual(expected);
+            if (player.buckets5s.reduce((sum, v) => sum + v, 0) !== player.totalDamage) differsFromTotal += 1;
+        }
+        // Not vacuous: on this fixture NPC damage is real for most members.
+        expect(differsFromTotal).toBeGreaterThan(0);
+    });
+
+    it('per-target skill rows equal EI targetDamageDist per skill (enemy players only)', () => {
+        // Native per_target keys every entity hit, NPCs included (298 of the
+        // squad's 1,042 rows here); EI's targetDamageDist covered only enemy
+        // players. Unfiltered, only 165 of 383 per-skill sums matched.
+        let compared = 0;
+        let npcRows = 0;
+        const roleOf = new Map(native.entities.map((e: any) => [String(e.id), e.role]));
+        for (const entity of squad) {
+            const expected = new Map<number, number>();
+            eiPlayer(entity.account).targetDamageDist.forEach((target: any) => target[0]
+                .forEach((r: any) => expected.set(r.id, (expected.get(r.id) ?? 0) + r.totalDamage)));
+            const actual = new Map(getEntitySkillRows(details, entity.id, { perTarget: true })
+                .map((r) => [r.skillId, r.damage]));
+            expect(actual).toEqual(expected);
+            compared += expected.size;
+            npcRows += Object.keys(native.blocks.damage.by_entity[String(entity.id)]?.per_target ?? {})
+                .filter((id) => roleOf.get(id) === 'npc').length;
+        }
+        expect(compared).toBe(383);
+        expect(npcRows).toBe(298);
+    });
+
+    it('all-damage drilldown strike rows total EI targetDamageDist', () => {
+        // The pre-native drilldown summed targetDamageDist minus indirect rows.
+        // axilog's EI targetDamageDist rows carry no `indirectDamage` (the
+        // same gap as native per_target), so the flag comes from the player's
+        // totalDamageDist, as the native join takes it from `by_skill`.
+        for (const player of data.fights[0].players) {
+            const ei = eiPlayer(player.account);
+            const indirect = new Set(ei.totalDamageDist[0].filter((r: any) => r.indirectDamage).map((r: any) => r.id));
+            const expected = ei.targetDamageDist
+                .flatMap((target: any) => target[0])
+                .filter((r: any) => !indirect.has(r.id))
+                .reduce((sum: number, r: any) => sum + r.totalDamage, 0);
+            expect(player.skillRows.reduce((sum, r) => sum + r.damage, 0)).toBe(expected);
+        }
+    });
+
+    it('spike damage reads the same enemy-player-only per-target data', () => {
+        // Buckets come from the same curated per-target series as all-damage.
+        const spike = computeSpikeDamageData([log]);
+        for (const player of data.fights[0].players) {
+            expect(spike.fights[0].values[player.key].buckets5s).toEqual(player.buckets5s);
+        }
+        // On a detailed WvW log the supplement is off, so spike skill rows
+        // are exactly the curated per-target rows: no NPC damage, and no
+        // fallback to by_skill for a member whose targets were all NPCs.
+        const detailed = computeSpikeDamageData([{ ...log, details: { ...details, detailedWvW: true } }]);
+        for (const player of data.fights[0].players) {
+            const rows = detailed.fights[0].values[player.key].skillRows ?? [];
+            expect(rows.length).toBeLessThan(50);
+            // Spike keeps same-name ids (cast id, hit id) as separate rows;
+            // all-damage folds them, so fold here too.
+            const byName = new Map<string, number>();
+            for (const r of rows) byName.set(r.skillName, (byName.get(r.skillName) ?? 0) + r.damage);
+            expect(byName).toEqual(new Map(player.skillRows.map((r) => [r.skillName, r.damage])));
         }
     });
 

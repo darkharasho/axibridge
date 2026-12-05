@@ -1,5 +1,5 @@
 import {
-    squadEntities, enemyPlayerEntities, getEntityProfession,
+    squadEntities, getEntityProfession, curatedTargetPredicate,
     getEntityDamageSeries, getEntityTargetDamageSeries, getEntitySkillRows,
     getEntityDownContributionBySkill, type NativeSkillRow,
 } from '@axiapps/bridge-metrics';
@@ -15,15 +15,21 @@ import { applyLabel, type FrameFightLabels } from './slice/frameLabels';
  * what keeps condition ticks out of every number in this module.
  */
 const getStrikeRows = (details: any, entityId: number): NativeSkillRow[] => {
-    // `supplement` adds back damage with no per-target row — splash, and hits
-    // on uncurated entities — which is EI's totalDamageDist reconciliation.
-    // Detailed WvW logs suppress it: there the per-target slices are
-    // authoritative and the totals carry outliers EI never resolved.
+    // Per-target rows cover enemy players only (EI's `targetDamageDist`).
+    // `supplement` adds back the rest of `by_skill` — splash, and hits on
+    // NPCs and other uncurated entities — which is EI's totalDamageDist
+    // reconciliation. Detailed WvW logs suppress it: there the per-target
+    // slices are authoritative and the totals carry outliers EI never resolved.
     const supplement = !details?.detailedWvW;
-    const perTarget = getEntitySkillRows(details, entityId, { perTarget: true, supplement })
+    // Fall back to the entity's whole `by_skill` only when it has no
+    // per-target data at all. A member who hit only NPCs has per-target rows,
+    // none curated: the EI path showed nothing for them on a detailed WvW log,
+    // and falling back here would put the NPC damage straight back in.
+    const entity = details?.native?.blocks?.damage?.by_entity?.[String(entityId)];
+    const hasPerTarget = Object.keys(entity?.per_target ?? {}).length > 0;
+    if (!hasPerTarget) return getEntitySkillRows(details, entityId).filter((r) => !r.indirect);
+    return getEntitySkillRows(details, entityId, { perTarget: true, supplement })
         .filter((r) => !r.indirect);
-    if (perTarget.length > 0) return perTarget;
-    return getEntitySkillRows(details, entityId).filter((r) => !r.indirect);
 };
 
 const getHighestSingleHit = (details: any, entityId: number) => {
@@ -35,10 +41,11 @@ const getHighestSingleHit = (details: any, entityId: number) => {
     // guards, siege, ambient critters. Those are not EI's curated targets, and
     // a crit on a critter can read 150k. When the log has enemy players, only
     // hits on them count — EI's `targetDamageDist` rule. A log with none (a
-    // golem, PvE) keeps every target so the peak is not zeroed.
-    const enemyIds = new Set(enemyPlayerEntities(details?.native).map((e: any) => String(e.id)));
+    // golem, PvE) keeps every target so the peak is not zeroed. The same rule
+    // filters the per-target skill rows below.
+    const isCurated = curatedTargetPredicate(details);
     const targets = Object.entries<any>(entity?.per_target ?? {})
-        .filter(([targetId]) => enemyIds.size === 0 || enemyIds.has(targetId))
+        .filter(([targetId]) => isCurated(targetId))
         .map(([, target]) => target);
     const hasPerTarget = Object.keys(entity?.per_target ?? {}).length > 0;
     // When per-target slices exist they are the ONLY source of the peak, even
@@ -83,9 +90,11 @@ const getPerSecondDamageSeries = (details: any, entityId: number): { perSecond: 
         }
         return deltas;
     };
-    // Per-target excludes minions and splash that landed on nothing tracked;
-    // the entity total is the fallback, and carries both, which is why the
-    // caller still scales it by the personal ratio.
+    // Per-target (enemy players only, as EI's `targetDamage1S`) excludes
+    // minions, NPCs and splash that landed on nothing tracked; the entity
+    // total is the fallback when there is no per-target series at all, and
+    // carries all of those, which is why the caller still scales it by the
+    // personal ratio.
     const targetCumulative = getEntityTargetDamageSeries(details, entityId);
     const usedFallback = targetCumulative.length === 0;
     const cumulative = usedFallback ? getEntityDamageSeries(details, entityId) : targetCumulative;

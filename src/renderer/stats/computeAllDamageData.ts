@@ -95,7 +95,10 @@ function getBuckets(values: number[], bucketSize: number): number[] {
  *
  * `per_target.by_skill` is preferred over the entity's top-level `by_skill`
  * for the same reason the EI path preferred `targetDamageDist`: it excludes
- * minions and splash that never landed on a tracked enemy. It carries no
+ * minions and splash that never landed on a tracked enemy. Like
+ * `targetDamageDist` it covers enemy players only — `getEntitySkillRows`
+ * drops `per_target` rows on NPCs (lords, guards, siege, critters), which
+ * this drilldown counted from v3.0.0 until the filter was added. It carries no
  * `outcomes`, though, so `getEntitySkillRows` joins the `indirect` flag back
  * from the entity's own top-level rows — without that join every condition
  * tick would be counted here as strike damage.
@@ -215,8 +218,8 @@ export function ingestLogAllDamage(log: any, acc: AllDamageAccumulator, options:
         const profession = String(getEntityProfession(entity) || 'Unknown');
         const key = splitPlayersByClass && profession !== 'Unknown' ? `${account}::${profession}` : account;
 
-        // Per-target first (excludes minions and untracked splash), total as
-        // the fallback — the same preference the EI path expressed through
+        // Per-target first (enemy players only: excludes minions, NPCs and
+        // untracked splash), total as the fallback — the same preference the EI path expressed through
         // targetDamage1S over damage1S. Both are cumulative, so the delta pass
         // below is unchanged.
         const targetCumulative = getEntityTargetDamageSeries(details, entity.id);

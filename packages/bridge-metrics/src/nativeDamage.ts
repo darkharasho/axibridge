@@ -1,5 +1,6 @@
 import { decodeSeries, type NativeSeries } from './nativeSeries';
 import { withVariantLabel } from './skillCanonicalId';
+import { enemyPlayerEntities } from './nativeRoster';
 
 export interface NativeSkillRow {
     skillId: number;
@@ -22,6 +23,35 @@ const damageOf = (details: any, entityId: number): any =>
     nativeOf(details)?.blocks?.damage?.by_entity?.[String(entityId)] ?? null;
 const seriesOf = (details: any, entityId: number): any =>
     nativeOf(details)?.blocks?.series?.by_entity?.[String(entityId)] ?? null;
+
+/**
+ * Which `per_target` keys count as EI's curated targets.
+ *
+ * Native `per_target` keys EVERY entity a squad member hit: enemy players, but
+ * also lords, guards, siege, ambient critters. EI's `targetDamageDist` and
+ * `targetDamage1S` — what every per-target reader here replaced — covered only
+ * its curated `targets[]`, which on a WvW log are the enemy players. Summing
+ * every `per_target` row therefore counted NPC damage that EI never put in
+ * these views (on the committed fixture 298 of 1,042 squad rows are NPCs, and
+ * unrestricted per-skill sums match EI's `targetDamageDist` 165/383 against
+ * 383/383 restricted).
+ *
+ * Rules:
+ *  - When the report has enemy players, a target counts only if its native
+ *    entity has role `enemy_player`. A target id with no entity, or an entity
+ *    with no role, is NOT treated as an enemy player: it is not confirmed as
+ *    one, and EI would not have curated it either. Where a caller asks for the
+ *    supplement, its damage still reaches the view through the remainder.
+ *  - When the report has no enemy players at all (golem, PvE, or a report
+ *    with no roles), every target counts. EI's `targets[]` there were the NPCs
+ *    being fought, and this is also the pre-filter behaviour, so a report
+ *    without roles degrades to what shipped rather than to zero.
+ */
+export const curatedTargetPredicate = (details: any): ((targetId: string | number) => boolean) => {
+    const enemyIds = new Set(enemyPlayerEntities(nativeOf(details) ?? {}).map((e: any) => String(e?.id)));
+    if (enemyIds.size === 0) return () => true;
+    return (targetId) => enemyIds.has(String(targetId));
+};
 
 export const resolveSkillMeta = (details: any, skillId: number | string): { name: string; icon?: string } => {
     const entry = nativeOf(details)?.catalogs?.skills?.[String(skillId)];
@@ -49,19 +79,32 @@ export const getEntityVsTargetSeries = (
         ] as NativeSeries | undefined,
     );
 
+/**
+ * One squad member's cumulative damage against EI's curated targets (see
+ * {@link curatedTargetPredicate}) — the native counterpart of EI's
+ * `targetDamage1S` summed over targets, which never included NPCs.
+ *
+ * `[]` only when the entity has no per-target series at all, which callers
+ * treat as "fall back to the entity total". An entity whose per-target series
+ * are ALL on non-curated targets gets a zero series of the same length
+ * instead: EI emitted a `targetDamage1S` row per target for every player, so
+ * the EI path saw zeros there and never fell back to `damage1S`.
+ */
 export const getEntityTargetDamageSeries = (
     details: any, entityId: number, opts: { power?: boolean } = {},
 ): number[] => {
     const perTarget = seriesOf(details, entityId)?.per_target;
     if (!perTarget) return [];
     const field = opts.power ? 'power_damage' : 'damage';
-    const decoded = Object.values(perTarget)
-        .map((t: any) => decodeSeries(t?.[field] as NativeSeries | undefined))
-        .filter((s) => s.length > 0);
+    const isCurated = curatedTargetPredicate(details);
+    const decoded = Object.entries<any>(perTarget)
+        .map(([targetId, t]) => ({ curated: isCurated(targetId), s: decodeSeries(t?.[field] as NativeSeries | undefined) }))
+        .filter(({ s }) => s.length > 0);
     if (decoded.length === 0) return [];
-    const len = decoded.reduce((n, s) => Math.max(n, s.length), 0);
+    const len = decoded.reduce((n, { s }) => Math.max(n, s.length), 0);
     const out = new Array<number>(len).fill(0);
-    for (const s of decoded) {
+    for (const { curated, s } of decoded) {
+        if (!curated) continue;
         for (let i = 0; i < len; i++) out[i] += Number(s[i] ?? s[s.length - 1] ?? 0);
     }
     return out;
@@ -102,16 +145,23 @@ export const getEntitySkillRows = (
     };
 
     if (opts.perTarget) {
-        for (const target of Object.values<any>(entity.per_target ?? {})) {
+        // Only curated targets (enemy players on a WvW log), as EI's
+        // `targetDamageDist` was — see curatedTargetPredicate.
+        const isCurated = curatedTargetPredicate(details);
+        for (const [targetId, target] of Object.entries<any>(entity.per_target ?? {})) {
+            if (!isCurated(targetId)) continue;
             for (const [id, v] of Object.entries<any>(target?.by_skill ?? {})) add(id, v);
         }
         if (opts.supplement) {
-            // Damage that landed on nothing tracked — splash, and hits on
-            // entities the log did not curate — lives in `by_skill` but has no
-            // `per_target` row. Adding the remainder reproduces EI's
-            // targetDamageDist/totalDamageDist reconciliation, which callers
-            // suppress on detailed WvW logs where the per-target slices are
-            // authoritative and the totals carry known-bogus outliers.
+            // The remainder `by_skill` minus the curated per-target sum:
+            // splash that landed on nothing tracked AND, deliberately, damage
+            // on NPCs. That is exactly EI's reconciliation, which added
+            // `totalDamageDist - targetDamageDist` per skill; NPCs were in the
+            // former (native `by_skill` equals `totalDamageDist` 529/529 on
+            // the fixture) and never in the latter, so EI's remainder carried
+            // them. Callers suppress the supplement on detailed WvW logs,
+            // where the per-target slices are authoritative and the totals
+            // carry known-bogus outliers — and there NPC damage stays out.
             for (const [id, v] of Object.entries<any>(entity.by_skill ?? {})) {
                 const seen = source[id];
                 const deltaDamage = Number(v?.total ?? 0) - Number(seen?.total ?? 0);
