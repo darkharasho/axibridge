@@ -245,6 +245,21 @@ describe('DetailsCache', () => {
             expect(store.get(MANIFEST)['log-1']).toMatchObject({ parseKey: 'K', hasAxilog: true });
         });
 
+        it('keeps every manifest entry when durable writes overlap', async () => {
+            // A bulk import writes many logs at once, each under its id and its
+            // path. Unserialized read-modify-writes of the manifest lost all but
+            // the last few, which made every reopen a frame miss.
+            await Promise.all(Array.from({ length: 6 }, (_, i) =>
+                cache.putDurable(`log-${i}`, `/logs/log-${i}.zevtc`, { players: [{}], axibridgeParseKey: `K${i}` })
+            ));
+            const entries = await cache.durableEntries();
+            expect(entries.size).toBe(12);
+            for (let i = 0; i < 6; i++) {
+                expect(entries.get(`log-${i}`)).toEqual({ parseKey: `K${i}`, hasAxilog: false });
+                expect(entries.get(`/logs/log-${i}.zevtc`)).toEqual({ parseKey: `K${i}`, hasAxilog: false });
+            }
+        });
+
         it('reports an unstamped entry with parseKey null', async () => {
             await cache.putDurable('log-1', undefined, { players: [{}] });
             expect((await cache.durableEntries()).get('log-1')).toEqual({ parseKey: null, hasAxilog: false });

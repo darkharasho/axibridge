@@ -469,6 +469,38 @@ function App() {
     });
     const { stats: computedStats, skillUsageData: computedSkillUsageData } = aggregationResult;
 
+    // E2E-only probe (tests/e2e/electron/bulk-corpus.spec.ts). Exposed only when
+    // the window was loaded with `?e2e=1`, which a normal launch never does.
+    const e2eLogsRef = useRef(slicedLogsForStats);
+    e2eLogsRef.current = slicedLogsForStats;
+    const e2eFilePickerRef = useRef(filePickerState);
+    e2eFilePickerRef.current = filePickerState;
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('e2e') !== '1') return;
+        (window as any).__axibridgeE2E = {
+            getStats: () => useStatsStore.getState().result?.stats ?? null,
+            getDiagnostics: () => useStatsStore.getState().diagnostics,
+            getProgress: () => useStatsStore.getState().progress,
+            getLogCount: () => e2eLogsRef.current.length,
+            // Counts only: how many stats inputs sit in each status.
+            getLogStates: () => {
+                const counts: Record<string, number> = {};
+                for (const log of e2eLogsRef.current as any[]) {
+                    const key = `${log?.status ?? '-'}/${log?.detailsStatus ?? '-'}/${log?.details ? 'details' : 'no-details'}`;
+                    counts[key] = (counts[key] ?? 0) + 1;
+                }
+                return counts;
+            },
+            requestReplay: () => useStatsStore.getState().replayRequester?.() ?? Promise.resolve(null),
+            setMvpWeights,
+            // The file picker's own import path, minus the native dialog: select
+            // these files, then (after a render) press Add.
+            pickFiles: (files: string[]) => e2eFilePickerRef.current.setFilePickerSelected(new Set(files)),
+            addPickedFiles: () => e2eFilePickerRef.current.handleAddSelectedFiles(),
+        };
+        return () => { delete (window as any).__axibridgeE2E; };
+    }, [setMvpWeights]);
+
     useEffect(() => {
         useStatsStore.getState().setReplayRequester(requestReplay);
         return () => useStatsStore.getState().setReplayRequester(null);
