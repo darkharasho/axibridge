@@ -9,8 +9,10 @@ import {
 
 /**
  * One squad player, 10s fight. Shapes mirror `computeStabPerformance`'s real
- * inputs exactly: `details.native` for the carried report, `details.durationMS`
- * (capital MS), and the account string as the player key.
+ * inputs exactly: `details.native` for the carried report (unit 11b: the
+ * squad entity carries the subgroup, character and elite spec, and the
+ * duration is `encounter.duration_ms`), and the account string as the player
+ * key. The EI fields are kept as the app still carries them.
  */
 const nativeLog = (lanes: Record<string, number[]> | null) => ({
     id: 'log-1',
@@ -19,7 +21,8 @@ const nativeLog = (lanes: Record<string, number[]> | null) => ({
         durationMS: 10_000,
         players: [{ account: 'Alice.1234', name: 'Alice', group: 1, profession: 'Guardian' }],
         native: {
-            entities: [{ id: 7, account: 'Alice.1234', role: 'squad' }],
+            encounter: { duration_ms: 10_000 },
+            entities: [{ id: 7, account: 'Alice.1234', character: 'Alice', subgroup: 1, elite_spec: 'Guardian', role: 'squad' }],
             blocks: {
                 series: {
                     squad: {},
@@ -95,7 +98,7 @@ describe('computeControlTimeline', () => {
     });
 
     it('clamps overflow into the last bucket so the sum still equals the whole-fight total (metrics-spec invariant)', () => {
-        // durationMS = 10_000 -> bucketCount = 2, but the native series runs
+        // duration_ms = 10_000 -> bucketCount = 2, but the native series runs
         // one sample longer than ceil(durationMs/5000)*5 seconds (e.g. an
         // inclusive-endpoint `len`). `computeStabPerformance`'s sibling
         // clamps this overflow into the last bucket instead of dropping it;

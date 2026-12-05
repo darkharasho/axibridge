@@ -1,50 +1,63 @@
 import { describe, it, expect } from 'vitest';
 import { ingestLogFightBreakdown } from '../computeFightBreakdown';
 
-const mkLog = (wvWMapData?: any) => ({
+// Unit 11b: the row reads native. Squad and enemies are native entities with a
+// team COLOUR; team ids come from `encounter.teams`.
+const mkLog = (teams?: Array<{ color: string; team_id: number }>) => ({
     filePath: 'f1',
     details: {
-        durationMS: 10000,
-        players: [{ notInSquad: false, teamID: 50, dpsAll: [{ damage: 0 }], defenses: [{}], statsAll: [{}] }],
-        targets: [
-            { enemyPlayer: true, isFake: false, teamID: 707, name: 'Tempest pl-1' },
-            { enemyPlayer: true, isFake: false, teamID: 2767, name: 'Tempest pl-2' },
-        ],
-        ...(wvWMapData ? { wvWMapData } : {}),
+        native: {
+            encounter: { duration_ms: 10000, ...(teams ? { teams } : {}) },
+            entities: [
+                { id: 1, role: 'squad', account: 'A.1', elite_spec: 'Firebrand', team: 'blue' },
+                { id: 10, role: 'enemy_player', elite_spec: 'Tempest', team: 'red' },
+                { id: 11, role: 'enemy_player', elite_spec: 'Tempest', team: 'green' },
+                { id: 12, role: 'enemy_player', elite_spec: 'Scourge', team: 'green' },
+            ],
+            blocks: {},
+        },
     },
 });
 
 describe('ingestLogFightBreakdown team colors', () => {
-    it('fixed-table fallback colors', () => {
+    it('groups enemies by their native team colour, the squad colour excluded', () => {
         const fb = ingestLogFightBreakdown(mkLog(), 0);
-        const byId = Object.fromEntries(fb.teamBreakdown.map((t: any) => [t.teamId, t.color]));
-        expect(byId['707']).toBe('red');
-        expect(byId['2767']).toBe('green');
+        expect(fb.teamBreakdown.map((t: any) => [t.color, t.count])).toEqual([['green', 2], ['red', 1]]);
     });
-    it('authoritative wvWMapData colors', () => {
-        const fb = ingestLogFightBreakdown(mkLog({ redTeamID: 2767, greenTeamID: 707, blueTeamID: 50 }), 0);
-        const byId = Object.fromEntries(fb.teamBreakdown.map((t: any) => [t.teamId, t.color]));
-        expect(byId['2767']).toBe('red');
-        expect(byId['707']).toBe('green');
+    it('takes each colour\'s team id from encounter.teams', () => {
+        const fb = ingestLogFightBreakdown(mkLog([
+            { color: 'red', team_id: 2767 }, { color: 'green', team_id: 707 }, { color: 'blue', team_id: 50 },
+        ]), 0);
+        const byColor = Object.fromEntries(fb.teamBreakdown.map((t: any) => [t.color, t.teamId]));
+        expect(byColor).toEqual({ red: '2767', green: '707' });
+    });
+    it('puts enemies with no team colour in one unknown row', () => {
+        const log: any = mkLog();
+        log.details.native.entities.push({ id: 13, role: 'enemy_player', elite_spec: 'Herald', team: 'unknown' });
+        log.details.native.entities.push({ id: 14, role: 'enemy_player', elite_spec: 'Herald' });
+        const fb = ingestLogFightBreakdown(log, 0);
+        expect(fb.teamBreakdown.find((t: any) => t.color === 'unknown')).toEqual({ teamId: '0', count: 2, color: 'unknown' });
     });
 });
 
 describe('ingestLogFightBreakdown enemy NPC exclusion', () => {
-    // WvW fights near objectives pull guards/lords/sentries into targets[]. EI marks
-    // them enemyPlayer: false. They must not inflate enemyCount, because teamBreakdown
+    // WvW fights near objectives pull guards/lords/sentries into the report as
+    // `npc` entities. They must not inflate enemyCount, because teamBreakdown
     // and enemyClassCounts exclude them -- the columns have to sum to the headline.
     const mkNpcLog = () => ({
         filePath: 'f1',
         details: {
-            durationMS: 10000,
-            players: [{ notInSquad: false, teamID: 50, dpsAll: [{ damage: 0 }], defenses: [{}], statsAll: [{}] }],
-            targets: [
-                { enemyPlayer: true, isFake: false, teamID: 707, name: 'Tempest pl-1', profession: 'Tempest' },
-                { enemyPlayer: true, isFake: false, teamID: 707, name: 'Scourge pl-2', profession: 'Scourge' },
-                { enemyPlayer: false, isFake: false, teamID: 707, name: 'Veteran Guard' },
-                { enemyPlayer: false, isFake: false, teamID: 707, name: 'Keep Lord' },
-                { enemyPlayer: true, isFake: true, teamID: 707, name: 'Dummy PvP Agent' },
-            ],
+            native: {
+                encounter: { duration_ms: 10000, kind: 'wvw' },
+                entities: [
+                    { id: 1, role: 'squad', account: 'A.1', elite_spec: 'Firebrand', team: 'blue' },
+                    { id: 10, role: 'enemy_player', elite_spec: 'Tempest', team: 'red' },
+                    { id: 11, role: 'enemy_player', elite_spec: 'Scourge', team: 'red' },
+                    { id: 12, role: 'npc', name: 'Veteran Guard', team: 'red', combat_participant: true },
+                    { id: 13, role: 'npc', name: 'Keep Lord', team: 'red', combat_participant: true },
+                ],
+                blocks: {},
+            },
         },
     });
 
@@ -72,21 +85,27 @@ describe('ingestLogFightBreakdown boon strips & applications', () => {
                     notInSquad: false, teamID: 50, dpsAll: [{ damage: 0 }], statsAll: [{}],
                     support: [{ boonStrips: 12 }],
                     defenses: [{ boonStrips: 5 }],
-                    // Precomputed by pruneDetailsForStats from the boonsStates timeline.
-                    boonsAppliedCount: 90,
                 },
                 {
                     notInSquad: false, teamID: 50, dpsAll: [{ damage: 0 }], statsAll: [{}],
                     support: [{ boonStrips: 8 }],
                     defenses: [{ boonStrips: 1 }],
-                    boonsAppliedCount: 60,
                 },
             ],
             targets: [],
-            // Strips come from native (unit 6); boonsAppliedCount is still EI.
+            // Strips come from native (unit 6); boon applications (unit 11b) are the
+            // positive steps of the boons-present timeline folded from blocks.boons:
+            // entity 1 gains Might (counted once, presence) then Fury = 2; entity 2
+            // starts with Quickness at 0 (the baseline, not a gain) and regains it = 1.
             native: {
                 entities: [{ id: 1, role: 'squad' }, { id: 2, role: 'squad' }],
                 blocks: {
+                    boons: {
+                        by_entity: {
+                            1: { 740: { states: [[0, 0], [1000, 5], [2000, 25], [3000, 0]] }, 725: { states: [[0, 0], [1500, 1], [4000, 0]] } },
+                            2: { 1187: { states: [[0, 0], [0, 1], [2000, 0], [5000, 1]] } },
+                        },
+                    },
                     support: { by_entity: { 1: { strips: 12, strips_duration_ms: 0 }, 2: { strips: 8, strips_duration_ms: 0 } } },
                     defenses: {
                         by_entity: {
@@ -103,7 +122,7 @@ describe('ingestLogFightBreakdown boon strips & applications', () => {
         const fb = ingestLogFightBreakdown(mkBoonLog(), 0);
         expect(fb.totalOutgoingStrips).toBe(20);  // 12 + 8
         expect(fb.totalIncomingStrips).toBe(6);   // 5 + 1
-        expect(fb.totalBoonsApplied).toBe(150);   // 90 + 60
+        expect(fb.totalBoonsApplied).toBe(3);     // 2 + 1
     });
 
     it('defaults to 0 when support/defenses/boonsAppliedCount are absent', () => {

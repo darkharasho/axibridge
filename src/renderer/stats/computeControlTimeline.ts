@@ -13,7 +13,8 @@
  */
 
 import { readEntitySeries } from '@axiapps/bridge-metrics';
-import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { squadEntities, getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 import { buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 
@@ -130,42 +131,35 @@ const downsample = (native: number[] | null, bucketCount: number): number[] => {
 export function ingestLogControlTimeline(log: any, acc: ControlTimelineAccumulator): void {
     const details = log?.details;
     if (!details) return;
-    const players = Array.isArray(details.players) ? details.players : [];
-    const squadPlayers = players.filter((p: any) => !p?.notInSquad);
-    if (squadPlayers.length === 0) return;
+    // Unit 11b: the roster is the native squad (EI's `players[]` minus
+    // `notInSquad`), each member's series read off its own entity. The
+    // pre-migration copy is src/test/legacy/computeControlTimelineEi.ts.
+    const native = details?.native ?? {};
+    const squad = squadEntities(native);
+    if (squad.length === 0) return;
     const fightId = String(log?.filePath || log?.id || '');
     if (!fightId) return;
-    const durationMs = Math.max(0, Number(details?.durationMS || 0));
+    const durationMs = Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
     if (durationMs <= 0) return;
     const bucketCount = Math.max(1, Math.ceil(durationMs / CONTROL_BUCKET_MS));
     const label = buildFightLabelV2({
-        zone: details.fightName || log?.fightName || `Fight ${acc.fights.length + 1}`,
+        zone: getEncounterLabel(details) || log?.fightName || `Fight ${acc.fights.length + 1}`,
         durationMs,
         avgPosition: computeFightAvgPosition(details),
     });
-
-    const native = details?.native ?? {};
-    // Series are keyed by native entity id; the EI player rows are keyed by
-    // account. Account is the only key both surfaces share — the same join
-    // `computeStabPerformance` makes for its distance scalars.
-    const entityByAccount = new Map<string, number>();
-    for (const e of squadEntities(native)) {
-        if (e.account) entityByAccount.set(e.account, e.id);
-    }
 
     const playersOut: Record<string, ControlPlayerData> = {};
     let sawLane = false;
     let sawCcIn = false;
 
-    squadPlayers.forEach((player: any) => {
-        const account = String(player?.account || player?.name || 'Unknown');
-        const entityId = entityByAccount.get(account);
-        const key = entityId === undefined ? null : String(entityId);
+    squad.forEach((entity: any) => {
+        const account = String(entity?.account || entity?.character || 'Unknown');
+        const key = String(entity.id);
 
-        const cc = key === null ? null : readEntitySeries(native, key, 'cc_applied');
-        const stripsOut = key === null ? null : readEntitySeries(native, key, 'strips');
-        const stripsIn = key === null ? null : readEntitySeries(native, key, 'strips_taken');
-        const ccIn = key === null ? null : readEntitySeries(native, key, 'cc_taken');
+        const cc = readEntitySeries(native, key, 'cc_applied');
+        const stripsOut = readEntitySeries(native, key, 'strips');
+        const stripsIn = readEntitySeries(native, key, 'strips_taken');
+        const ccIn = readEntitySeries(native, key, 'cc_taken');
         if (cc?.length || stripsOut?.length || stripsIn?.length) sawLane = true;
         if (ccIn?.length) sawCcIn = true;
 
@@ -187,9 +181,9 @@ export function ingestLogControlTimeline(log: any, acc: ControlTimelineAccumulat
         }
 
         playersOut[account] = {
-            group: Number(player?.group || 0),
-            displayName: String(player?.name || account),
-            profession: String(player?.profession || ''),
+            group: Number(entity?.subgroup || 0),
+            displayName: String(entity?.character || account),
+            profession: getEntityProfession(entity),
             cc: ccBuckets,
             stripsOut: stripsOutBuckets,
             stripsIn: stripsInBuckets,

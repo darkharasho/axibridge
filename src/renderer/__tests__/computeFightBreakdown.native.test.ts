@@ -13,9 +13,8 @@ describe('computeFightBreakdown duration from native', () => {
         expect(ingestLogFightBreakdown(log, 0).duration).toBe(formatDurationMs(49285));
     });
 
-    it('falls back to EI durationMS when native is absent', () => {
-        expect(ingestLogFightBreakdown(logWith({ durationMS: 12000 }), 0).duration)
-            .toBe(formatDurationMs(12000));
+    it('does not read EI durationMS when native is absent (unit 11b)', () => {
+        expect(ingestLogFightBreakdown(logWith({ durationMS: 12000 }), 0).duration).toBe('--:--');
     });
 
     it('does not render a zero-length fight as the placeholder', () => {

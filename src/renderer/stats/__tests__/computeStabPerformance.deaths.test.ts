@@ -15,7 +15,8 @@ const log = (dead: Array<[number, number]> | undefined) => ({
             rotation: [{ id: RANGER_PET_SPAWNED, skills: [{ castTime: 1_000 }, { castTime: 6_000 }] }],
         }],
         native: {
-            entities: [{ id: 3, role: 'squad', account: 'Ranger.1234' }],
+            encounter: { duration_ms: 20_000 },
+            entities: [{ id: 3, role: 'squad', account: 'Ranger.1234', subgroup: 1 }],
             blocks: { replay: { by_entity: dead ? { 3: { dead } } : {} } },
         },
     },

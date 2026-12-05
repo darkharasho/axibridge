@@ -1,7 +1,7 @@
-import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { squadEntities, getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
 import { getFocusLog, hasCastsBySkill } from '@axiapps/bridge-metrics/nativeFocus';
-import { canonicalSkillId } from '@axiapps/bridge-metrics';
-import { resolveBuffMetaById } from '../../shared/conditionsMetrics';
+import { canonicalNativeSkillId, getSkillInfo } from '@axiapps/bridge-metrics/nativeSkills';
+import { getEntityIncomingSkillDetail } from '@axiapps/bridge-metrics/nativePlayerTotals';
 
 /**
  * Incoming skills by player — what hit each squad member, and what was aimed
@@ -9,11 +9,18 @@ import { resolveBuffMetaById } from '../../shared/conditionsMetrics';
  *
  * Two measurements from two different event streams, joined on account:
  *
- * - **Damage / hits** come from each player's EI-shaped `totalDamageTaken`,
- *   the strike + condition stream. Every log has it.
+ * - **Damage / hits** come from each squad entity's
+ *   `blocks.damage.by_entity[].by_skill_taken` (EI's `totalDamageTaken`), the
+ *   strike + condition stream; `hits` is the attempt count, as EI's was.
  * - **Casts** come from axilog's `blocks.focus.by_entity[].casts_by_skill`, the
  *   enemy cast-start census. It exists only on arcdps builds from May 2026 on,
  *   and only on parses from axilog 1.16.0 on.
+ *
+ * Unit 11b: every read is native. The roster is the native squad, the key is
+ * the account (else the character, as EI's `account || name`), the profession
+ * the elite spec, and skill names/icons come from `catalogs.skills` (then
+ * `catalogs.buffs`). The pre-migration copy is
+ * src/test/legacy/computeIncomingSkillsByPlayerEi.ts.
  *
  * Neither bounds the other: a skill can be cast at a player and never land,
  * or land without a cast row (instants, untargeted ground AoE). So the casts
@@ -81,16 +88,13 @@ const num = (value: unknown): number => {
     return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+/** Catalog skill name/icon (variant-labelled, as EI's shimmed skillMap), else the buff catalog's. */
 const resolveSkillMeta = (details: any, id: number): { name: string; icon?: string } => {
-    const mapped = details?.skillMap?.[`s${id}`] || details?.skillMap?.[`${id}`];
-    if (mapped?.name) return { name: String(mapped.name), icon: mapped.icon };
-    // Cast-only skills -- aimed at the squad, never connected -- can be absent
-    // from the EI-shaped skillMap, which is built from damage and rotation.
-    const native = details?.native?.catalogs?.skills?.[String(id)];
-    if (native?.name) return { name: String(native.name), icon: native.icon || mapped?.icon };
-    const buff = resolveBuffMetaById(details?.buffMap, id);
-    if (buff?.name) return { name: String(buff.name), icon: buff.icon || mapped?.icon };
-    return { name: `Skill ${id}`, icon: mapped?.icon };
+    const info = getSkillInfo(details, id);
+    if (info.known) return { name: info.name, icon: info.icon };
+    const buff = details?.native?.catalogs?.buffs?.[String(id)];
+    if (buff?.name) return { name: String(buff.name), icon: buff.icon || undefined };
+    return { name: `Skill ${id}` };
 };
 
 export const ingestLogIncomingSkillsByPlayer = (log: any): IncomingSkillsByPlayerIngest => {
@@ -101,7 +105,7 @@ export const ingestLogIncomingSkillsByPlayer = (log: any): IncomingSkillsByPlaye
     const tally = (account: string, profession: string, rawId: unknown): SkillTally | null => {
         const id = Number(rawId);
         if (!Number.isFinite(id) || id <= 0) return null;
-        const key = String(canonicalSkillId(details, id));
+        const key = String(canonicalNativeSkillId(details, id));
         if (!skillMeta[key]) skillMeta[key] = resolveSkillMeta(details, Number(key));
         let player = byAccount.get(account);
         if (!player) {
@@ -111,22 +115,16 @@ export const ingestLogIncomingSkillsByPlayer = (log: any): IncomingSkillsByPlaye
         return (player.skills[key] ||= { damage: 0, hits: 0, casts: 0 });
     };
 
-    const players = Array.isArray(details?.players) ? details.players : [];
-    for (const p of players) {
-        if (!p || p.notInSquad) continue;
-        const account = String(p.account || p.name || '');
+    for (const entity of squadEntities(details?.native ?? {})) {
+        const account = String(entity?.account || entity?.character || '');
         if (!account) continue;
-        const profession = String(p.profession || 'Unknown');
+        const profession = getEntityProfession(entity);
         if (!byAccount.has(account)) byAccount.set(account, { account, profession, skills: {} });
-        const groups = Array.isArray(p.totalDamageTaken) ? p.totalDamageTaken : [];
-        for (const group of groups) {
-            if (!Array.isArray(group)) continue;
-            for (const entry of group) {
-                const t = tally(account, profession, entry?.id);
-                if (!t) continue;
-                t.damage += num(entry?.totalDamage);
-                t.hits += num(entry?.hits);
-            }
+        for (const row of getEntityIncomingSkillDetail(details, entity.id)) {
+            const t = tally(account, profession, row.skillId);
+            if (!t) continue;
+            t.damage += num(row.total);
+            t.hits += num(row.hits);
         }
     }
 

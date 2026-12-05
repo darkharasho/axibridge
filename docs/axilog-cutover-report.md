@@ -1868,6 +1868,90 @@ values all match.
 | Not migrated | the special-buff output half (no native source) |
 | Step N | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts`, `src/main/access.ts`, `useDetailsHydration.ts`, `useUploadListeners.ts`, `useStatsAggregationWorker.ts`, `frameCache/frameKey.ts` |
 
+### Unit 11b — fight-level renderer stats (2026-12-05)
+
+These five modules now read only the native report:
+- `computeIncomingSkillsByPlayer` (Incoming Skills by Player)
+- `computeControlTimeline` (CC/strip timeline)
+- `computeStabPerformance` (Stab Performance)
+- `computeTagDistanceDeaths` (deaths by distance from the tag)
+- `computeFightBreakdown` (the fight table row)
+
+The roster is the native squad, keyed by account (else character), with the subgroup and the elite
+spec. Fight labels and durations come from `getEncounterLabel`/`getEncounterDurationMs`. The slice
+frame label seed (`slice/frameLabels.ts`) now carries the native zone and duration, so a frame merged
+at another ordinal relabels these three outputs from the same chain they were built with. New in
+bridge-metrics: `countEntityBoonApplications` (`nativeBoons.ts`). It folds `blocks.boons` states into
+the boons-present timeline exactly as axilog builds EI's `boonsStates` (presence per boon, summed at
+every transition, a `[0, 0]` start), then sums the positive steps the way `countBoonApplications`
+reduced EI's array. Field map: `docs/superpowers/plans/2026-12-05-axilog-native-unit11-unowned-readers.md`.
+Frozen EI copies: `src/test/legacy/compute{IncomingSkillsByPlayer,ControlTimeline,StabPerformance,TagDistanceDeaths,FightBreakdown}Ei.ts`.
+Oracle: `src/test/__tests__/unit11bFightStats.oracle.test.ts`. Both sides come from
+`src/test/unit11bFightStats.ts`, which the corpus check
+(`scripts/corpus-oracle/checks/unit11b.ts`) shares. The EI breakdown gets `boonsAppliedCount` the
+way `pruneDetailsForStats` derived it. No allowlist entries: every output equals EI on the fixture.
+The incoming-skills ingest lists players in roster order, which nothing reads (finalize sorts it), so
+it is compared order-insensitively.
+
+**Full corpus (184 fights):**
+
+| Check | Result |
+|---|---|
+| `unit11b.incoming` | 538063/538063 |
+| `unit11b.control` | 15056/15056 |
+| `unit11b.stab` | 22259/22259 |
+| `unit11b.tagDeaths` | 1456/1456 |
+| `unit11b.breakdown` (team columns compared as displayed, summed by colour) | 4968/4968 |
+| `unit11b.excluded.icon` | 0/63, 42 fights |
+| `unit11b.excluded.anonymous` | 10/15, 5 fights (all `distances`) |
+| `unit11b.excluded.teamRows` | 169/184, 15 fights |
+
+**Excluded checks.**
+- *Icons (native is right).* This is the unit 7 rule (`unit7.breakdown.excluded.icon`). A
+  catalogued skill with no art of its own showed EI's generic placeholder; native shows a same-name
+  member's art.
+- *Anonymous member (native is right).* A squad member with neither an account nor a character is
+  keyed "Unknown" (unit 10's mitigation finding). EI joined its rows to native entities by account,
+  so that member got no entity and its distances fell back to 0. Native reads the member's own
+  entity, so its real distances show.
+- *Team rows (a native limitation, no visible change).* Native entities carry a team colour, not a
+  team id. EI listed each enemy team id as its own row, including ids the WvW team table cannot
+  colour and team 0. Native puts every uncoloured enemy in one `unknown` row with team id `0`. The
+  Fight Breakdown table sums rows by colour, so the displayed columns are identical (strict, in
+  `unit11b.breakdown`). This is the same root cause as `unit10.excluded.unknownTeam` (follow-up 21).
+
+**Corpus coverage gaps.**
+- *Aimed casts.* All 184 fights are cast-measurable, but no squad member has an aimed cast by skill,
+  so the casts axis of Incoming Skills by Player is compared only as zeros. The fixture is not
+  cast-measurable either. The unit tests cover casts.
+- *Tag-distance deaths.* Only 6 fights carry replay positions, and 3 have death events.
+- *Allies revived.* `alliesRevived` (aftercast saves, follow-up 18) is 0 in every corpus fight.
+- *Covered well.* The CC/strip lanes (all 184 fights recorded, incoming CC too), the team columns
+  (173 fights), squad incoming damage (167) and boon applications (164).
+
+**What users will see.**
+- *Incoming Skills by Player:* a skill with no art of its own shows a same-name variant's icon
+  instead of the generic placeholder (63 skills, 42 fights).
+- *Stab Performance:* an anonymous squad member's row shows their real distance to the tag instead
+  of 0 (5 fights).
+- *Fight Breakdown:* enemies of uncoloured teams form one `unknown` row. The team columns show the
+  same numbers.
+- *Details with no native report (an old cache entry):* these five sections show nothing for that
+  fight, and the fight row's duration falls back to the log's own `encounterDuration`, never EI
+  `durationMS`.
+- *A log whose EI `fightName` is missing:* these labels now name the native map instead of
+  `Fight N`.
+
+**Remaining EI JSON reads** (updated):
+
+| Owner | Reads |
+|---|---|
+| Units 9, 10, 11a and 11b | none in their files, except `discord.ts`'s and `computeFightBreakdown.ts`'s `teamMapFromLog` fallback (11c) |
+| 11c | `src/shared/commanderMetrics/*`; `movementData.ts`; `squadGuilds.ts`; `wvwTeams.teamMapFromLog`'s `wvWMapData` fallback; the `skillMap` fallbacks in `nativeBoons`/`skillCanonicalId` |
+| 11d | `StatsView.tsx` drill-downs; `ExpandableLogCard.tsx` |
+| Not migrated | the special-buff output half (no native source) |
+| Step N | as above, plus `detailsProcessing.ts`'s `boonsAppliedCount` (now unread) |
+
 ---
 
 ## 6. Test evidence
