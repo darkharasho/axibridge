@@ -17,6 +17,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { StoreAdapter } from './uploadRetryQueue';
 import type { UploadResult } from './uploader';
 import { applyEiCompatShims } from './axilogParser';
+import { CARRIED_PATHS } from './nativeCarrySet';
 
 const gzip = promisify(zlib.gzip);
 /**
@@ -104,11 +105,16 @@ export const DETAILS_SCHEMA_VERSION = 2;
  * - `pruneOptions`: `pruneDetailsForStats` options; coarse mode drops replay
  *   positions that cannot be pruned back in.
  * - {@link DETAILS_SCHEMA_VERSION}: our own pruning shape.
+ * - `carriedPaths`: the native carry set (`CARRIED_PATHS`). A unit that starts
+ *   carrying a new block without an axilog bump would otherwise be served old
+ *   cached details that lack it, and its readers would read the block as
+ *   absent. Order-insensitive. Tests pass it explicitly; callers omit it.
  */
 export interface DetailsParseKeyInput {
     parserVersion: string | null | undefined;
     parseOptions?: Record<string, unknown> | null;
     pruneOptions?: { keepReplayPositions?: boolean } | null;
+    carriedPaths?: readonly string[];
 }
 
 const stableOptions = (options: Record<string, unknown> | null | undefined): string =>
@@ -117,12 +123,15 @@ const stableOptions = (options: Record<string, unknown> | null | undefined): str
         .map((key) => `${key}:${JSON.stringify((options as Record<string, unknown>)[key])}`)
         .join(',');
 
-export const buildDetailsParseKey = ({ parserVersion, parseOptions, pruneOptions }: DetailsParseKeyInput): string => [
+export const buildDetailsParseKey = ({
+    parserVersion, parseOptions, pruneOptions, carriedPaths = CARRIED_PATHS,
+}: DetailsParseKeyInput): string => [
     `axilog=${parserVersion || 'unknown'}`,
     `schema=${DETAILS_SCHEMA_VERSION}`,
     `parse=${stableOptions(parseOptions)}`,
     // pruneDetailsForStats keeps positions unless told otherwise.
     `keepReplayPositions=${pruneOptions?.keepReplayPositions !== false}`,
+    `carry=${[...carriedPaths].sort().join(',')}`,
 ].join(';');
 
 /**

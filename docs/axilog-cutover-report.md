@@ -1141,7 +1141,11 @@ rows while all 41 carry `detail`; relayed numbers are real numbers and are not z
 without it) and `blocks.cc.by_entity` (3.8 KB; `cc.squad` is still not carried). ≈ 82.6 KB total.
 They landed before any app consumer switched, and the real-seam guard in
 `src/main/__tests__/nativeCarrySet.test.ts` asserts every unit-6 reader gives the same answer on the
-carry set as on a full `{ everything: true }` parse.
+carry set as on a full `{ everything: true }` parse. Because these paths were added without an
+axilog bump, the details cache key (`buildDetailsParseKey`) now includes the sorted carry set, so
+details cached before this unit at the same axilog version are re-parsed instead of being served
+without the new blocks (which every unit-6 reader would read as absent). Any future carry-set change
+invalidates the same way.
 
 **Allowlist — four reviewed entries, all "native is right":** incoming-strip `duration`/`tiered`
 units; stability 3-dp rounding (bounded); heal-effectiveness icons (absent → present); 73014
