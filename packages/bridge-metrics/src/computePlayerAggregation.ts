@@ -13,7 +13,7 @@ import { getEntityProfession, getEntityAccountKey, squadEntities, friendlyPlayer
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
 import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
 import { getEncounterDurationMs } from './nativeEncounter';
-import { getEntityDamageTakenTotal, curatedTargetEntities } from './nativeDamage';
+import { getEntityDamageTakenTotal, curatedTargetEntities, curatedTargetPredicate } from './nativeDamage';
 import {
     getEntityDefenseTotals,
     getEntitySupportTotals,
@@ -200,17 +200,43 @@ const isEntityCombatInactive = (details: any, entityId: number): boolean => {
         blocks.cc?.by_entity?.[key], blocks.healing?.by_entity?.[key], blocks.boons?.by_entity?.[key],
     ];
     if (!rows.some((row) => row != null)) return false;
+    // EI's surface was dpsAll / statsAll / statsTargets (the whole damage row,
+    // per-target detail included), defenses, support, the healing extension and
+    // squadBuffs / groupBuffs — the boons generated for OTHERS. selfBuffs was
+    // never part of it, so self generation does not make a member active.
+    // The damage row stands in for dpsAll / statsAll / statsTargets: its
+    // scalars and incoming rows count whole, but outgoing per-skill rows count
+    // only for damage or a connected hit (statsAll has no miss/block columns),
+    // and per-target rows only on EI's curated targets (statsTargets).
     const damage = rows[0];
-    if (damage && (Number(damage.total) || Number(damage.taken))) return false;
+    if (damage) {
+        const { by_skill: bySkill, per_target: perTarget, ...rest } = damage;
+        if (anyNonZero(rest)) return false;
+        if (Object.values<any>(bySkill ?? {}).some((r) => anyNonZero(r?.total) || anyNonZero(r?.connected_hits))) return false;
+        const isCurated = curatedTargetPredicate(details);
+        if (Object.entries<any>(perTarget ?? {}).some(([t, r]) => isCurated(t) && anyNonZero(r?.detail))) return false;
+    }
     for (const row of rows.slice(1, 4)) {
         if (anyNonZero(row)) return false;
     }
     const healing = rows[4];
     if (healing && (Number(healing.outgoing_total) || Number(healing.barrier_out))) return false;
     for (const row of Object.values<any>(rows[5] ?? {})) {
-        if (anyNonZero(row?.generation)) return false;
+        const gen = row?.generation ?? {};
+        if ([gen.group_pct, gen.squad_pct, gen.group_wasted, gen.squad_wasted].some(anyNonZero)) return false;
     }
     return true;
+};
+
+/**
+ * One key per person, as `partitionSquadPlayers` keys EI rows: the account
+ * when there is one, else the entity itself. Never the character name — a
+ * non-squad player in WvW has no account and is named after their rank title
+ * ("Gold Invader"), which unrelated people share.
+ */
+const memberKeyOf = (entity: any): string => {
+    const key = getEntityAccountKey(entity);
+    return key !== null && key.startsWith('acct:') ? key : `id:${entity.id}`;
 };
 
 /**
@@ -224,7 +250,7 @@ export const getFightSquadMembers = (details: any): any[] => {
     const out: any[] = [];
     for (const entity of squadEntities(details?.native ?? {})) {
         if (isEntityCombatInactive(details, entity.id)) continue;
-        const key = getEntityAccountKey(entity) ?? `id:${entity.id}`;
+        const key = memberKeyOf(entity);
         if (seen.has(key)) continue;
         seen.add(key);
         out.push(entity);
@@ -240,7 +266,7 @@ export const getFightFriendlyMembers = (details: any): any[] => {
     const seen = new Set<string>();
     const out: any[] = [];
     for (const entity of friendlyPlayerEntities(details?.native ?? {})) {
-        const key = getEntityAccountKey(entity) ?? `id:${entity.id}`;
+        const key = memberKeyOf(entity);
         if (seen.has(key)) continue;
         seen.add(key);
         out.push(entity);

@@ -155,6 +155,32 @@ describe('unit 8b sentinels — fight-level results', () => {
         expect(getFightSquadCount({ ...ei, native: { ...native, entities: [...native.entities, idle] } })).toBe(38);
     });
 
+    it('self-only boon generation does not make a squad member active (EI never read selfBuffs) — corpus fix', () => {
+        const idle = { id: 9999, instid: 9999, account: 'Idle.0000', character: 'Idle', role: 'squad', elite_spec: 'Firebrand', combat_participant: true };
+        const zeroDefenses = Object.fromEntries(Object.keys(native.blocks.defenses.by_entity['17']).map((k) => [k, 0]));
+        const withBoons = (generation: Record<string, number>) => ({
+            ...ei,
+            native: {
+                ...native,
+                entities: [...native.entities, idle],
+                blocks: {
+                    ...native.blocks,
+                    defenses: { by_entity: { ...native.blocks.defenses.by_entity, 9999: zeroDefenses } },
+                    boons: { ...native.blocks.boons, by_entity: { ...native.blocks.boons.by_entity, 9999: { 1122: { generation } } } },
+                },
+            },
+        });
+        expect(getFightSquadCount(withBoons({ self_pct: 40, group_pct: 0, squad_pct: 0 }))).toBe(37);
+        expect(getFightSquadCount(withBoons({ self_pct: 40, group_pct: 5, squad_pct: 1 }))).toBe(38);
+    });
+
+    it('friendly players without an account are one each, even when they share a rank-title name — corpus fix', () => {
+        const pug = (id: number) => ({ id, instid: id, account: null, character: 'Gold Invader', role: 'friendly_player', elite_spec: 'Scrapper' });
+        const base = getFightFriendlyCount(details());
+        const withPugs = { ...ei, native: { ...native, entities: [...native.entities, pug(9001), pug(9002)] } };
+        expect(getFightFriendlyCount(withPugs)).toBe(base + 2);
+    });
+
     function details() { return { ...ei, native }; }
 });
 

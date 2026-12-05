@@ -189,6 +189,11 @@ export const unit8bChecks: Check[] = [
         description: 'replay squad DPS samples (count, sum) and damage-spike count from the native damage lanes',
         run: (ctx) => {
             const payload: any = buildReplayFightPayload(log(ctx, ctx.details), 0);
+            // No replay payload (no arena projection for this map): neither the
+            // EI-era nor the native code builds DPS samples or spikes, so there is
+            // nothing to compare. The gate is the native movement data on both
+            // sides, unchanged by unit 8b.
+            if (!payload) return [{ key: 'fight', field: 'payload', ei: 'not built', native: 'not built' }];
             const dps = computeSquadDpsSamplesEi(ctx.eiOnly);
             const spikes = computeDamageSpikeEventsEi(ctx.eiOnly);
             return [
@@ -205,6 +210,7 @@ export const unit8bChecks: Check[] = [
         note: 'Same-second spikes were in roster order (EI players[] vs native entities); native tie-breaks on member key. Neither is wrong.',
         run: (ctx) => {
             const payload: any = buildReplayFightPayload(log(ctx, ctx.details), 0);
+            if (!payload) return [{ key: 'fight', field: 'payload', ei: 'not built', native: 'not built' }];
             const spikes = computeDamageSpikeEventsEi(ctx.eiOnly);
             return spikes.map((s, i) => ({ key: `s${i}`, field: 'magnitude', ei: s.magnitude, native: payload?.damageSpikeEvents?.[i]?.magnitude ?? null }));
         },
