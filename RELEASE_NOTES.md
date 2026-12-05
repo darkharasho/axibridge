@@ -1,5 +1,13 @@
 # Release Notes
 
+Version v3.33.0 — December 5, 2026
+
+## Fixes
+- "Allies Revived" now counts real revives: downed squad members picked back up by another player, by hand or with a revive skill. It used to show 0 in nearly every fight.
+- Discord "Distance to Tag" leaves the commander out, since the commander's distance to themselves is always 0.
+- Enemy teams the game gives no colour are now shown as separate teams on Discord and the log card, the way Elite Insights splits them, instead of one combined summary. When there are several, Discord numbers them ("Unknown 1", "Unknown 2").
+- Older `.zevtc` logs from arcdps and axidps still work the same way.
+
 Version v3.32.0 — December 5, 2026
 
 ## Faster parsing
