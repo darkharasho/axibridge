@@ -53,7 +53,7 @@ Never place a real, un-anonymized log here. `axilog anonymize <in> <out>` (or th
 `<stem>_axidps.zevtc` beside `<stem>.axlog`) to prove a fight parsed through its `.axlog` gives the
 same details as a fresh `.zevtc` parse.
 
-It was made with axilog's `to_axlog` example at tag v1.22.0 (regenerated for `RESULTS_VERSION` 2), from the committed `.anon.zevtc`:
+It was made with axilog's `to_axlog` example at tag v1.24.0 (regenerated for `RESULTS_VERSION` 3), from the committed `.anon.zevtc`:
 
 ```sh
 cargo run -q -p axilog-api --example to_axlog -- fixtures/wvw-small.anon.zevtc wvw-small.anon.axlog --results
