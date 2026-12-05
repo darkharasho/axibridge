@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 describe('computeStatsAggregation (attendance ledger)', () => {
     it('uses fight start/end timestamps before uploadTime for squad-time spans', () => {
@@ -8,7 +9,7 @@ describe('computeStatsAggregation (attendance ledger)', () => {
                 status: 'success',
                 filePath: 'attendance-1',
                 uploadTime: '2026-02-01T10:00:00Z',
-                details: {
+                details: withPlayerStatsNative({
                     timeStartStd: '2026-02-01T00:00:00Z',
                     timeEndStd: '2026-02-01T01:00:00Z',
                     durationMS: 60 * 60 * 1000,
@@ -28,13 +29,13 @@ describe('computeStatsAggregation (attendance ledger)', () => {
                     targets: [],
                     skillMap: {},
                     buffMap: {}
-                }
+                })
             },
             {
                 status: 'success',
                 filePath: 'attendance-2',
                 uploadTime: '2026-02-01T16:00:00Z',
-                details: {
+                details: withPlayerStatsNative({
                     timeStartStd: '2026-02-01T01:00:00Z',
                     timeEndStd: '2026-02-01T02:00:00Z',
                     durationMS: 60 * 60 * 1000,
@@ -54,7 +55,7 @@ describe('computeStatsAggregation (attendance ledger)', () => {
                     targets: [],
                     skillMap: {},
                     buffMap: {}
-                }
+                })
             }
         ];
 

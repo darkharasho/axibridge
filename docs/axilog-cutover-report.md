@@ -1286,6 +1286,118 @@ empty to empty over them. `mergeSkillUsage.test.ts`, `aggregatorFrames.test.ts` 
 fixtures are untouched (follow-up 11). `specialBuffOutputAgg` is empty on every axilog parse (F3), and
 the oracle asserts that emptiness on both sides rather than pretending to cover it.
 
+
+### Unit 8a — player aggregation, per-player totals migrated (2026-12-04)
+
+Every per-player metric total `computePlayerAggregation` accumulates into `playerStats` now reads the
+native entity joined to each EI player (`instanceID` ↔ `instid`): the dashboard scalars, `defenseTotals`
+(with minion damage taken), `supportTotals`, `healingTotals`, `offenseTotals`/`offenseRateWeights`,
+`damageModTotals`/`incomingDamageModTotals`, and the incoming non-damaging condition uptimes. One new
+reader, `packages/bridge-metrics/src/nativePlayerTotals.ts`, projects `blocks.defenses`, `support`,
+`cc.by_entity`, `contribution`, curated `damage.per_target[].detail`, `minions`, `damage_mods` and
+`self_effects` onto the metric field names `statsMetrics.ts` is keyed on (those names are the
+published metric ids, not EI shape); `nativeHealing.ts` gained `getEntityAllyRows`. A squad player
+with no joined entity contributes no native-derived value, and an absent block writes nothing (no
+zero keys standing in for "not measured"). Oracles:
+`packages/bridge-metrics/src/__tests__/nativePlayerTotals.test.ts` (20 tests) and
+`src/test/__tests__/unit8aPlayerAggregation.oracle.test.ts` (19 tests, against the frozen
+`src/test/legacy/computePlayerAggregationEi.ts` over shimmed EI); corpus checks
+`scripts/corpus-oracle/checks/unit8a.ts`. No axilog or schema change (schema 1.0, axilog 1.24.0).
+Plan: `docs/superpowers/plans/2026-12-04-axilog-native-unit8a-player-aggregation.md`.
+
+**Field map** (37 squad players on `wvw-small.anon.zevtc`):
+
+| EI read | Native source | Result |
+|---|---|---|
+| `defenses[0]` (23 fields: blocked/evaded/dodge/missed/interrupted/invulned counts, barrier, condition/power/strike/life-leech/breakbar taken, downs, deaths, received CC, strips taken) | `blocks.defenses.by_entity[id]` | 37/37 each |
+| `defenses[0].damageTaken` | `damage…taken` | 37/37 |
+| `support[0]` (cleanses ×3, arcdps cleanses ×3, strips ×4, resurrects) | `blocks.support…` | 37/37 each |
+| `support[0].boonStripsTime`, `boonStripDownContribution{,Time}` (s) | `strips_duration_ms / 1000`, `contribution…downs_contribution.strips{,_duration_ms / 1000}` | 37/37 |
+| `stunBreak` / `removedStunDuration` (s) | `cc…stun_breaks` / `removed_stun_duration_ms / 1000` | 37/37 |
+| `statsTargets[t][0]` summed (22 columns incl. kills, downs, interrupts) | `damage…per_target[t].detail` summed over curated `t` | 37/37 curated; 1-37/37 unfiltered |
+| `dpsAll[0].damage` / `breakbarDamage` | `damage…total` / `breakbar_damage_dealt` | 37/37 |
+| `dpsAll[0].dps` (integer) | `damage…dps` (unrounded) | 37/37 after rounding, max \|Δ\| 0.496 |
+| `outgoingHealingAllies`/`outgoingBarrierAllies`, categorised via `players[allyIdx]` | `healing…detail.by_ally[allyId]`, category from the ally entity | 37/37 (12 category sums each) |
+| `rotation` res-utility casts | `rotation…casts` by signed id, names via `getSkillInfo` | equal (`resUtility*` keys) |
+| `minions[].totalDamageTakenDist` by name | `blocks.minions` via `catalogs.minions[minion_id].name` | 37/37; 35/35 rows |
+| `damageModifiers` / `incomingDamageModifiers` phase 0 | `damage_mods…overall`, signed id (negative = incoming) | 728/728 rows |
+| `stabGeneration` | `computeSquadStabilityGenerationNative` (unit 6) | 9/37 exact, max \|Δ\| 0.886 s |
+| `activeTimes[0]` / `profession` / `durationMS` | `active_ms` / `elite_spec` / `encounter.duration_ms` | 37/37 |
+| squad `buffUptimes` condition rows | `blocks.self_effects` | EI 0/1,343 rows → native 192 cells |
+
+Corpus-check measurement on the fixture: `unit8a.scalars` 962/962, `dps` 37/37, `professions` 37/37,
+`defenseTotals` 814/814, `defenseMinions` 15/15, `supportTotals` 814/814, `healingTotals` 186/186,
+`offenseTotals` 851/851, `damageMods` 2912/2912; the excluded twins measure `stab` 9/37,
+`criticalRate` 9/74 and `incomingUptime` 0/192, each the reviewed difference below.
+
+**F1 — Critical Rate uses the per-target denominator.** EI's `statsTargets` carries no
+`critableDirectDamageCount` (0/37), so the rate-denominator guard substituted `statsAll`'s whole-fight
+pair — every hit including NPCs (224/226 on entity 17). Native `detail` reports `critable_direct_count`
+per target, so Critical Rate is now the enemy-player rate like every other offense column (131/131 on
+entity 17), and the substitution (with its three guards) is deleted. Native is right.
+
+**F2 — strips under the `duration`/`tiered` methods (follow-up 8, resolved).** `getPlayerStrips`
+passed EI's `boonStripsTime` (seconds) as ms. The native path feeds `strips_duration_ms`, as unit 6
+did for incoming strips. `count` (the default) is unchanged; `duration` reads 1000× higher (correct)
+in `strips`, `supportTotals.boonStrips` and `offenseTotals.boonStrips`, and `tiered` stops putting
+every strip in the short tier.
+
+**F3 — DPS is unrounded.** EI emits `dps` as an integer per log; native is `total / duration`. Summed
+per player across logs, the difference is < 0.5 per log.
+
+**F4 — incoming non-damaging conditions gain uptime (absent → present).** axilog's EI output never put
+a condition in a squad player's `buffUptimes` (0 of 1,343 rows on the fixture), so the
+`applicationsFromUptime` that EI-proper logs carried for incoming Weakness, Cripple, Chill,
+Immobilize, Vulnerability, Blind, Fear, Slow and Taunt has been missing on every axilog parse.
+`blocks.self_effects` carries them (192 player × condition cells here) and the aggregator applies the
+EI formula (avg stacks for intensity effects, else uptime %, times active time). The Conditions
+section prefers `applicationsFromUptime` when present, so incoming non-damaging conditions now show
+seconds of uptime rather than hit counts or nothing — the EI-proper behaviour. The squad-wide total is
+summed per log and folded once, so merged per-fight frames stay bit-exact with the direct aggregation
+(float addition across players is not associative; the frame-parity test caught it).
+
+**Stability** is unit 6's native generation (same bounded 3-dp rounding difference); `stabGeneration`
+is no longer mutated onto EI players and `applySquadStabilityGeneration` is no longer called here.
+
+**Traps.** Three support times are EI seconds and stay published as seconds (`boonStripsTime`,
+`boonStripDownContributionTime`, `removedStunDuration`); `appliedCrowdControlDuration` is ms on both
+sides. `per_target` must go through `curatedTargetPredicate` (unfiltered sums match as few as 1/37).
+The by-ally category comes from the ALLY entity (`role`, `subgroup`), not a positional index. The
+cleanse-scope availability counters test field PRESENCE, so the projection keeps an older axilog's
+support row free of the arcdps keys it never carried. Res-utility keys use the raw signed cast id.
+
+**Carry set.** Added `blocks.minions` (61.7 KB on the fixture), `catalogs.minions` (1.0 KB),
+`blocks.damage_mods.by_entity` (61.9 KB — `damage_mods.personal` is not read) and
+`blocks.self_effects` (47.9 KB). ≈ 172.5 KB total. The real-seam guard asserts every unit-8a reader
+gives the same answer on the carry set as on a full parse. `blocks.hit_stats` is not needed (only the
+deleted EI rate fallback read its counterpart).
+
+**Allowlist — five reviewed entries, all "native is right":** stability rounding (bounded at 0.886 s);
+DPS rounding (bounded at 0.5); strip duration units (exactly EI × 1000 under `duration`); Critical
+Rate per-target denominator (asserted equal to the curated sums); incoming non-damaging condition
+uptime (asserted exactly against the EI formula). Everything else in `playerStats`, and everything
+the aggregator returns outside `playerStats`/`incomingCondiTotals`, is deep-equal to the frozen EI
+aggregator.
+
+**Tests restated.** Hand-built EI fixtures that assert these totals now pass through
+`withPlayerStatsNative` (`src/test/nativePlayerStubs.ts`), which restates `defenses`, `support`,
+`statsTargets`, `dpsAll`, ally healing, minions, damage modifiers and rotation as native rows with
+every expected value kept (`computePlayerAggregation.test.ts`, `dpsDamageAggregation`,
+`mvpProfiles`, `computeStatsAggregation.{attendance,minParticipation,topStatsLeaderboards,healing}`,
+`StatsView.healing.integration`, `damageModifierAggregation`). Three tests that pinned EI-only
+behaviour were restated against the native field: `stunBreakSource` (the v3.24 relocation is moot),
+`offenseRateDenominator` (the fallback is deleted) and `battleStandardHits` (curated
+`per_target.by_skill` hits). The damage-modifier regression in `damageModifierSummaries` runs over
+the anonymized fixture, because the `test-fixtures/native` snapshots predate the carry (follow-up 11).
+
+**What remains of unit 8a** (`computePlayerAggregation.ts` still reads EI here): fight-level
+aggregates (wins/losses, squad/enemy downs and deaths, squad size, enemy count and professions —
+`getFightDownsDeaths`/`getFightOutcome` are exported and shared); the global `skillDamageMap` and
+`incomingSkillDamageMap`; mitigation (`precomputeGlobalEnemySkillStats`, `totalDamageTaken` outcomes,
+minion rows); and the roster iteration itself (identity, commander tag, the distance fallback,
+`characterNames`, fight timestamps, the revive-summary key). The special-buff `statesPerSource`
+output half still has no native source (follow-up 12).
+
 ---
 
 ## 6. Test evidence
@@ -1394,9 +1506,10 @@ Gates:
 7. **~~Enemy profession~~ and skill/buff icons** (§4.3) — enemy profession **resolved in 0.3.2**
    (§1.6). Skill and buff icons still need a GW2 skill database axilog does not carry. Lowest
    priority: cosmetic, with working fallbacks.
-8. **`dashboardMetrics.getPlayerStrips` feeds EI `support[0].boonStripsTime` (seconds) as ms** — the
+8. **~~`dashboardMetrics.getPlayerStrips` feeds EI `support[0].boonStripsTime` (seconds) as ms~~ RESOLVED for the aggregator in unit 8a** (native `computeEntityStrips` feeds ms; the EI function is unchanged for its remaining callers) — the
    same bug unit 6 fixed for incoming strips (§5, Unit 6). Only the non-default `duration`/`tiered`
-   methods are affected. Fix when unit 8 migrates it.
+   methods are affected. Still open for the EI function's remaining callers, `computeFightDiffMode`
+   (unit 4/6 surface) and `discord.ts` (unit 10).
 9. **`computeSquadHealing`/`computeSquadBarrier` sum all allies, not the squad.** 9.6 % of the
    fixture's healing (80,366 of 838,003) goes to `friendly_player` rows. `computeFightBreakdown`'s
    old "squad-scoped" comment on `squadBarrierGenerated` was wrong (now corrected; numbers unchanged).
@@ -1419,3 +1532,7 @@ Gates:
     in the spec's unit table; migrate with the replay surfaces.
 15. **Regenerate `test-fixtures/native/*.json`** (extends 11) so the frame tests also carry
     `blocks.rotation` and `blocks.squad_buffs`.
+16. **Finish unit 8a** — the rest of `computePlayerAggregation.ts` (fight-level aggregates, the global
+    skill damage maps, mitigation, the roster iteration and identity); see "What remains of unit 8a"
+    under §5, Unit 8a. The `test-fixtures/native` regeneration (11/15) should also carry
+    `blocks.minions`, `damage_mods.by_entity` and `self_effects`.

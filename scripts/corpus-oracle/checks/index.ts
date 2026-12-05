@@ -12,6 +12,7 @@ import { damageChecks } from './damage';
 import { boonsConditionsChecks } from './boonsConditions';
 import { defenseSupportChecks } from './defenseSupport';
 import { unit7Checks } from './unit7';
+import { unit8aChecks } from './unit8a';
 
 export const CHECKS: Check[] = [
     ...rosterEncounterChecks,
@@ -19,4 +20,5 @@ export const CHECKS: Check[] = [
     ...boonsConditionsChecks,
     ...defenseSupportChecks,
     ...unit7Checks,
+    ...unit8aChecks,
 ];

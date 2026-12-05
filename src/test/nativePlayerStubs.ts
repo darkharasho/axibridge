@@ -1,0 +1,261 @@
+/**
+ * Restates a hand-built, EI-shaped details object as the native rows unit 8a's
+ * per-player totals read, so aggregation tests written in EI's vocabulary keep
+ * their expected values. Test-only; deleted with the EI path at Step N.
+ *
+ * Mechanical rules (each block is written only when some player carries its
+ * EI source, so "block absent" stays expressible):
+ *
+ * - every `players[]` entry gets a native entity (`squad`, or
+ *   `friendly_player` for `notInSquad`) joined by `instanceID` <-> `instid`;
+ *   a player with no `instanceID` gets one (`100 + index`), as
+ *   `withBreakdownNative` does. Entities already in `details.native` are kept
+ *   and joined by `instid`, else by account;
+ * - every EI target index `t` becomes an `enemy_player` entity `900 + t` (900
+ *   is the id unit-4/7 stubs already use for "the enemy");
+ * - `activeTimes[0]` -> `replay.by_entity[id].active_ms`; `durationMS` ->
+ *   `encounter.duration_ms`;
+ * - `defenses[0]` -> `blocks.defenses` (+ `damage.taken`);
+ * - `support[0]` -> `blocks.support`; `stunBreak`/`removedStunDuration` (from
+ *   `defenses[0]` when present there, else `support[0]`; seconds) ->
+ *   `blocks.cc`; `boonStripDownContribution` -> `blocks.contribution`;
+ * - `statsAll[0].appliedCrowdControl{,Duration}` -> `cc.applied_*`;
+ * - `dpsAll[0]` -> `damage.{total,dps,breakbar_damage_dealt}`;
+ *   `statsTargets[t][0]` -> `damage.per_target[900+t].detail`;
+ * - the EI down-contribution chain -> `contribution.downs_contribution.damage`;
+ * - `outgoingHealingAllies`/`outgoingBarrierAllies` -> `healing.detail.by_ally`;
+ * - `minions[]` -> `blocks.minions` + `catalogs.minions`;
+ * - `damageModifiers` / `incomingDamageModifiers` (phase 0; EI incoming ids are
+ *   already negative) -> `damage_mods.by_entity[id].overall`;
+ * - `rotation` -> `blocks.rotation` casts (unless a stub already has them).
+ */
+const U32 = 2 ** 32;
+const unsigned = (id: number) => (id < 0 ? id + U32 : id);
+const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+const DEFENSES: Record<string, string> = {
+    blockedCount: 'blocked_count', evadedCount: 'evaded_count', dodgeCount: 'dodge_count',
+    missedCount: 'missed_count', interruptedCount: 'interrupted_count', invulnedCount: 'invulned_count',
+    damageBarrier: 'barrier_damage', damageBarrierCount: 'barrier_count',
+    conditionDamageTaken: 'condition_damage', conditionDamageTakenCount: 'condition_count',
+    powerDamageTaken: 'power_damage', powerDamageTakenCount: 'power_count',
+    strikeDamageTaken: 'strike_damage', strikeDamageTakenCount: 'strike_count',
+    lifeLeechDamageTaken: 'life_leech_damage', lifeLeechDamageTakenCount: 'life_leech_count',
+    breakbarDamageTaken: 'breakbar_damage', breakbarDamageTakenCount: 'breakbar_count',
+    downCount: 'downs_taken', deadCount: 'deaths',
+    receivedCrowdControl: 'received_cc_count', receivedCrowdControlDuration: 'received_cc_duration_ms',
+    boonStrips: 'boon_strips_taken',
+};
+const SUPPORT: Record<string, string> = {
+    condiCleanse: 'cleanses', condiCleanseSelf: 'cleanses_self', condiCleanseMinions: 'cleanses_minions',
+    condiCleanseArcdps: 'cleanses_arcdps', condiCleanseArcdpsByMinion: 'cleanses_arcdps_by_minion',
+    condiCleanseArcdpsOnMinion: 'cleanses_arcdps_on_minion', boonStrips: 'strips', boonStripsArcdps: 'strips_arcdps',
+    boonStripsArcdpsByMinion: 'strips_arcdps_by_minion', boonStripsArcdpsOnMinion: 'strips_arcdps_on_minion',
+    resurrects: 'resurrects',
+};
+const TARGET: Record<string, string> = {
+    connectedDamageCount: 'connected_hits', connectedDmg: 'connected_damage',
+    connectedDirectDamageCount: 'direct_count', directDmg: 'direct_damage', criticalRate: 'crit_count',
+    criticalDmg: 'crit_damage', flankingRate: 'flank_count', glanceRate: 'glance_count',
+    critableDirectDamageCount: 'critable_direct_count', againstDownedCount: 'against_downed_count',
+    againstDownedDamage: 'against_downed_damage', missed: 'missed', evaded: 'evaded', blocked: 'blocked',
+    invulned: 'invulned', interrupts: 'interrupts', killed: 'killed', downed: 'downed',
+    downContribution: 'downs_contribution_damage', appliedCrowdControl: 'applied_total',
+    appliedCrowdControlDuration: 'applied_duration_ms', appliedCrowdControlDownContribution: 'applied_downs_contribution',
+    appliedCrowdControlDurationDownContribution: 'applied_duration_downs_contribution_ms',
+};
+
+/** Present on a native row only when the EI row carried it (newer axilog only). */
+const OPTIONAL_SUPPORT = new Set(['cleanses_minions', 'cleanses_arcdps', 'cleanses_arcdps_by_minion',
+    'cleanses_arcdps_on_minion', 'strips_arcdps', 'strips_arcdps_by_minion', 'strips_arcdps_on_minion']);
+
+/** EI's `computeDownContribution` chain, restated so stubs keep its answer. */
+const eiDownContribution = (p: any): number => {
+    const all = p?.statsAll?.[0]?.downContribution;
+    if (typeof all === 'number' && all > 0) return all;
+    let total = 0;
+    for (const list of p?.totalDamageDist ?? []) for (const e of list ?? []) total += n(e?.downContribution);
+    if (total > 0) return total;
+    for (const t of p?.statsTargets ?? []) total += n(t?.[0]?.downContribution);
+    return total;
+};
+
+export const withPlayerStatsNative = <T extends Record<string, any>>(details: T): T => {
+    const d: any = details;
+    const players: any[] = Array.isArray(d?.players) ? d.players : [];
+    const native = d.native
+        ? { ...d.native }
+        : { axilog: { schema: '1.0' }, entities: [], blocks: {}, catalogs: {}, coverage: {} };
+    const entities: any[] = [...(native.entities ?? [])];
+    const blocks: any = { ...(native.blocks ?? {}) };
+    const catalogs: any = { ...(native.catalogs ?? {}) };
+    const byEntity = (block: string) => {
+        blocks[block] = { ...(blocks[block] ?? {}), by_entity: { ...(blocks[block]?.by_entity ?? {}) } };
+        return blocks[block].by_entity as Record<string, any>;
+    };
+    const any = (pred: (p: any) => boolean) => players.some(pred);
+
+    let nextId = Math.max(-1, ...entities.map((e) => n(e.id)).filter((x) => x < 900)) + 1;
+    const ids: number[] = players.map((p, i) => {
+        const role = p?.notInSquad ? 'friendly_player' : 'squad';
+        if (p.instanceID === undefined) p.instanceID = 100 + i;
+        let entity = entities.find((e) => e.instid !== undefined && e.instid === p.instanceID)
+            ?? entities.find((e) => e.instid === undefined && e.role === role && e.account === p.account);
+        if (!entity) {
+            entity = { id: nextId++, account: p.account, character: p.name ?? p.account, role, elite_spec: p.profession };
+            entities.push(entity);
+        }
+        entity.instid = p.instanceID;
+        if (p.group !== undefined && entity.subgroup === undefined) entity.subgroup = p.group;
+        if (p.hasCommanderTag && !entity.commander) entity.commander = { guid: 'stub', segments: [[0, 1]], variant: 'stub' };
+        return Number(entity.id);
+    });
+    const maxTargets = Math.max(0, ...players.map((p) => (Array.isArray(p?.statsTargets) ? p.statsTargets.length : 0)),
+        Array.isArray(d.targets) ? d.targets.length : 0);
+    for (let t = 0; t < maxTargets; t++) {
+        if (!entities.some((e) => e.id === 900 + t)) {
+            entities.push({ id: 900 + t, role: 'enemy_player', profession: d.targets?.[t]?.profession });
+        }
+    }
+
+    if (d.durationMS !== undefined && native.encounter?.duration_ms === undefined) {
+        native.encounter = { ...(native.encounter ?? {}), duration_ms: d.durationMS };
+    }
+    if (any((p) => Array.isArray(p?.activeTimes))) {
+        const replay = byEntity('replay');
+        players.forEach((p, i) => {
+            if (!Array.isArray(p?.activeTimes)) return;
+            replay[ids[i]] = { ...(replay[ids[i]] ?? {}), active_ms: n(p.activeTimes[0]) };
+        });
+    }
+    if (any((p) => p?.defenses?.[0])) {
+        const defenses = byEntity('defenses');
+        players.forEach((p, i) => {
+            const src = p?.defenses?.[0];
+            if (!src) return;
+            const row: any = {};
+            for (const [ei, nat] of Object.entries(DEFENSES)) row[nat] = n(src[ei]);
+            row.boon_strips_taken_duration_ms = n(src.boonStripsTime) * 1000;
+            defenses[ids[i]] = row;
+        });
+    }
+    if (any((p) => p?.support?.[0] || p?.statsAll?.[0])) {
+        const support = byEntity('support');
+        const cc = byEntity('cc');
+        const contribution = byEntity('contribution');
+        players.forEach((p, i) => {
+            const sup = p?.support?.[0];
+            const def = p?.defenses?.[0];
+            const stats = p?.statsAll?.[0];
+            if (sup) {
+                const row: any = {};
+                for (const [ei, nat] of Object.entries(SUPPORT)) if (ei in sup || !OPTIONAL_SUPPORT.has(nat)) row[nat] = n(sup[ei]);
+                row.strips_duration_ms = n(sup.boonStripsTime) * 1000;
+                support[ids[i]] = row;
+            }
+            const stunSrc = def && 'stunBreak' in def ? def : sup;
+            cc[ids[i]] = {
+                ...(cc[ids[i]] ?? {}),
+                applied_total: n(stats?.appliedCrowdControl),
+                applied_duration_ms: n(stats?.appliedCrowdControlDuration),
+                stun_breaks: n(stunSrc?.stunBreak),
+                removed_stun_duration_ms: n(stunSrc?.removedStunDuration) * 1000,
+            };
+            const prev = contribution[ids[i]] ?? {};
+            contribution[ids[i]] = {
+                ...prev,
+                downs_contribution: {
+                    ...(prev.downs_contribution ?? {}),
+                    damage: prev.downs_contribution?.damage ?? eiDownContribution(p),
+                    strips: n(sup?.boonStripDownContribution),
+                    strips_duration_ms: n(sup?.boonStripDownContributionTime) * 1000,
+                },
+            };
+        });
+    }
+    if (any((p) => p?.dpsAll?.[0] || p?.statsTargets || p?.defenses?.[0])) {
+        const damage = byEntity('damage');
+        players.forEach((p, i) => {
+            const prev = damage[ids[i]] ?? {};
+            const perTarget: Record<string, any> = { ...(prev.per_target ?? {}) };
+            (p?.statsTargets ?? []).forEach((t: any, ti: number) => {
+                const src = t?.[0];
+                if (!src) return;
+                const detail: any = {};
+                for (const [ei, nat] of Object.entries(TARGET)) detail[nat] = n(src[ei]);
+                perTarget[900 + ti] = { total: n(src.totalDmg), ...(perTarget[900 + ti] ?? {}), detail };
+            });
+            damage[ids[i]] = {
+                ...prev,
+                total: prev.total ?? n(p?.dpsAll?.[0]?.damage),
+                dps: prev.dps ?? n(p?.dpsAll?.[0]?.dps),
+                breakbar_damage_dealt: prev.breakbar_damage_dealt ?? n(p?.dpsAll?.[0]?.breakbarDamage),
+                taken: prev.taken ?? n(p?.defenses?.[0]?.damageTaken),
+                per_target: perTarget,
+            };
+        });
+    }
+    if (any((p) => p?.extHealingStats?.outgoingHealingAllies || p?.extBarrierStats?.outgoingBarrierAllies)) {
+        const healing = byEntity('healing');
+        players.forEach((p, i) => {
+            const heal: any[] = p?.extHealingStats?.outgoingHealingAllies ?? [];
+            const barrier: any[] = p?.extBarrierStats?.outgoingBarrierAllies ?? [];
+            const byAlly: Record<string, any> = {};
+            const sum = (phases: any[] | undefined, f: string) => (phases ?? []).reduce((s, ph) => s + n(ph?.[f]), 0);
+            for (let a = 0; a < Math.max(heal.length, barrier.length); a++) {
+                const row = { healing: sum(heal[a], 'healing'), downed_healing: sum(heal[a], 'downedHealing'), barrier: sum(barrier[a], 'barrier') };
+                if (row.healing || row.downed_healing || row.barrier) byAlly[ids[a] ?? 800 + a] = row;
+            }
+            const prev = healing[ids[i]] ?? { runs_extension: false };
+            healing[ids[i]] = { ...prev, detail: { by_skill: {}, barrier_by_skill: {}, ...(prev.detail ?? {}), by_ally: byAlly } };
+        });
+    }
+    if (any((p) => Array.isArray(p?.minions))) {
+        const minions = byEntity('minions');
+        const catalog: Record<string, any> = { ...(catalogs.minions ?? {}) };
+        let mid = Object.keys(catalog).length;
+        players.forEach((p, i) => {
+            if (!Array.isArray(p?.minions)) return;
+            minions[ids[i]] = p.minions.map((m: any) => {
+                const minionId = mid++;
+                catalog[minionId] = { name: m?.name };
+                const taken: Record<string, any> = {};
+                for (const e of m?.totalDamageTakenDist?.[0] ?? []) {
+                    taken[unsigned(n(e?.id))] = { total: n(e?.totalDamage ?? e?.damageTaken), hits: n(e?.hits) };
+                }
+                return { minion_id: minionId, taken };
+            });
+        });
+        catalogs.minions = catalog;
+    }
+    if (any((p) => Array.isArray(p?.damageModifiers) || Array.isArray(p?.incomingDamageModifiers))) {
+        const mods = byEntity('damage_mods');
+        players.forEach((p, i) => {
+            const overall: Record<string, any> = { ...(mods[ids[i]]?.overall ?? {}) };
+            for (const m of [...(p?.damageModifiers ?? []), ...(p?.incomingDamageModifiers ?? [])]) {
+                const ph = m?.damageModifiers?.[0];
+                if (!ph) continue;
+                overall[String(m.id)] = {
+                    damage_gain: n(ph.damageGain), hit_count: n(ph.hitCount),
+                    total_hit_count: n(ph.totalHitCount), total_damage: n(ph.totalDamage),
+                };
+            }
+            mods[ids[i]] = { ...(mods[ids[i]] ?? {}), overall };
+        });
+    }
+    if (any((p) => Array.isArray(p?.rotation))) {
+        const rotation = byEntity('rotation');
+        players.forEach((p, i) => {
+            if (!Array.isArray(p?.rotation) || rotation[ids[i]]?.casts) return;
+            rotation[ids[i]] = {
+                ...(rotation[ids[i]] ?? {}),
+                casts: p.rotation.flatMap((r: any) => (r?.skills ?? []).map((sk: any) => ({
+                    skill_id: unsigned(n(r?.id)), cast_time_ms: n(sk?.castTime), duration_ms: n(sk?.duration),
+                    time_gained_ms: n(sk?.timeGained), quickness: n(sk?.quickness),
+                }))),
+            };
+        });
+    }
+    d.native = { ...native, entities, blocks, catalogs };
+    return details;
+};

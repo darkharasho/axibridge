@@ -83,10 +83,21 @@
  * Unit 7 (rotation & skills) adds `blocks.rotation` (161.3 KB on
  * `wvw-small.anon.zevtc` — whole: the `casts` arrays are ~157 KB and
  * `aftercast`, ~2.7 KB, is unit 8's `saved`/`wasted`) and `blocks.squad_buffs`
- * (39.4 KB, the special-buff uptimes). `blocks.self_effects` (47.9 KB) is not
+ * (39.4 KB, the special-buff uptimes). `blocks.self_effects` (47.9 KB) was not
  * read. Skill names, icons, auto-attack and proc flags come from
  * `catalogs.skills`, already carried for unit 4. A row without `casts` (the
  * cast gate never ran) is carried as-is: absence is the gate record.
+ *
+ * Unit 8a (player aggregation) adds `blocks.minions` (61.7 KB on
+ * `wvw-small.anon.zevtc`) and `catalogs.minions` (1.0 KB) for the Minion
+ * Damage Taken defense column: rows are keyed by `minion_id`, which only the
+ * catalog can name. It also adds `blocks.damage_mods.by_entity` (61.9 KB) for
+ * the per-player damage-modifier totals — narrowly: `damage_mods.personal`
+ * (the spec -> modifier classification) has no native reader yet. Everything
+ * else unit 8a's per-player totals read was already carried, except
+ * `blocks.self_effects` (47.9 KB), which unit 7 left behind: it is the only
+ * source of the conditions a squad player HELD (incoming non-damaging
+ * condition uptime). `blocks.hit_stats` is not carried.
  *
  * When a unit migrates, add its path and re-measure.
  */
@@ -111,6 +122,10 @@ export const CARRIED_PATHS = [
     'blocks.focus',
     'blocks.rotation',
     'blocks.squad_buffs',
+    'blocks.minions',
+    'catalogs.minions',
+    'blocks.damage_mods.by_entity',
+    'blocks.self_effects',
     'squad',
     'revives',
 ] as const;

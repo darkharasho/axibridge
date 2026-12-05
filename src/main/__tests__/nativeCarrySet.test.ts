@@ -22,10 +22,18 @@ import {
     getEntityStrips,
     getEntityStripDownContribution,
 } from '@axiapps/bridge-metrics/nativeSupport';
-import { getEntityAllyOutput, getEntityHealingSkillRows } from '@axiapps/bridge-metrics/nativeHealing';
+import { getEntityAllyOutput, getEntityHealingSkillRows, getEntityAllyRows } from '@axiapps/bridge-metrics/nativeHealing';
 import { getEntityIncomingSkillRows } from '@axiapps/bridge-metrics/nativeDamage';
 import { getEntityCasts } from '@axiapps/bridge-metrics/nativeSkills';
 import { getEntityHealingBreakdown, getEntitySpecialBuffRows } from '@axiapps/bridge-metrics/nativeSkillBreakdown';
+import {
+    getEntityMinionDamageTaken,
+    getEntityDefenseTotals,
+    getEntitySupportTotals,
+    getEntityTargetStats,
+    getEntityDamageModTotals,
+    getEntitySelfEffectRows,
+} from '@axiapps/bridge-metrics/nativePlayerTotals';
 
 const report = () => ({
     axilog: { schema: '1.0', version: '0.3.5' },
@@ -46,12 +54,13 @@ describe('buildNativeCarrySet', () => {
     });
 
     it('never carries a catalog no migrated reader needs', () => {
-        // `catalogs.skills` (unit 4) and `catalogs.buffs` (unit 5a) are
-        // whitelisted narrowly — `catalogs.minions` has no reader yet and
-        // must stay absent even though the fixture report carries it.
-        const out = buildNativeCarrySet(report()) as any;
-        expect(Object.keys(out.catalogs).sort()).toEqual(['buffs', 'skills']);
-        expect(out.catalogs.minions).toBeUndefined();
+        // `catalogs.skills` (unit 4), `catalogs.buffs` (unit 5a) and
+        // `catalogs.minions` (unit 8a) are whitelisted narrowly —
+        // `catalogs.damage_mods` has no reader yet and must stay absent even
+        // though the report carries it.
+        const out = buildNativeCarrySet({ ...report(), catalogs: { ...report().catalogs, damage_mods: { 4: 'w' } } }) as any;
+        expect(Object.keys(out.catalogs).sort()).toEqual(['buffs', 'minions', 'skills']);
+        expect(out.catalogs.damage_mods).toBeUndefined();
     });
 
     it('returns null for a non-report so the seam can attach nothing', () => {
@@ -197,10 +206,9 @@ describe('carry-set — unit 6 (defense, support, healing)', () => {
 describe('carry-set — unit 7 (rotation & skills)', () => {
     const base = { axilog: { schema: '1.0' }, entities: [], coverage: {} };
 
-    it('declares the two unit-7 paths and not self_effects', () => {
+    it('declares the two unit-7 paths', () => {
         expect(CARRIED_PATHS).toContain('blocks.rotation');
         expect(CARRIED_PATHS).toContain('blocks.squad_buffs');
-        expect(CARRIED_PATHS).not.toContain('blocks.self_effects');
     });
 
     it('carries a gate-off rotation row as-is (aftercast without casts), not an invented empty list', () => {
@@ -210,6 +218,30 @@ describe('carry-set — unit 7 (rotation & skills)', () => {
         }) as any;
         expect(out.blocks.rotation.by_entity['0'].casts).toBeUndefined();
         expect(out.blocks.rotation.by_entity['0'].aftercast.saved_count).toBe(1);
+    });
+});
+
+describe('carry-set — unit 8a (player aggregation)', () => {
+    it('declares blocks.minions, catalogs.minions, damage_mods.by_entity and self_effects, and not hit_stats', () => {
+        expect(CARRIED_PATHS).toContain('blocks.minions');
+        expect(CARRIED_PATHS).toContain('catalogs.minions');
+        expect(CARRIED_PATHS).toContain('blocks.damage_mods.by_entity');
+        expect(CARRIED_PATHS).toContain('blocks.self_effects');
+        expect(CARRIED_PATHS).not.toContain('blocks.damage_mods');
+        expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
+    });
+
+    it('carries damage_mods.by_entity and leaves damage_mods.personal behind', () => {
+        const out = buildNativeCarrySet({
+            axilog: { schema: '1.0' }, entities: [], coverage: {},
+            blocks: { damage_mods: { by_entity: { 0: { overall: { 10: { hit_count: 1 } } } }, personal: { Firebrand: [10] } } },
+        }) as any;
+        expect(out.blocks.damage_mods).toEqual({ by_entity: { 0: { overall: { 10: { hit_count: 1 } } } } });
+    });
+
+    it('omits blocks.minions when axilog omitted it, rather than inventing one', () => {
+        const out = buildNativeCarrySet({ axilog: { schema: '1.0' }, entities: [], coverage: {}, blocks: { support: { by_entity: {} } } }) as any;
+        expect(out.blocks.minions).toBeUndefined();
     });
 });
 
@@ -393,6 +425,22 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
                 expect(getEntityHealingBreakdown(details, e.id)).toEqual(getEntityHealingBreakdown(full, e.id));
             }
             expect(squad.reduce((s: number, e: any) => s + (getEntityCasts(details, e.id)?.length ?? 0), 0)).toBe(1715);
+
+            // Unit 8a — blocks.minions + catalogs.minions (names). Equality against a full parse.
+            for (const e of squad) {
+                expect(getEntityMinionDamageTaken(details, e.id)).toEqual(getEntityMinionDamageTaken(full, e.id));
+                expect(getEntityDefenseTotals(details, e.id)).toEqual(getEntityDefenseTotals(full, e.id));
+                expect(getEntitySupportTotals(details, e.id)).toEqual(getEntitySupportTotals(full, e.id));
+                expect(getEntityTargetStats(details, e.id)).toEqual(getEntityTargetStats(full, e.id));
+                expect(getEntityAllyRows(details, e.id)).toEqual(getEntityAllyRows(full, e.id));
+                expect(getEntityDamageModTotals(details, e.id)).toEqual(getEntityDamageModTotals(full, e.id));
+                expect(getEntitySelfEffectRows(details, e.id)).toEqual(getEntitySelfEffectRows(full, e.id));
+            }
+            expect(squad.some((e: any) => Object.keys(getEntityDamageModTotals(details, e.id)?.outgoing ?? {}).length > 0)).toBe(true);
+            expect(squad.some((e: any) => (getEntitySelfEffectRows(details, e.id)?.length ?? 0) > 0)).toBe(true);
+            const minionNames = squad.flatMap((e: any) => Object.keys(getEntityMinionDamageTaken(details, e.id) ?? {}));
+            expect(minionNames.length).toBeGreaterThan(0);
+            expect(minionNames.every((n: string) => n !== 'Unknown')).toBe(true);
             expect(squad.reduce((s: number, e: any) => s + (getEntitySpecialBuffRows(details, e.id)?.length ?? 0), 0)).toBeGreaterThan(0);
         }, 120_000);
     },

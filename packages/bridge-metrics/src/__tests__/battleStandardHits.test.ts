@@ -2,43 +2,42 @@ import { describe, expect, it } from 'vitest';
 import { computePlayerAggregation } from '../computePlayerAggregation';
 
 /**
- * Battle Standard Tracking counts connected hits of skill 14419 out of
- * `targetDamageDist`. Elite Insights puts `connectedHits` on every damage-dist
- * entry; axilog's `targetDamageDist` entries carry only `hits` (the
- * miss/block/evade/invuln flags live on `totalDamageDist` alone), so reading
- * `connectedHits` unconditionally rendered a hard 0 for every player.
+ * Battle Standard Tracking counts hits of Warrior's Battle Standard on the
+ * curated targets (enemy players). Since unit 8a it reads native
+ * `blocks.damage.by_entity[id].per_target[t].by_skill[id].hits` — the value
+ * axilog's EI `targetDamageDist` carried (its entries had `hits` only, which is
+ * why reading `connectedHits` there once rendered a hard 0) — and finds the
+ * skill id by catalog name.
  */
 
-const makePlayer = (targetDamageDist: any) => ({
-    account: 'TestPlayer.1234',
-    name: 'TestCharacter',
-    profession: 'Berserker',
-    notInSquad: false,
-    activeTimes: [60_000],
-    dpsAll: [{ damage: 100_000, dps: 1_667 }],
-    statsAll: [{ connectedDamageCount: 100 }],
-    support: [{ resurrects: 0 }],
-    defenses: [{ downCount: 0, deadCount: 0 }],
-    statsTargets: [[{ connectedDamageCount: 100, downed: 0, killed: 0 }]],
-    damage1S: [[]],
-    targetDamage1S: [[[]]],
-    targetDamageDist,
-    totalDamageDist: [[]],
-});
+const BATTLE_STANDARD = 14419;
 
-const aggregate = (targetDamageDist: any) => {
+const aggregate = (perTarget: Record<string, any>, opts: { catalogName?: string; entities?: any[]; damage?: boolean } = {}) => {
+    const entities = opts.entities ?? [
+        { id: 1, instid: 101, account: 'TestPlayer.1234', character: 'TestCharacter', role: 'squad', elite_spec: 'Berserker' },
+        { id: 900, role: 'enemy_player' },
+        { id: 901, role: 'enemy_player' },
+        { id: 950, role: 'npc' },
+    ];
     const { playerStats } = computePlayerAggregation({
         validLogs: [{
             status: 'success',
             filePath: 'test-log',
             details: {
                 durationMS: 60_000,
-                fightName: 'Test Fight',
                 success: true,
-                players: [makePlayer(targetDamageDist)],
+                players: [{ account: 'TestPlayer.1234', name: 'TestCharacter', profession: 'Berserker', notInSquad: false, instanceID: 101 }],
                 targets: [],
-                skillMap: { s14419: { name: 'Battle Standard', icon: '' } },
+                skillMap: {},
                 buffMap: {},
+                native: {
+                    axilog: { schema: '1.0' },
+                    encounter: { duration_ms: 60_000, kind: 'wvw' },
+                    entities,
+                    coverage: {},
+                    catalogs: { skills: { [BATTLE_STANDARD]: { name: opts.catalogName ?? 'Battle Standard' }, 1234: { name: 'Other' } } },
+                    blocks: opts.damage === false ? {} : { damage: { by_entity: { 1: { total: 100_000, dps: 1_667, taken: 0, per_target: perTarget } } } },
+                },
             },
         }] as any,
         method: 'count' as const,
@@ -50,24 +49,30 @@ const aggregate = (targetDamageDist: any) => {
     return ps!;
 };
 
-describe('battleStandardHits', () => {
-    it('counts connectedHits when Elite Insights reports them', () => {
-        const ps = aggregate([[[{ id: 14419, hits: 5, connectedHits: 4 }, { id: 1234, hits: 9, connectedHits: 9 }]]]);
-        expect(ps.offenseTotals.battleStandardHits).toBe(4);
-    });
+const row = (hits: number) => ({ total: hits * 100, hits, min: 100, max: 100, crit_hits: 0, flank_hits: 0 });
 
-    it('falls back to hits on axilog entries, which omit connectedHits', () => {
-        // axilog emits one entry per landed hit, each with `hits: 1`.
-        const ps = aggregate([
-            [[{ id: 14419, hits: 1, crit: 0 }, { id: 14419, hits: 1, crit: 1 }]],
-            [[{ id: 14419, hits: 1, crit: 1 }, { id: 999, hits: 7 }]],
-        ]);
+describe('battleStandardHits (native per_target)', () => {
+    it('sums hits on enemy-player targets only', () => {
+        const ps = aggregate({
+            900: { total: 1, detail: {}, by_skill: { [BATTLE_STANDARD]: row(2), 1234: row(9) } },
+            901: { total: 1, detail: {}, by_skill: { [BATTLE_STANDARD]: row(1) } },
+            950: { total: 1, detail: {}, by_skill: { [BATTLE_STANDARD]: row(40) } },
+        });
         expect(ps.offenseTotals.battleStandardHits).toBe(3);
     });
 
-    it('keeps an Elite Insights zero at zero rather than reading hits', () => {
-        // 3 swings, all missed/blocked: connectedHits is a real 0.
-        const ps = aggregate([[[{ id: 14419, hits: 3, connectedHits: 0 }]]]);
-        expect(ps.offenseTotals.battleStandardHits ?? 0).toBe(0);
+    it('keeps a real zero at zero when no hit landed', () => {
+        const ps = aggregate({ 900: { total: 0, detail: {}, by_skill: { 1234: row(4) } } });
+        expect(ps.offenseTotals.battleStandardHits).toBe(0);
+    });
+
+    it('writes no column when the catalog has no Battle Standard', () => {
+        const ps = aggregate({ 900: { total: 1, detail: {}, by_skill: { [BATTLE_STANDARD]: row(2) } } }, { catalogName: 'Banner of Strength' });
+        expect(ps.offenseTotals.battleStandardHits).toBeUndefined();
+    });
+
+    it('writes no column when blocks.damage is absent (not measured)', () => {
+        const ps = aggregate({}, { damage: false });
+        expect(ps.offenseTotals.battleStandardHits).toBeUndefined();
     });
 });

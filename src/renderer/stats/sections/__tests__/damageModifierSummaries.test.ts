@@ -1,17 +1,8 @@
 // src/renderer/stats/sections/__tests__/damageModifierSummaries.test.ts
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { buildModSummaries, hasPersonalModClassification } from '../damageModifierSummaries';
 import { computeStatsSync } from '../../incrementalAggregation';
-
-/**
- * Read at runtime, not `import`ed: a static import of a native fixture gives
- * `tsc --noEmit` a multi-megabyte structural literal and blows its heap.
- */
-const fixture = (name: string) => JSON.parse(
-    readFileSync(resolve(process.cwd(), `test-fixtures/native/${name}.json`), 'utf8'),
-);
+import { shimmedOracleFixture } from '../../../../test/shimmedOracle';
 
 const MOD_MAP = {
     d32: { name: 'Personal Mod', icon: '', description: '', incoming: false },
@@ -82,9 +73,14 @@ describe('buildModSummaries without a personal-mod catalog', () => {
 });
 
 describe('regression: natively parsed logs render damage modifiers', () => {
+    // Per-player modifier totals read native `blocks.damage_mods` since unit
+    // 8a. The `test-fixtures/native` snapshots (axilog 1.10.2) predate that
+    // carry, so this runs over the anonymized fixture parsed both ways instead
+    // (the EI half shimmed, as the app holds it).
+    const { ei, native } = shimmedOracleFixture();
     const stats: any = computeStatsSync({
-        logs: ['20260117-180259', '20260117-180458'].map((n, i) => ({
-            id: `log-${i}`, filePath: `t-${i}.zevtc`, details: fixture(n),
+        logs: [0, 1].map((i) => ({
+            id: `log-${i}`, filePath: `t-${i}.zevtc`, details: { ...ei, native },
         })) as any,
     }).stats;
 

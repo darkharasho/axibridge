@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
 import { DEFAULT_ENABLED_TOP_STATS } from '../stats/topStatsCatalog';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 /**
  * Builds a minimal valid log entry for a given set of player accounts.
@@ -10,7 +11,7 @@ function makeLog(id: string, playerAccounts: string[]) {
     return {
         status: 'success',
         filePath: id,
-        details: {
+        details: withPlayerStatsNative({
             durationMS: 60_000,
             players: playerAccounts.map(account => ({
                 account,
@@ -26,7 +27,7 @@ function makeLog(id: string, playerAccounts: string[]) {
             targets: [],
             skillMap: {},
             buffMap: {}
-        }
+        })
     };
 }
 

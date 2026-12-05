@@ -43,3 +43,28 @@ export const getEntityHealingSkillRows = (details: any, entityId: number): Nativ
         total: Number(v?.total ?? 0),
         hits: Number(v?.hits ?? 0),
     }));
+
+/** One ally's share of an entity's outgoing healing, keyed by the ALLY's entity id. */
+export interface NativeAllyRow { allyId: number; healing: number; downedHealing: number; barrier: number }
+
+/**
+ * `detail.by_ally` as rows — the native form of EI's positional
+ * `outgoingHealingAllies`/`outgoingBarrierAllies`, which callers indexed into
+ * `players[]` to classify the ally (squad / group / self / off-squad). Natively
+ * the classification comes from the ally ENTITY (`role`, `subgroup`), and the
+ * healer appears at its own id. `null` = not measured (no block, or no
+ * `detail` on this row); `[]` = block present, this entity healed nobody.
+ */
+export const getEntityAllyRows = (details: any, entityId: number): NativeAllyRow[] | null => {
+    if (!hasHealingBlock(details)) return null;
+    const row = rowOf(details, entityId);
+    if (!row) return [];
+    const byAlly = row.detail?.by_ally;
+    if (!byAlly) return null;
+    return Object.entries<any>(byAlly).map(([allyId, v]) => ({
+        allyId: Number(allyId),
+        healing: Number(v?.healing ?? 0),
+        downedHealing: Number(v?.downed_healing ?? 0),
+        barrier: Number(v?.barrier ?? 0),
+    }));
+};

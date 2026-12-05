@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
 import { DEFAULT_ENABLED_TOP_STATS } from '../stats/topStatsCatalog';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 type PlayerSpec = {
     account: string;
@@ -20,7 +21,7 @@ function makeLog(id: string, players: PlayerSpec[]) {
     return {
         status: 'success',
         filePath: id,
-        details: {
+        details: withPlayerStatsNative({
             durationMS: 60_000,
             players: players.map((p) => ({
                 account: p.account,
@@ -45,7 +46,7 @@ function makeLog(id: string, players: PlayerSpec[]) {
             targets: [],
             skillMap: {},
             buffMap: {},
-        },
+        }),
     };
 }
 

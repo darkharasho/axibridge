@@ -8,6 +8,7 @@ import {
     mergePlayerAggregationAccumulators,
 } from '../computePlayerAggregation';
 import { buildRollupData } from '../rollup';
+import { withPlayerStatsNative } from '../../../../src/test/nativePlayerStubs';
 
 const FIXTURES = path.resolve(__dirname, '../../../../test-fixtures/boon-trimmed');
 const loadLog = (name: string) => ({
@@ -63,7 +64,7 @@ describe('duplicate player entries (same account)', () => {
         ...over
     });
     const dupLog = {
-        details: {
+        details: withPlayerStatsNative({
             durationMS: 60000,
             success: true,
             players: [
@@ -73,7 +74,7 @@ describe('duplicate player entries (same account)', () => {
             targets: [],
             skillMap: {},
             buffMap: {}
-        }
+        })
     };
 
     it('credits one logsJoined and one stackedLogCount per person per log', () => {
@@ -173,7 +174,7 @@ describe('revivesCompleted', () => {
     });
 
     const aggregateOneLog = (details: any) => computePlayerAggregation({
-        validLogs: [{ details }], method: 'count', skillDamageSource: 'target', splitPlayersByClass: false
+        validLogs: [{ details: withPlayerStatsNative(details) }], method: 'count', skillDamageSource: 'target', splitPlayersByClass: false
     }).playerStats.get('Reviver');
 
     it('accumulates completed revives separately from attempts', () => {
