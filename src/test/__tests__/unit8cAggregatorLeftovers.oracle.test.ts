@@ -202,3 +202,26 @@ describe('unit 8c oracle — fight-outcome copies removed', () => {
         expect(ingestLogFightDiffMode({ ...log, details: eiOnly }, 0)).toMatchObject({ targetFocus: [] });
     });
 });
+
+import { buildReplayFightPayload } from '../../renderer/stats/incrementalAggregation';
+import { buildFightLabelV2, computeFightAvgPosition, resolveMapFromDetails } from '../../shared/mapUtils';
+
+describe('unit 8c oracle — the replay label from the native encounter, not fightName', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const details = { ...ei, native };
+
+    it('label and map key equal what EI fightName produced', () => {
+        const payload: any = buildReplayFightPayload({ filePath: 'anon.zevtc', details }, 0);
+        expect(ei.fightName).toBe('Detailed WvW - Green Alpine Borderlands');
+        expect(payload.label).toBe(buildFightLabelV2({ zone: ei.fightName, durationMs: ei.durationMS, avgPosition: computeFightAvgPosition(details) }));
+        expect(payload.mapKey).toBe(resolveMapFromDetails(details, ei.fightName));
+        expect(payload.durationMs).toBe(ei.durationMS);
+    });
+
+    it('sentinel: a PvE encounter names itself; without an encounter label the log name is used, not fightName', () => {
+        const pve = { ...details, native: { ...native, encounter: { ...native.encounter, encounter_name: 'Vale Guardian' } } };
+        expect((buildReplayFightPayload({ filePath: 'anon.zevtc', details: pve }, 0) as any).label).toMatch(/^Vale Guardian/);
+        const unnamed = { ...details, fightName: 'Should Not Be Read', native: { ...native, encounter: { ...native.encounter, map: '' } } };
+        expect((buildReplayFightPayload({ filePath: 'anon.zevtc', encounterName: 'From Log', details: unnamed }, 0) as any).label).toMatch(/^From Log/);
+    });
+});

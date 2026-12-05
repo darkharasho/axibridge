@@ -217,7 +217,9 @@ export const buildBoonTables = (logs: Array<{ details?: any }>, splitPlayersByCl
         const details = log.details;
         if (!details) return;
 
-        const durationMs = Number(details?.native?.encounter?.duration_ms ?? details.durationMS ?? 0);
+        // Native only (unit 8c): the roster above is native, so a log without
+        // `encounter` contributes no rows to weight anyway.
+        const durationMs = Number(details?.native?.encounter?.duration_ms ?? 0);
 
         // Buff metadata comes from the catalog, which states `kind` outright.
         // The old path sniffed a `classification` string that EI never sets,
