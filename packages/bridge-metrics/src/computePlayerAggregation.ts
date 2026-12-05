@@ -14,7 +14,9 @@ import { PlayerRoleClassification } from './roles';
 import { normalizeAccountName, partitionSquadPlayers } from './playerIdentity';
 import { getEntityProfession, squadEntities } from './nativeRoster';
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
-import { getBuffMeta } from './nativeBoons';
+import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
+import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
+import { GENERIC_SKILL_ICON } from './nativeSkills';
 import { deriveReviveLogSummary } from './reviveDerivation';
 
 export interface PlayerStats {
@@ -590,19 +592,6 @@ export const precomputeGlobalEnemySkillStats = (log: any, acc: PlayerAggregation
     });
 };
 
-const targetRowsByLog = new WeakMap<object, boolean>();
-/** Whether any player in the log has an enemy-target damage row. */
-const logHasTargetRows = (details: any): boolean => {
-    if (!details || typeof details !== 'object') return false;
-    const cached = targetRowsByLog.get(details);
-    if (cached !== undefined) return cached;
-    const has = (details.players ?? []).some((pl: any) =>
-        (pl?.targetDamageDist ?? []).some((group: any) =>
-            (group ?? []).some((list: any) => Array.isArray(list) && list.length > 0)));
-    targetRowsByLog.set(details, has);
-    return has;
-};
-
 export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators, options: PlayerAggregationOptions) => {
     const { method, skillDamageSource, splitPlayersByClass } = options;
     const details = log.details;
@@ -747,18 +736,14 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         ? Number(Object.keys(details.skillMap).find((key) => details.skillMap?.[key]?.name === 'Battle Standard')?.replace(/^s/, ''))
         : null;
 
-    // Per-log set of character names running the arcdps heal addon, sourced from
-    // EI's `usedExtensions`. This is ground truth — empty extHealingStats are emitted
-    // for every player regardless of addon presence, so we can't infer from those.
-    const healAddonCharacters = new Set<string>();
-    const usedExtensions = Array.isArray((details as any).usedExtensions) ? (details as any).usedExtensions : [];
-    usedExtensions.forEach((ext: any) => {
-        if (ext?.name !== 'Healing Stats') return;
-        const running = Array.isArray(ext.runningExtension) ? ext.runningExtension : [];
-        running.forEach((charName: any) => {
-            if (typeof charName === 'string' && charName.length > 0) healAddonCharacters.add(charName);
-        });
-    });
+    // Unit 7: the three computeSpecialTables input slices (special buffs
+    // received, healing breakdown, player skill breakdown) read native. EI
+    // players join to native entities by instanceID <-> instid, never by id.
+    const nativeEntityByInstid = new Map<number, any>();
+    for (const entity of (Array.isArray(details?.native?.entities) ? details.native.entities : [])) {
+        const instid = Number(entity?.instid);
+        if (Number.isFinite(instid) && !nativeEntityByInstid.has(instid)) nativeEntityByInstid.set(instid, entity);
+    }
 
     // One increment per person per log: duplicate entries for the same
     // identity (relog / build swap / subgroup move) must not inflate attendance.
@@ -852,6 +837,52 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         s.supportActiveMs += activeMs;
         s.healingActiveMs += activeMs;
 
+        const nativeEntity = nativeEntityByInstid.get(Number((p as any).instanceID));
+
+        // Special buffs, received half -- from blocks.squad_buffs (unit 7).
+        // Same math the EI loop below used: `stacking ? presence : uptime` is
+        // the uptime percent, and `uptime` is avg stacks for intensity buffs.
+        // Written first so its specialBuffMeta entries win the has-guarded
+        // write in the EI loop.
+        if (nativeEntity) {
+            const entityActiveMs = getEntityActiveMs(details, nativeEntity.id, details.durationMS || 0);
+            getEntitySpecialBuffRows(details, nativeEntity.id)?.forEach((row) => {
+                const buffId = `b${row.buffId}`;
+                const { uptime, presence, stacking } = row;
+                if ((!Number.isFinite(uptime) || uptime <= 0) && (!Number.isFinite(presence) || presence <= 0)) return;
+                const uptimeFactor = stacking ? (Number.isFinite(uptime) ? uptime : 0) : (Number.isFinite(uptime) ? uptime / 100 : 0);
+                const totalMs = uptimeFactor * entityActiveMs;
+                const uptimePercentRaw = stacking ? presence : uptime;
+                const uptimePercentFactor = Math.min(Math.max(Number.isFinite(uptimePercentRaw) ? uptimePercentRaw : 0, 0), 100) / 100;
+                const uptimeMs = uptimePercentFactor * entityActiveMs;
+                const hasTotalMs = Number.isFinite(totalMs) && totalMs > 0;
+                const hasUptimeMs = Number.isFinite(uptimeMs) && uptimeMs > 0;
+                if (!hasTotalMs && !hasUptimeMs) return;
+
+                if (!acc.specialBuffMeta.has(buffId)) {
+                    // The parse shim backfills EI buffMap icons the same way.
+                    acc.specialBuffMeta.set(buffId, { name: row.name, stacking, icon: row.icon ?? GENERIC_SKILL_ICON });
+                }
+                const entityProfession = getEntityProfession(nativeEntity);
+                const agg = ensureSpecialBuffEntry(
+                    acc.specialBuffAgg,
+                    buffId,
+                    identity.key,
+                    identity.accountLabel,
+                    s.profession || entityProfession || 'Unknown'
+                );
+                const prof = entityProfession || s.profession;
+                if (prof && prof !== 'Unknown') {
+                    agg.professions.add(prof);
+                    agg.professionTimeMs[prof] = (agg.professionTimeMs[prof] || 0) + entityActiveMs;
+                    agg.profession = prof;
+                }
+                agg.totalMs += hasTotalMs ? totalMs : 0;
+                agg.uptimeMs += hasUptimeMs ? uptimeMs : 0;
+                agg.durationMs += entityActiveMs;
+            });
+        }
+
         if (Array.isArray(p.buffUptimes) && p.buffUptimes.length > 0) {
             const classifier = makeBuffClassifier(details);
             // OPTIMIZATION: Pre-filter to non-damaging buffs only to skip 30-40 of 50 buffs upfront
@@ -909,27 +940,12 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                     s.incomingConditions[conditionName] = incomingEntry;
                 }
 
+                // Has-guarded: the native write above wins. Kept for the
+                // statesPerSource output half below (unit 8 / finding F3);
+                // the received half (specialBuffAgg) is native since unit 7.
                 if (!acc.specialBuffMeta.has(buffId)) {
                     acc.specialBuffMeta.set(buffId, { name: meta?.name, stacking, icon: meta?.icon });
                 }
-
-                const specialBucketKey = identity.key;
-                const agg = ensureSpecialBuffEntry(
-                    acc.specialBuffAgg,
-                    buffId,
-                    specialBucketKey,
-                    identity.accountLabel,
-                    s.profession || p.profession || 'Unknown'
-                );
-                const prof = p.profession || s.profession;
-                if (prof && prof !== 'Unknown') {
-                    agg.professions.add(prof);
-                    agg.professionTimeMs[prof] = (agg.professionTimeMs[prof] || 0) + activeMs;
-                    agg.profession = prof;
-                }
-                agg.totalMs += hasTotalMs ? totalMs : 0;
-                agg.uptimeMs += hasUptimeMs ? uptimeMs : 0;
-                agg.durationMs += activeMs;
 
                 const statesPerSource = (buff?.statesPerSource && typeof buff.statesPerSource === 'object')
                     ? buff.statesPerSource
@@ -1254,12 +1270,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         };
         const playerProfession = p.profession || 'Unknown';
 
-        // Healing Breakdown (per-skill)
-        const extractPhase0 = (dist: any) => {
-            if (!Array.isArray(dist)) return [];
-            const phase0 = dist[0];
-            return Array.isArray(phase0) ? phase0 : [];
-        };
+        // Healing Breakdown (per-skill) -- from blocks.healing (unit 7).
         const healingPlayerKey = identity.key;
         let healingBd = acc.healingBreakdownMap.get(healingPlayerKey);
         if (!healingBd) {
@@ -1278,34 +1289,30 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         if (playerProfession && !healingBd.professionList.includes(playerProfession)) {
             healingBd.professionList.push(playerProfession);
         }
-        if (typeof p.name === 'string' && healAddonCharacters.has(p.name)) {
+        const nativeHealing = nativeEntity ? getEntityHealingBreakdown(details, nativeEntity.id) : null;
+        if (nativeHealing?.hasHealAddon) {
             healingBd.hasHealAddon = true;
             const ps = acc.playerStats.get(healingPlayerKey);
             if (ps) ps.hasHealAddon = true;
         }
-        const pushHealingSkillEntry = (entry: any, skillMap: Map<string, PlayerHealingSkillEntry>, totalField: string) => {
-            if (!entry?.id) return;
-            const amount = Number(entry[totalField] || 0);
-            if (!Number.isFinite(amount) || amount <= 0) return;
-            const { name, icon } = resolveSkillMeta(entry);
-            const skillId = `s${canonicalSkillId(details, entry.id)}`;
-            let existing = skillMap.get(skillId);
-            if (!existing) {
-                existing = { id: skillId, name, icon, total: 0, hits: 0, max: 0 };
-                skillMap.set(skillId, existing);
-            }
-            if (existing.name.startsWith('Skill ') && !name.startsWith('Skill ')) existing.name = name;
-            if (!existing.icon && icon) existing.icon = icon;
-            existing.total += amount;
-            existing.hits += Number(entry.hits || 0);
-            existing.max = Math.max(existing.max, Number(entry.max || 0));
+        const foldHealingSkills = (from: Map<string, PlayerHealingSkillEntry>, into: Map<string, PlayerHealingSkillEntry>) => {
+            from.forEach((row, skillId) => {
+                let existing = into.get(skillId);
+                if (!existing) {
+                    existing = { id: skillId, name: row.name, icon: row.icon, total: 0, hits: 0, max: 0 };
+                    into.set(skillId, existing);
+                }
+                if (existing.name.startsWith('Skill ') && !row.name.startsWith('Skill ')) existing.name = row.name;
+                if (!existing.icon && row.icon) existing.icon = row.icon;
+                existing.total += row.total;
+                existing.hits += row.hits;
+                existing.max = Math.max(existing.max, row.max);
+            });
         };
-        extractPhase0(p.extHealingStats?.totalHealingDist).forEach((entry: any) => {
-            pushHealingSkillEntry(entry, healingBd!.healingSkills, 'totalHealing');
-        });
-        extractPhase0(p.extBarrierStats?.totalBarrierDist).forEach((entry: any) => {
-            pushHealingSkillEntry(entry, healingBd!.barrierSkills, 'totalBarrier');
-        });
+        if (nativeHealing) {
+            foldHealingSkills(nativeHealing.healingSkills, healingBd.healingSkills);
+            foldHealingSkills(nativeHealing.barrierSkills, healingBd.barrierSkills);
+        }
 
         const pushSkillDamageEntry = (entry: any) => {
             if (!entry?.id) return;
@@ -1348,54 +1355,10 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             playerBreakdown.professionList.push(playerProfession);
         }
         playerBreakdown.totalFightMs += details.durationMS || 0;
-        // Min/Max Hit come from enemy-target rows only. `totalDamageDist` also
-        // counts hits on NPCs — lords, guards, siege, ambient critters — and a
-        // crit on a critter can read 150k+, so a total row (the 'total' source,
-        // or the supplement below) must not set them. The fallback is decided
-        // per LOG: a player who only hit NPCs in a log with enemy targets has
-        // no real max, but a log with no target rows at all (golem, PvE) keeps
-        // the total rows' min/max.
-        const targetHitRange = new Map<number, { min: number; max: number }>();
-        p.targetDamageDist?.forEach((targetGroup: any) => {
-            targetGroup?.forEach((list: any) => {
-                list?.forEach((entry: any) => {
-                    const id = Number(entry?.id);
-                    if (!Number.isFinite(id)) return;
-                    const range = targetHitRange.get(id) || { min: Infinity, max: 0 };
-                    const entryMin = Number(entry?.min);
-                    if (Number.isFinite(entryMin) && entryMin > 0) range.min = Math.min(range.min, entryMin);
-                    range.max = Math.max(range.max, Number(entry?.max || 0));
-                    targetHitRange.set(id, range);
-                });
-            });
-        });
-        const hasTargetRows = logHasTargetRows(details);
-        const pushPlayerSkillEntry = (entry: any) => {
-            if (!entry?.id) return;
-            const { name, icon } = resolveSkillMeta(entry);
-            const skillId = `s${canonicalSkillId(details, entry.id)}`;
-            let skillEntry = playerBreakdown!.skills.get(skillId);
-            if (!skillEntry) {
-                skillEntry = { id: skillId, name, icon, damage: 0, downContribution: 0, hits: 0, casts: 0, min: Infinity, max: 0 };
-                playerBreakdown!.skills.set(skillId, skillEntry);
-            }
-            if (skillEntry.name.startsWith('Skill ') && !name.startsWith('Skill ')) skillEntry.name = name;
-            if (!skillEntry.icon && icon) skillEntry.icon = icon;
-            skillEntry.damage += Number(entry.totalDamage || 0);
-            skillEntry.downContribution += Number(entry.downContribution || 0);
-            skillEntry.hits += Number(entry.hits || 0);
-            const range = hasTargetRows ? targetHitRange.get(Number(entry.id)) : undefined;
-            const entryMin = hasTargetRows ? Number(range?.min ?? Infinity) : Number(entry.min);
-            if (Number.isFinite(entryMin) && entryMin > 0) {
-                skillEntry.min = Math.min(skillEntry.min, entryMin);
-            }
-            skillEntry.max = Math.max(skillEntry.max, hasTargetRows ? Number(range?.max ?? 0) : Number(entry.max || 0));
-        };
         if (skillDamageSource === 'total') {
             p.totalDamageDist?.forEach((list: any) => {
                 list?.forEach((entry: any) => {
                     pushSkillDamageEntry(entry);
-                    pushPlayerSkillEntry(entry);
                 });
             });
         } else {
@@ -1412,7 +1375,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                             targetSkillTotals.set(skillId, existing);
                         }
                         pushSkillDamageEntry(entry);
-                        pushPlayerSkillEntry(entry);
                     });
                 });
             });
@@ -1426,7 +1388,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                         const target = targetSkillTotals.get(skillId);
                         if (!target) {
                             pushSkillDamageEntry(entry);
-                            pushPlayerSkillEntry(entry);
                             return;
                         }
                         const totalDamage = Number(entry?.totalDamage || 0);
@@ -1446,27 +1407,33 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                             max: 0
                         };
                         pushSkillDamageEntry(reconciledEntry);
-                        pushPlayerSkillEntry(reconciledEntry);
                     });
                 });
             }
         }
-        // Inject cast counts from rotation data. A skill that was cast but
-        // dealt no damage (weapon swap, utilities, heals, boon skills) gets a
-        // zero-damage row of its own, so the breakdown lists every cast.
-        if (Array.isArray(p.rotation)) {
-            p.rotation.forEach((rot: any) => {
-                if (!rot?.id) return;
-                const count = rot.skills?.length || 0;
-                if (count <= 0) return;
-                const skillId = `s${canonicalSkillId(details, rot.id)}`;
+        // Player skill breakdown -- from blocks.damage / contribution /
+        // rotation (unit 7; nativeSkillBreakdown holds the enemy-target, hits
+        // and down-contribution rules). The global skillDamageMap above stays
+        // on EI until unit 8.
+        if (nativeEntity) {
+            const nativeSkills = getEntitySkillBreakdown(details, nativeEntity.id, {
+                source: skillDamageSource === 'total' ? 'total' : 'target',
+                supplement: !details?.detailedWvW,
+            });
+            nativeSkills.forEach((row, skillId) => {
                 let skillEntry = playerBreakdown!.skills.get(skillId);
                 if (!skillEntry) {
-                    const { name, icon } = resolveSkillMeta(rot);
-                    skillEntry = { id: skillId, name, icon, damage: 0, downContribution: 0, hits: 0, casts: 0, min: Infinity, max: 0 };
+                    skillEntry = { id: skillId, name: row.name, icon: row.icon, damage: 0, downContribution: 0, hits: 0, casts: 0, min: Infinity, max: 0 };
                     playerBreakdown!.skills.set(skillId, skillEntry);
                 }
-                skillEntry.casts += count;
+                if (skillEntry.name.startsWith('Skill ') && !row.name.startsWith('Skill ')) skillEntry.name = row.name;
+                if (!skillEntry.icon && row.icon) skillEntry.icon = row.icon;
+                skillEntry.damage += row.damage;
+                skillEntry.downContribution += row.downContribution;
+                skillEntry.hits += row.hits;
+                skillEntry.casts += row.casts;
+                skillEntry.min = Math.min(skillEntry.min, row.min);
+                skillEntry.max = Math.max(skillEntry.max, row.max);
             });
         }
         if (p.totalDamageTaken) {
@@ -1632,9 +1599,9 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         if (!ps) continue;
         for (const row of getEntityConditionDamageTakenRows(details, entity.id)) {
             const finalName = row.conditionName;
-            // Native `catalogs.buffs` carries no icon field, so these come from
-            // DEFAULT_CONDITION_ICONS -- which is where every icon the EI path
-            // produced came from too. `conditionIconMap` returns an EMPTY map
+            // These come from DEFAULT_CONDITION_ICONS -- which is where every
+            // icon the EI path produced came from too. (Native `catalogs.buffs`
+            // does carry `icon`; an earlier comment here said it did not.) `conditionIconMap` returns an EMPTY map
             // when built from no buffMap, so it must not be consulted here.
             const conditionIcon = getDefaultConditionIcon(finalName);
             // For condition damage the skill IS the buff, so the per-skill

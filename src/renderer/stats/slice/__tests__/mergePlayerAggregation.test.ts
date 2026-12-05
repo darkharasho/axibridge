@@ -10,6 +10,7 @@ import {
     PLAYER_STATS_MERGE_RULES,
 } from '../../computePlayerAggregation';
 import { encodeState, decodeState } from '../stateCodec';
+import { parseFile, parseFileEi } from '@axiapps/axilog';
 
 /**
  * Read at runtime rather than `import`ed: a static import of these fixtures
@@ -25,6 +26,19 @@ const LOGS = ['20260117-175120', '20260117-180135', '20260117-180259'].map(fixtu
     filePath: `test-${i}.zevtc`,
     details,
 }));
+
+// The test-fixtures/native snapshots (axilog 1.10.2) predate the unit-7 carry
+// set: no blocks.rotation / squad_buffs / healing, so the player skill
+// breakdown, healing breakdown and special-buff slices are empty for them.
+// ANON_LOGS -- three copies of the anonymized fixture, EI + native, as the app
+// holds them -- is what keeps those slices' merge parity from being vacuous.
+// Regenerating the snapshots is cutover follow-up 11.
+const ANON_FILE = resolve(process.cwd(), 'test-fixtures/axilog/wvw-small.anon.zevtc');
+const ANON_DETAILS = {
+    ...parseFileEi(ANON_FILE, { everything: true } as any),
+    native: parseFile(ANON_FILE, { everything: true } as any),
+};
+const ANON_LOGS = [0, 1, 2].map((i) => ({ id: `anon-${i}`, filePath: `anon-${i}.zevtc`, details: ANON_DETAILS }));
 
 const OPTIONS = { method: 'count' as const, skillDamageSource: 'target', splitPlayersByClass: false };
 
@@ -179,6 +193,7 @@ describe('player aggregation merge equivalence', () => {
         expect(Object.keys(acc.skillDamageMap).length).toBeGreaterThan(10);
         expect(acc.playerSkillBreakdownMap.size).toBeGreaterThan(5);
         expect(acc.healingBreakdownMap.size).toBeGreaterThan(5);
+        const anon = ingestAll(ANON_LOGS);
         expect(acc.globalEnemySkillStats.size).toBeGreaterThan(0);
         expect(acc.mitigationCumulativeCounts.size).toBeGreaterThan(100);
         expect(acc.mitigationMinionCumulativeCounts.size).toBeGreaterThan(10);
@@ -187,14 +202,27 @@ describe('player aggregation merge equivalence', () => {
         expect(Object.keys(acc.incomingCondiTotals).length).toBeGreaterThan(0);
         expect(Object.keys(acc.enemyProfessionCounts).length).toBeGreaterThan(0);
         // Cast-only skills (weapon swap at minimum) get zero-damage rows.
-        expect([...acc.playerSkillBreakdownMap.values()].some((row) =>
+        expect([...anon.playerSkillBreakdownMap.values()].some((row) =>
             [...row.skills.values()].some((skill) => skill.damage === 0 && skill.casts > 0))).toBe(true);
-        // These fixtures carry real non-boon buffs (WvW Reinforced Armor /
-        // Borderlands Bloodlust, food/utility effects, etc.) alongside the 12
-        // boons, so the special-buff gate is exercised here too. The gate's
-        // own boon/condition classification is pinned synthetically below and
-        // against a full log in bridge-metrics' `specialBuffs.native.test.ts`.
-        expect(acc.specialBuffAgg.size).toBeGreaterThan(0);
+        // The anonymized fixture carries real non-boon buffs in
+        // blocks.squad_buffs (155 of them), so the special-buff slice is
+        // exercised here too. The gate's own classification is pinned
+        // synthetically below and against a full log in bridge-metrics'
+        // `specialBuffs.native.test.ts`.
+        expect(anon.specialBuffAgg.size).toBe(155);
+        expect([...anon.healingBreakdownMap.values()].some((row) => row.healingSkills.size > 0)).toBe(true);
+    });
+
+    it('is not vacuous: breakdown and special-buff merge parity over logs that carry the unit-7 blocks', () => {
+        const direct = ingestAll(ANON_LOGS);
+        expect(direct.playerSkillBreakdownMap.size).toBe(37);
+        expect(direct.specialBuffAgg.size).toBe(155);
+        const merged = mergedAcc(ANON_LOGS);
+        for (const key of ['playerSkillBreakdownMap', 'healingBreakdownMap', 'specialBuffAgg', 'specialBuffMeta'] as const) {
+            expect({ [key]: merged[key] }).toEqual({ [key]: direct[key] });
+        }
+        expect(finalized(mergedAcc(ANON_LOGS))).toEqual(finalized(ingestAll(ANON_LOGS)));
+        expect(diffNodes(finalized(mergedAcc(ANON_LOGS, true)), finalized(ingestAll(ANON_LOGS)))).toEqual([]);
     });
 
     it('reproduces the all-fights player stats from per-fight accumulators', () => {
@@ -260,8 +288,8 @@ describe('player aggregation merge equivalence', () => {
         // A rotation cast whose skill dealt no damage in its own fight is
         // dropped by ingest unless an earlier fight already created the row.
         // Without the pending-cast replay the sliced totals read low here.
-        const merged = mergedAcc(LOGS);
-        const direct = ingestAll(LOGS);
+        const merged = mergedAcc(ANON_LOGS);
+        const direct = ingestAll(ANON_LOGS);
         const casts = (acc: any) => [...acc.playerSkillBreakdownMap.values()]
             .reduce((t: number, row: any) => t + [...row.skills.values()]
                 .reduce((n: number, sk: any) => n + sk.casts, 0), 0);

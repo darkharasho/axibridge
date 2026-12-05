@@ -282,6 +282,64 @@ describe('incoming skill damage: player-sourced split', () => {
     });
 });
 
+/**
+ * Unit 7: the player skill breakdown reads native (`blocks.damage`,
+ * `blocks.contribution`, `blocks.rotation`, `catalogs.skills`), joined to EI
+ * players by `instanceID` <-> `instid`. These hand-built cases are written in
+ * EI's vocabulary; `withNative` restates each player's `totalDamageDist` as
+ * `by_skill` (EI `connectedHits` -> native `hits`, EI `hits` ->
+ * `outcomes.attempt_hits`), its `targetDamageDist` as an `enemy_player`
+ * `per_target` row, any `npcTargetDamage` rows as an `npc` `per_target` row
+ * (the trap the min/max rule exists for), and `rotation` as `casts`.
+ */
+const U32 = 2 ** 32;
+const unsignedKey = (id: number) => String(id < 0 ? id + U32 : id);
+const withNative = (details: any) => {
+    const players: any[] = details.players ?? [];
+    const ENEMY = 900;
+    const NPC = 901;
+    const bySkill = (rows: any[], native: 'total' | 'target') => Object.fromEntries((rows ?? []).map((r: any) => [
+        unsignedKey(r.id),
+        native === 'total'
+            ? { total: r.totalDamage, hits: r.connectedHits ?? r.hits, outcomes: { attempt_hits: r.hits }, min: r.min, max: r.max }
+            : { total: r.totalDamage, hits: r.hits, min: r.min, max: r.max },
+    ]));
+    players.forEach((p, i) => { p.instanceID = i + 1; });
+    const damage: Record<string, any> = {};
+    const rotation: Record<string, any> = {};
+    players.forEach((p, i) => {
+        const perTarget: Record<string, any> = {};
+        const targetRows = (p.targetDamageDist ?? []).flatMap((g: any) => (g ?? []).flatMap((l: any) => l ?? []));
+        if (targetRows.length > 0) perTarget[ENEMY] = { by_skill: bySkill(targetRows, 'target') };
+        if (p.npcTargetDamage) perTarget[NPC] = { by_skill: bySkill(p.npcTargetDamage, 'target') };
+        damage[i] = { by_skill: bySkill(p.totalDamageDist?.[0] ?? [], 'total'), per_target: perTarget };
+        if (Array.isArray(p.rotation)) {
+            rotation[i] = {
+                casts: p.rotation.flatMap((r: any) => (r.skills ?? []).map((sk: any) => ({
+                    skill_id: Number(unsignedKey(r.id)), cast_time_ms: sk.castTime ?? 0, duration_ms: 0, time_gained_ms: 0, quickness: 0,
+                }))),
+            };
+        }
+    });
+    const skills = Object.fromEntries(Object.entries<any>(details.skillMap ?? {}).map(([k, v]) =>
+        [unsignedKey(Number(k.slice(1))), { name: v.name, ...(v.icon ? { icon: v.icon } : {}) }]));
+    return {
+        ...details,
+        native: {
+            axilog: { schema: '1.0' },
+            encounter: { duration_ms: details.durationMS },
+            entities: [
+                ...players.map((p, i) => ({ id: i, instid: i + 1, account: p.account, character: p.name, role: 'squad', elite_spec: p.profession })),
+                { id: ENEMY, instid: 9000, role: 'enemy_player' },
+                { id: NPC, instid: 9001, role: 'npc' },
+            ],
+            catalogs: { skills },
+            blocks: { damage: { by_entity: damage }, rotation: { by_entity: rotation } },
+            coverage: {},
+        },
+    };
+};
+
 describe('player skill breakdown: min/max hit', () => {
     // Ghastly Breach (42355) landed one 157,297 crit on an ambient Mosquito —
     // a real log. Only the total row sees it; the enemy-target rows do not.
@@ -298,10 +356,13 @@ describe('player skill breakdown: min/max hit', () => {
         targetDamageDist: [[[
             { id: 29852, totalDamage: 12_000, hits: 2, connectedHits: 2, min: 3_000, max: 9_000 },
         ]]],
+        npcTargetDamage: [
+            { id: 42355, totalDamage: 157_297, hits: 1, min: 157_297, max: 157_297 },
+        ],
         ...over,
     });
     const run = (p: any, skillDamageSource: string, others: any[] = []) => {
-        const log = { details: { durationMS: 60000, success: true, players: [p, ...others], targets: [], skillMap: {}, buffMap: {} } };
+        const log = { details: withNative({ durationMS: 60000, success: true, players: [p, ...others], targets: [], skillMap: {}, buffMap: {} }) };
         const result = computePlayerAggregation({ validLogs: [log], method: 'count', skillDamageSource, splitPlayersByClass: false });
         return result.playerSkillBreakdownMap.get('Hitter.1234')!.skills;
     };
@@ -319,6 +380,7 @@ describe('player skill breakdown: min/max hit', () => {
     });
 
     it('keeps total-row hits in a log with no enemy-target rows at all', () => {
+        // The NPC-target row is still there; it does not count as an enemy-target row.
         const skills = run(player({ targetDamageDist: [] }), 'total');
         expect(skills.get('s42355')!.max).toBe(157_297);
     });
@@ -339,10 +401,10 @@ describe('player skill breakdown: cast-only skills', () => {
         targetDamageDist: [[[{ id: 29852, totalDamage: 12_000, hits: 2, connectedHits: 2, min: 3_000, max: 9_000 }]]],
     };
     const log = {
-        details: {
+        details: withNative({
             durationMS: 60000, success: true, players: [player], targets: [], buffMap: {},
             skillMap: { 's-2': { name: 'Weapon Swap', icon: 'swap.png' } },
-        },
+        }),
     };
 
     it('lists a skill that was cast but dealt no damage', () => {

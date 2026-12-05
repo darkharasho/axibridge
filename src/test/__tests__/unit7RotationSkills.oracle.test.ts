@@ -9,6 +9,9 @@ import { computeSkillUsageData } from '../../renderer/stats/computeSkillUsageDat
 import { computeSkillUsageDataEi } from '../legacy/computeSkillUsageDataEi';
 import { createRotationTimelineAccumulator, ingestLogRotationTimeline, decodeRotation } from '../../renderer/stats/computeRotationTimeline';
 import { ingestLogRotationTimelineEi } from '../legacy/computeRotationTimelineEi';
+import { computePlayerAggregation } from '@axiapps/bridge-metrics';
+import { computePlayerAggregation as computePlayerAggregationEi } from '../legacy/computePlayerAggregationEi';
+import { computeSpecialTables } from '../../renderer/stats/computeSpecialTables';
 
 const ALLOWLIST: DivergenceAllowlist = {
     'skillUsage.autoAttack': {
@@ -146,5 +149,104 @@ describe('unit 7 sentinels — rotation timeline', () => {
         ingestLogRotationTimeline({ filePath: 'f', details: { ...ei, native: { ...native, blocks: { ...native.blocks, rotation: { by_entity: byEntity } } } } }, acc);
         expect(acc.fights).toEqual([]);
         expect(acc.recorded).toBe(false);
+    });
+});
+
+const AGG_ALLOWLIST: DivergenceAllowlist = {
+    'breakdown.tieOrder': {
+        reason: 'Neither is wrong. computeSpecialTables sorts skills by damage then casts; rows tied on both '
+            + '(cast-only skills with equal casts) keep Map insertion order, which was EI rotation-list order '
+            + 'and is first-cast order natively. Compared with ties broken by id; the sort keys are asserted.',
+    },
+    'breakdown.mergedIcon': {
+        reason: 'Native is right; same rule as skillUsage.mergedIcon. EI took a merged row\'s art from the first id '
+            + 'pushed, so s78312 showed generic art for one player and real art for another in one log. '
+            + '7/948 player-breakdown and 4/216 healing-breakdown entries, all on canonical-merged rows.',
+    },
+};
+
+const withoutIcons = (m: Map<string, any>) => Object.fromEntries([...m].map(([k, v]) => [k, {
+    ...v,
+    skills: v.skills && Object.fromEntries([...v.skills].map(([sk, s]: any) => [sk, { ...s, icon: undefined }])),
+    healingSkills: v.healingSkills && Object.fromEntries([...v.healingSkills].map(([sk, s]: any) => [sk, { ...s, icon: undefined }])),
+    barrierSkills: v.barrierSkills && Object.fromEntries([...v.barrierSkills].map(([sk, s]: any) => [sk, { ...s, icon: undefined }])),
+}]));
+
+describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables inputs (skillDamageSource=%s)', (source) => {
+    const { ei, native } = shimmedOracleFixture();
+    const opts = { method: 'count' as any, skillDamageSource: source, splitPlayersByClass: false };
+    const next = computePlayerAggregation({ validLogs: [{ details: { ...ei, native } }], ...opts });
+    const prev = computePlayerAggregationEi({ validLogs: [{ details: ei }], ...opts });
+
+    it('player skill breakdown matches EI on every numeric field and name (948 entries)', () => {
+        expect(withoutIcons(next.playerSkillBreakdownMap)).toEqual(withoutIcons(prev.playerSkillBreakdownMap));
+        expect([...next.playerSkillBreakdownMap.values()].reduce((s, p) => s + p.skills.size, 0)).toBe(948);
+    });
+
+    it('healing breakdown matches EI (216 entries)', () => {
+        expect(withoutIcons(next.healingBreakdownMap)).toEqual(withoutIcons(prev.healingBreakdownMap));
+    });
+
+    it('special buffs match EI exactly; output stays empty on both sides (F3)', () => {
+        expect(next.specialBuffAgg).toEqual(prev.specialBuffAgg);
+        expect(next.specialBuffMeta).toEqual(prev.specialBuffMeta);
+        expect(next.specialBuffAgg.size).toBe(155);
+        expect(prev.specialBuffOutputAgg.size).toBe(0);
+        expect(next.specialBuffOutputAgg.size).toBe(0);
+    });
+
+    it('icon differences are confined to canonical-merged rows (allowlisted)', () => {
+        expect(AGG_ALLOWLIST['breakdown.mergedIcon']).toBeDefined();
+        let diffs = 0;
+        next.playerSkillBreakdownMap.forEach((bd, key) => bd.skills.forEach((s, sk) => {
+            const p = prev.playerSkillBreakdownMap.get(key)!.skills.get(sk)!;
+            if (s.icon !== p.icon) diffs += 1;
+        }));
+        expect(diffs).toBe(7);
+    });
+
+    it('everything else the aggregator produces is untouched', () => {
+        const strip = ({ playerSkillBreakdownMap: _a, healingBreakdownMap: _b, specialBuffAgg: _c, specialBuffMeta: _d, ...rest }: any) => rest;
+        expect(strip(next)).toEqual(strip(prev));
+    });
+
+    it('computeSpecialTables output matches modulo merged-row icons', () => {
+        const run = (r: any) => computeSpecialTables(r.specialBuffAgg, r.specialBuffOutputAgg, r.specialBuffMeta, r.playerStats,
+            r.playerSkillBreakdownMap, true, r.healingBreakdownMap);
+        const n = run(next); const p = run(prev);
+        expect(n.specialTables).toEqual(p.specialTables);
+        const noIcon = (rows: any[]) => JSON.parse(JSON.stringify(rows, (k, v) => (k === 'icon' ? undefined : v)));
+        // breakdown.tieOrder: break damage/casts ties by id on both sides.
+        expect(AGG_ALLOWLIST['breakdown.tieOrder']).toBeDefined();
+        const tieBroken = (rows: any[]) => noIcon(rows).map((r: any) => ({
+            ...r,
+            skills: [...r.skills].sort((a: any, b: any) => (b.damage - a.damage) || (b.casts - a.casts) || a.id.localeCompare(b.id)),
+        }));
+        expect(tieBroken(n.playerSkillBreakdowns)).toEqual(tieBroken(p.playerSkillBreakdowns));
+        for (const r of n.playerSkillBreakdowns) {
+            for (let i = 1; i < r.skills.length; i++) {
+                const [a, b] = [r.skills[i - 1], r.skills[i]];
+                expect(a.damage > b.damage || (a.damage === b.damage && a.casts >= b.casts)).toBe(true);
+            }
+        }
+        expect(noIcon(n.healingBreakdownPlayers)).toEqual(noIcon(p.healingBreakdownPlayers));
+    });
+});
+
+describe('unit 7 sentinels — computeSpecialTables inputs', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayersByClass: false };
+
+    it('no healing rows and no heal-addon flag when coverage.healing is unsupported', () => {
+        const { healing: _omitted, ...blocks } = native.blocks;
+        const n = { ...native, blocks, coverage: { ...native.coverage, healing: 'unsupported' } };
+        const r = computePlayerAggregation({ validLogs: [{ details: { ...ei, native: n } }], ...opts });
+        r.healingBreakdownMap.forEach((bd) => { expect(bd.healingSkills.size).toBe(0); expect(bd.hasHealAddon).toBe(false); });
+    });
+
+    it('no special-buff rows when squad_buffs is absent, even though EI buffUptimes still has them', () => {
+        const { squad_buffs: _omitted, ...blocks } = native.blocks;
+        const r = computePlayerAggregation({ validLogs: [{ details: { ...ei, native: { ...native, blocks } } }], ...opts });
+        expect(r.specialBuffAgg.size).toBe(0);
     });
 });
