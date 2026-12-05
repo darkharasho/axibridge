@@ -11,7 +11,7 @@ import {
 import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
 import { hasNativeSquad, getFightSquadMembers, getFightFriendlyMembers } from '@axiapps/bridge-metrics/computePlayerAggregation';
 import { curatedTargetEntities } from '@axiapps/bridge-metrics/nativeDamage';
-import { getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityProfession, squadEntities, friendlyPlayerEntities } from '@axiapps/bridge-metrics/nativeRoster';
 import { getEncounterDurationMs, getEncounterStartMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 import { buildNativeDistanceLookup } from '@axiapps/bridge-metrics/nativePositioning';
 import {
@@ -352,7 +352,12 @@ const formatFightTitleForDiscord = (jsonDetails: any, logData: any) => {
     return fightName || 'Log Uploaded';
 };
 
-/** An entity's WvW team id: its team colour resolved through `encounter.teams`; null when unknown. */
+/**
+ * An entity's WvW team id: its team colour resolved through `encounter.teams`;
+ * null when unknown. An `unknown` colour is arcdps's team 0 (no team) or a team
+ * id the WvW team table cannot colour; native cannot tell the two apart, so
+ * neither resolves (the split then falls back to the combined summary).
+ */
 const nativeTeamIdOf = (details: any, entity: any): number | null => {
     const color = typeof entity?.team === 'string' ? entity.team : '';
     if (!color || color === 'unknown') return null;
@@ -695,9 +700,15 @@ export class DiscordNotifier {
                     console.log('[Discord] Building Complex Rich Embed...');
                     const settings = this.embedStatSettings;
                     const splitEnemiesByTeam = Boolean(logData.splitEnemiesByTeam);
-                    const squadMembers = getFightSquadMembers(jsonDetails).map((e: any) => buildEmbedMember(jsonDetails, e, true));
-                    const allyMembers = getFightFriendlyMembers(jsonDetails).map((e: any) => buildEmbedMember(jsonDetails, e, false));
+                    // Two rosters, as the EI embed had: every squad entity and every
+                    // non-squad ally (EI's `players[]`, idle members included) for the
+                    // totals and the top lists, and the distinct ACTIVE members (EI's
+                    // `partitionSquadPlayers` primaries) for the head counts and the
+                    // class summaries.
+                    const squadMembers = squadEntities(jsonDetails?.native ?? {}).map((e: any) => buildEmbedMember(jsonDetails, e, true));
+                    const allyMembers = friendlyPlayerEntities(jsonDetails?.native ?? {}).map((e: any) => buildEmbedMember(jsonDetails, e, false));
                     const players: EmbedMember[] = [...squadMembers, ...allyMembers];
+                    const memberById = new Map(players.map((m) => [m.entity.id, m]));
 
                     // Stability generated, per entity (unit 6's native twin).
                     const stabilityByEntity = computeSquadStabilityGenerationNative(jsonDetails);
@@ -735,8 +746,8 @@ export class DiscordNotifier {
                     let totalStripsMissed = 0;
                     let totalStripsBlocked = 0;
 
-                    const squadPrimaries = squadMembers;
-                    const pugPrimaries = allyMembers;
+                    const squadPrimaries = getFightSquadMembers(jsonDetails).map((e: any) => memberById.get(e.id)!);
+                    const pugPrimaries = getFightFriendlyMembers(jsonDetails).map((e: any) => memberById.get(e.id)!);
 
                     const squadClassCounts: { [key: string]: number } = {};
                     const enemyClassCounts: { [key: string]: number } = {};
