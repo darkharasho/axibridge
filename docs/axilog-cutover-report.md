@@ -516,10 +516,11 @@ Still degrading to `0` for per-target consumers: `dashboardMetrics.ts:80-92`'s
   GW2EI's skill-icon override table first, then `/v2/skills`, then GW2EI's buff table.
   The residual 17 are 6 arcdps synthetic ids plus 11 that neither ArenaNet nor GW2EI carries.
   **Reaches new parses only** — re-parse history to backfill stored logs.
-- **Auto-attack & proc classification** (`skillMap[].autoAttack`/`.isTraitProc`) → APM's
-  auto-attack exclusion and proc filtering still see every skill as a non-auto, non-proc cast on the
-  EI map. Native `catalogs.skills[].auto_attack` carries it (361 of 508) and the replay panel reads
-  it directly; the EI-shaped readers have not been re-pointed.
+- ~~**Auto-attack classification**~~ (`skillMap[].autoAttack`) — **resolved by unit 7** (§5,
+  Unit 7). Skill usage now reads native `catalogs.skills[].auto_attack` (363 of 515 ids on the
+  anonymized fixture), so APM's auto-attack exclusion works. Proc classification was never missing at
+  axilog 1.24.0: EI `skillMap` already carried `isTraitProc`/`isGearProc`/`isUnconditionalProc` on
+  515/515 ids (this bullet was stale on that point).
 - **`buffMap[].classification`** → absent, but benign (all readers default to `Boon`, correct for a
   boon-only map).
 - **`players[].display_name`** → every reader falls back to `character_name`.
@@ -1157,6 +1158,134 @@ with unit 4.
 frame-parity and slice-total guards in `mergeStripSpikes.test.ts` now run over the anonymized fixture
 instead; the JSON fixtures are untouched (follow-up 4 below).
 
+### Unit 7 — rotation & skills, migrated (2026-12-04)
+
+Skill usage, the rotation timeline and the three per-player inputs `computeSpecialTables` finalizes
+(player skill breakdown, healing breakdown, special buffs) now come from axilog's native
+`blocks.rotation`, `blocks.squad_buffs`, `blocks.healing`, `blocks.damage`, `blocks.contribution` and
+`catalogs.skills`. Two new readers own the shapes: `packages/bridge-metrics/src/nativeSkills.ts`
+(`blocks.rotation`, the per-skill catalog facts, signed ids, the canonical merge, `GENERIC_SKILL_ICON`)
+and `nativeSkillBreakdown.ts` (the three per-entity folds). `computeSkillUsageData` and
+`computeRotationTimeline` were rewritten over `squadEntities(details.native)` with every exported type
+unchanged. **`computeSpecialTables.ts` reads no log data and is unchanged**: its three inputs are
+produced in `computePlayerAggregation.ingestLogPlayerData`, and only those three slices moved (the
+global `skillDamageMap`, res-utility casts, incoming conditions and the special-buff `statesPerSource`
+output half stay on EI for unit 8). Oracles:
+`packages/bridge-metrics/src/__tests__/{nativeSkills,nativeSkillBreakdown}.test.ts` and
+`src/test/__tests__/unit7RotationSkills.oracle.test.ts`, the latter against the EI side run through
+`applyEiCompatShims` (`src/test/shimmedOracle.ts`), which is what the app displayed. No axilog or schema
+change was needed (schema 1.0, axilog 1.24.0).
+
+**Field map** (37 squad players on `wvw-small.anon.zevtc`, joined `instanceID` ↔ `instid`):
+
+| EI read | Native source | Result |
+|---|---|---|
+| `players[]` filtered `!notInSquad` | `squadEntities(native)` | 37/37 |
+| `account` / `profession` / `name` / `group` | `entity.account` / `getEntityProfession` (`elite_spec`) / `character` / `subgroup` | 37/37 each |
+| `activeTimes[0]` / `durationMS` | `replay.by_entity[id].active_ms` / `encounter.duration_ms` | 37/37 exact / 49285 |
+| `rotation[].skills.length` per (player, skill) | count of `rotation.by_entity[id].casts[]` by signed `skill_id` | 849/849 squad rows, 1715/1715 casts |
+| `rotation[].skills[].{castTime,duration,timeGained,quickness}` | `casts[].{cast_time_ms,duration_ms,time_gained_ms,quickness}` | exact; timeline decodes 37/37 players, 142 interrupted |
+| `skillMap` name (shimmed, `"Name (Label)"`) | `withVariantLabel(catalogs.skills[unsigned].name, variant_label)` | 515/515 |
+| `skillMap` icon (shimmed) | catalog icon, else lowest same-name member's, else `GENERIC_SKILL_ICON` | equal except merged rows (below) |
+| `skillMap[].autoAttack` | `catalogs.skills[].auto_attack` | EI 0/515 → native 363/515 (69 true, 294 false) |
+| `isTraitProc` / `isGearProc` / `isUnconditionalProc` | `is_*_proc === true` (omitted when false) | 515/515 |
+| `canonicalSkillId(shimmed EI)` | `canonicalNativeSkillId` over labelled catalog names | 515/515 |
+| `extHealingStats.totalHealingDist[0][]` | `healing…detail.by_skill` `{ total, hits, max }` | 197/197 incl. `max` |
+| `extBarrierStats.totalBarrierDist[0][]` | `healing…detail.barrier_by_skill` | 26/26 incl. `max` |
+| `usedExtensions["Healing Stats"]` (heal addon) | `healing…runs_extension` | 37/37 |
+| `targetDamageDist` per-skill sums | `damage…per_target[t].by_skill`, **`t` an `enemy_player`** | 383/383; unfiltered 165/383 |
+| `totalDamageDist[].downContribution` | `contribution…downs_contribution_by_skill` | exact (183/183 non-zero rows) |
+| non-boon `buffUptimes[]` `{uptime, presence}` | `squad_buffs.by_entity[id][buff]` `avg_stacks` / `uptime_pct` | 899/899 cells |
+| non-boon `buffUptimes[].statesPerSource` | **none** | no native source; empty on both sides (F3) |
+
+Computed results: skill usage 37/37 players and 312/312 skill options equal (`total`, names, proc
+flags; `resUtilitySkills` equal); player skill breakdown 948 entries and healing breakdown 216 entries
+equal on every numeric field and name, in both `skillDamageSource` modes; special buffs 155 buffs
+exact; everything else `computePlayerAggregation` produces untouched.
+
+**Negative skill ids are u32 in native.** arcdps's synthetic ids (`-2` Weapon Swap, `-20`, `-22`, `-23`,
+`-28`, `-32`) are written unsigned in both `casts[].skill_id` and the `catalogs.skills` keys
+(`-2` → `4294967294`). 148 of 1,715 squad casts carry one (134 weapon swaps). Unconverted, skill keys
+become `s4294967294` (orphaning persisted frames and published reports), `apmPseudoActions`' `-28`/
+`-32` entries stop matching (8 non-press casts would enter APM), and catalog lookups by the signed id
+miss. `nativeSkills` converts to signed on read and looks the catalog up by the unsigned key.
+
+**Proc flags vs `auto_attack` absence.** The catalog omits all MPROC flags when false ("absence means
+false"); EI emitted explicit `false`, so the reader materializes `false` and every `skillOptions` entry
+keeps all three keys. `auto_attack` absent means *unknown* (152/515 ids): it stays `undefined`, so
+`useApmStats` keeps its name heuristic for those ids rather than treating them as non-auto.
+
+**Label before canonicalizing.** `canonicalSkillId` merges same-name ids. Without `variant_label`,
+62813 `Deploy Jade Sphere (Fire)` and 62940 `(Air)` collapse into 62723 `(Water)` (513/515). The
+native canonical index is built over labelled names, as the shim's `skillMap` is.
+
+**`casts` presence is the cast gate.** `coverage.rotation` reads `present` even with the cast gate off
+(`aftercast` is always on). An absent `casts` field means "never ran" and readers return `null`; `[]`
+means "ran, cast nothing". Skill usage drops a `null` entity entirely (no `logs++`, no active seconds,
+so it cannot dilute APM denominators); the rotation timeline skips it, so a fight with no cast data
+stays unrecorded.
+
+**`per_target` includes NPC targets.** 298 of 1,042 rows target `npc` entities. Restricted to
+`enemy_player` the per-skill sums equal EI `targetDamageDist` 383/383; unrestricted, 165/383. The
+breakdown takes Min/Max Hit from enemy-target rows only, so a crit on a guard or critter cannot set
+them. `nativeSkillBreakdown` does not reuse `getEntitySkillRows` (no role filter; see follow-up below).
+
+**Icons.** `GENERIC_SKILL_ICON` moved from `src/main/axilogParser.ts` into `bridge-metrics`
+(`axilogParser` re-exports it), so renderer readers apply the same fallback the parse shim did. A
+canonical-merged row took its icon from whichever member EI pushed first, so it depended on row order
+(EI showed `s78312` `Radiant Resolve` with generic art for one player and real art for another in one
+log). Native uses one rule: the canonical id's own art, else the lowest-id member with art, else
+generic. That differs from EI on 1/312 skill options (`s78312`), its rotation-palette entry, 7/948
+player-breakdown entries and 4/216 healing-breakdown entries — always on a merged row.
+
+**F1 — APM's auto-attack exclusion starts working.** Native `auto_attack` marks 505 of 1,715 squad
+casts (29.4 %) as auto-attacks; on EI none were (`skillMap` never carried the field, and the name
+heuristic matched nothing on this fixture). APM "no auto" and "no procs" columns drop accordingly;
+raw APM is unchanged. Proc-filtered casts stay 108/108.
+
+**F2 — proc flags and icons were already present.** The spec expected both to arrive with this unit.
+At 1.24.0 EI `skillMap` already carried the three proc booleans on 515/515 ids, and the shim already
+backfilled every icon (§4.3 updated). Only the merged-row icon rule moves art.
+
+**Carry set.** Added `blocks.rotation` (161.3 KB on the fixture — whole: `casts` ≈ 157 KB, `aftercast`
+≈ 2.7 KB, which is unit 8's `saved`/`wasted`) and `blocks.squad_buffs` (39.4 KB). ≈ 200.7 KB total.
+`blocks.self_effects` (47.9 KB) is not read. `blocks.healing`, `blocks.damage`, `blocks.contribution`,
+`blocks.replay` and both catalogs were already carried. They landed before any app consumer switched;
+the real-seam guard asserts `getEntityCasts`, `getEntitySpecialBuffRows` and
+`getEntityHealingBreakdown` give the same answer on the carry set as on a full parse. EI `rotation`
+(129.6 KB) keeps shipping until Step N.
+
+**Allowlist — five reviewed entries:** `auto_attack` absent → present (native right); merged-row icon
+rule in skill usage, the rotation palette and both breakdowns (native right: order-independent, never
+generic when real art exists); output order of players and tied `skillOptions` (neither wrong;
+compared keyed, `skillOptions` asserted total-descending); `computeSpecialTables`' order of cast-only
+skills tied on damage and casts (neither wrong: Map insertion order was EI rotation-list order and is
+first-cast order natively; compared with ties broken by id, sort keys asserted). Cast counts, cast
+fields, names, every numeric breakdown field and the special buffs are exact — no tolerance anywhere.
+
+**Measurement deviations from the plan.** All of the plan's measured counts reproduced
+(849 rows, 1715 casts, 312 options, 505 auto casts, 142 interrupted, 948 / 216 entries, 899 cells,
+155 buffs, 7 breakdown icon diffs). Three things differed from the plan's text: (1) the `casts` arrays
+measure ≈ 157.4 KB and `aftercast` ≈ 2.7 KB (plan: 158.1 / 2.9 KB; the 161.3 KB block total
+matches); (2) the stale "`catalogs.buffs` has no icon" comment the plan located in `nativeBoons.ts`
+lives in `conditionsMetrics.ts` and `computePlayerAggregation.ts` (both corrected); (3) the
+`computeSpecialTables` output comparison needed the tie-order allowlist entry above, which the plan
+did not anticipate. The plan's NPC-only breakdown sentinel expected an empty map, but cast rows are
+always injected; the test now strips `blocks.rotation` for that case. The plan's file list also missed
+two renderer suites that assert the breakdowns on hand-built EI fixtures
+(`computeStatsAggregation.skillDamage.test.ts`, `healingBreakdown.test.ts`, 12 cases); they now
+restate their fixtures through `withBreakdownNative` (`src/test/nativeSkillStubs.ts`) with every
+expected value kept. `axilogParser.ts` imports the
+constant via the `@axiapps/bridge-metrics/nativeSkills` subpath, because the Electron typecheck's
+Node10 resolver only sees root exports hand-declared in `src/main/bridgeMetricsRoot.d.ts`.
+
+**Fixture vacuity.** `test-fixtures/native/*.json` (axilog 1.10.2) carry no `blocks.rotation`,
+`squad_buffs` or `healing`, so the skill-usage, rotation and breakdown/special-buff slices compare
+empty to empty over them. `mergeSkillUsage.test.ts`, `aggregatorFrames.test.ts` and
+`mergePlayerAggregation.test.ts` gained frame-parity guards over the anonymized fixture; the JSON
+fixtures are untouched (follow-up 11). `specialBuffOutputAgg` is empty on every axilog parse (F3), and
+the oracle asserts that emptiness on both sides rather than pretending to cover it.
+
 ---
 
 ## 6. Test evidence
@@ -1277,3 +1406,16 @@ Gates:
 11. **Regenerate `test-fixtures/native/*.json`** (needs the raw `testdata/` logs, not in this
     worktree) so the frame tests carry `blocks.support`/`healing`/`defenses` and stop comparing empty
     to empty for those slices.
+12. **Special-buff output tables have no source** (unit 7 F3): EI carries no `statesPerSource` for
+    non-boon buffs on any axilog parse, and `blocks.squad_buffs` has no per-source states. Needs an
+    axilog addition if the output view is wanted; until then `rowsOutput` is always empty.
+13. **Unit 4 per-target NPC rows** (unit 7 F4): `getEntitySkillRows({ perTarget: true })` sums `npc`
+    targets as well as `enemy_player` ones, while EI `targetDamageDist` covered enemy players only
+    (383/383 filtered vs 165/383 unfiltered), so `computeAllDamageData`'s per-skill strike rows may
+    include NPC-target damage. **Fixed in #90** (`curatedTargetPredicate`: enemy players only, every
+    target when a log has none). Unit 7's breakdown reader keeps its own equivalent filter
+    (`isEnemyPlayer` + `logHasEnemyTargetRows`); folding it onto the shared predicate is optional cleanup.
+14. **`src/shared/movementData.ts` still reads EI `rotation`/`skillIcons`** for replay cast marks — not
+    in the spec's unit table; migrate with the replay surfaces.
+15. **Regenerate `test-fixtures/native/*.json`** (extends 11) so the frame tests also carry
+    `blocks.rotation` and `blocks.squad_buffs`.

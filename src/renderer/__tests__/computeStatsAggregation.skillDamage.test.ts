@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withBreakdownNative } from '../../test/nativeSkillStubs';
 
 /**
  * These fixtures carry BOTH shapes on purpose.
@@ -9,7 +10,15 @@ import { computeStatsSync as computeStatsAggregation } from '../stats/incrementa
  * of unit 4. The native side is built from the same numbers so the two must
  * agree, which is what makes the spike assertions below meaningful rather than
  * a restatement of the fixture.
+ *
+ * Since unit 7 `playerSkillBreakdowns` reads native too (`blocks.damage`
+ * enemy-target rows, `blocks.contribution`, `blocks.rotation`), so every log
+ * goes through `withBreakdownNative` (see there), which fills in what a case
+ * does not state and joins players to entities.
  */
+const run = (logs: any[]) => computeStatsAggregation({
+    logs: logs.map((log) => ({ ...log, details: withBreakdownNative(log.details) })),
+});
 const nativeDamage = (opts: {
     account: string;
     profession: string;
@@ -97,7 +106,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const topSkill = (stats.topSkills || []).find((skill: any) => Number(skill?.damage || 0) === 10757);
         expect(topSkill).toBeTruthy();
         expect(String(topSkill?.name || '')).toBe('Vampiric Aura');
@@ -160,7 +169,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
 
         const topBattleMaul = (stats.topSkills || []).find((skill: any) => skill.name === 'Battle Maul');
         expect(topBattleMaul).toBeTruthy();
@@ -223,7 +232,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const topBattleMaul = (stats.topSkills || []).find((skill: any) => skill.name === 'Battle Maul');
         expect(topBattleMaul).toBeTruthy();
         expect(Number(topBattleMaul.damage || 0)).toBe(494819);
@@ -279,7 +288,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const topBattleMaul = (stats.topSkills || []).find((skill: any) => skill.name === 'Battle Maul');
         expect(topBattleMaul).toBeTruthy();
         expect(Number(topBattleMaul.damage || 0)).toBe(494819);
@@ -347,7 +356,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const spikePlayer = stats.spikeDamage?.players?.find((entry: any) => entry.key === playerKey);
         expect(spikePlayer).toBeTruthy();
         expect(Number(spikePlayer.peakHit || 0)).toBe(10000);
@@ -388,7 +397,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const playerBreakdown = (stats.playerSkillBreakdowns || []).find((entry: any) => entry.key === playerKey);
         expect(playerBreakdown).toBeTruthy();
         const skill = (playerBreakdown.skills || []).find((s: any) => s.name === 'Fireball');
@@ -435,7 +444,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
         const log1 = makeLog(3000, 3, 800, 1200);
         const log2 = makeLog(4000, 4, 600, 1500);
 
-        const { stats } = computeStatsAggregation({ logs: [log1 as any, log2 as any] });
+        const { stats } = run([log1 as any, log2 as any]);
         const playerBreakdown = (stats.playerSkillBreakdowns || []).find((entry: any) => entry.key === playerKey);
         expect(playerBreakdown).toBeTruthy();
         const skill = (playerBreakdown.skills || []).find((s: any) => s.name === 'Slash');
@@ -505,7 +514,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const spikePlayer = stats.spikeDamage?.players?.find((entry: any) => entry.key === playerKey);
         expect(spikePlayer).toBeTruthy();
         expect(Number(spikePlayer.peakHit || 0)).toBe(14528);
@@ -555,7 +564,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const playerBreakdown = (stats.playerSkillBreakdowns || []).find((entry: any) => entry.key === playerKey);
         expect(playerBreakdown).toBeTruthy();
         const skill = (playerBreakdown.skills || []).find((s: any) => s.name === 'Arc Divider');
@@ -599,7 +608,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         };
 
-        const { stats } = computeStatsAggregation({ logs: [log as any] });
+        const { stats } = run([log as any]);
         const playerBreakdown = (stats.playerSkillBreakdowns || []).find((entry: any) => entry.key === playerKey);
         expect(playerBreakdown).toBeTruthy();
         const skill = (playerBreakdown.skills || []).find((s: any) => s.name === 'Vampiric Aura');
@@ -644,9 +653,7 @@ describe('computeStatsAggregation (skill damage source reconciliation)', () => {
             }
         });
 
-        const { stats } = computeStatsAggregation({
-            logs: [makeLog([0, 1000, 2000], 10, 20000) as any, makeLog([0, 1000], 8, 15000) as any]
-        });
+        const { stats } = run([makeLog([0, 1000, 2000], 10, 20000) as any, makeLog([0, 1000], 8, 15000) as any]);
         const playerBreakdown = (stats.playerSkillBreakdowns || []).find((entry: any) => entry.key === playerKey);
         expect(playerBreakdown).toBeTruthy();
         const skill = (playerBreakdown.skills || []).find((s: any) => s.name === 'Arc Divider');

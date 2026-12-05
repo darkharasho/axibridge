@@ -12,7 +12,15 @@
  * outside this module reads the raw arrays.
  */
 
-import { canonicalSkillId } from '@axiapps/bridge-metrics';
+import {
+    canonicalNativeSkillId,
+    getEncounterDurationMs,
+    getEntityActiveMs,
+    getEntityCasts,
+    getEntityProfession,
+    getSkillInfo,
+    squadEntities,
+} from '@axiapps/bridge-metrics';
 import { isPlaceholderSkillName } from './computeSkillUsageData';
 import { buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { resolveFightTimestamp } from './utils/timestampUtils';
@@ -37,7 +45,7 @@ export interface RotationPlayerData {
     displayName: string;
     profession: string;
     group: number;
-    /** `activeTimes[0]`, for cast density. */
+    /** Native `active_ms` (EI `activeTimes[0]`), for cast density. */
     activeMs: number;
     /** Palette indices, one per cast, in cast-time order. */
     skill: number[];
@@ -81,7 +89,7 @@ export function createRotationTimelineAccumulator(): RotationTimelineAccumulator
 }
 
 /**
- * Fallback for stored logs whose skill map lacks a name axilog now supplies.
+ * Fallback for logs whose skill catalog lacks a name axilog now supplies.
  * (-28 is `RangerPetSpawned`, which axilog names; it is not a death.)
  */
 const SPECIAL_SKILL_NAMES: Record<number, string> = {
@@ -104,31 +112,31 @@ export interface DecodedCast {
 export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumulator): void {
     const details = log?.details;
     if (!details) return;
-    const allPlayers = Array.isArray(details.players) ? details.players : [];
-    const squadPlayers = allPlayers.filter((p: any) => !p?.notInSquad);
-    if (squadPlayers.length === 0) return;
+    // Squad entities and their blocks.rotation casts (signed ids; see
+    // nativeSkills). An entity whose `casts` is absent was never measured and
+    // is skipped like one that cast nothing, so a fight with no cast data is
+    // omitted and `recorded` stays false.
+    const members = squadEntities(details?.native ?? {});
+    if (members.length === 0) return;
     const fightId = String(log?.filePath || log?.id || '');
     if (!fightId) return;
-    const durationMs = Math.max(0, Number(details?.durationMS || 0));
+    const durationMs = Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
     if (durationMs <= 0) return;
-
-    const skillMap = details.skillMap || {};
 
     // Palette slots are allocated on first use, so indices are dense and the
     // common skills land on single-digit numbers.
     const palette: RotationSkill[] = [];
     const slotById = new Map<number, number>();
     const slotFor = (rawId: number): number => {
-        const skillId = canonicalSkillId(details, rawId);
+        const skillId = canonicalNativeSkillId(details, rawId);
         const existing = slotById.get(skillId);
         if (existing !== undefined) return existing;
-        const entry = skillMap[`s${skillId}`];
-        const mapped = entry?.name;
-        const name = isPlaceholderSkillName(mapped, skillId)
+        const info = getSkillInfo(details, skillId);
+        const name = isPlaceholderSkillName(info.name, skillId)
             ? (SPECIAL_SKILL_NAMES[skillId] || UNKNOWN_SKILL_NAME)
-            : String(mapped);
+            : info.name;
         const skill: RotationSkill = { id: skillId, name };
-        if (entry?.icon) skill.icon = entry.icon;
+        if (info.icon) skill.icon = info.icon;
         const slot = palette.length;
         palette.push(skill);
         slotById.set(skillId, slot);
@@ -137,30 +145,24 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
 
     const players: RotationPlayerData[] = [];
 
-    squadPlayers.forEach((p: any) => {
-        const rotation = Array.isArray(p?.rotation) ? p.rotation : [];
-        // Flatten EI's group-by-skill nesting into one time-ordered list.
-        // The source is NOT globally sorted; delta encoding requires it.
-        const flat: Array<{ slot: number; castTime: number; duration: number; interrupted: boolean }> = [];
-        rotation.forEach((rot: any) => {
-            if (!rot?.id) return;
-            const skills = Array.isArray(rot.skills) ? rot.skills : [];
-            if (skills.length === 0) return;
-            const slot = slotFor(Number(rot.id));
-            skills.forEach((s: any) => {
-                const castTime = Number(s?.castTime || 0);
-                const duration = Number(s?.duration || 0);
-                flat.push({
-                    slot, castTime, duration,
-                    // EI marks an interrupted/cancelled cast by giving back
-                    // exactly the time it would have taken. `duration > 0`
-                    // excludes instant casts (duration 0, timeGained 0),
-                    // where `0 === -0` would otherwise false-positive.
-                    interrupted: Number(s?.timeGained) === -duration && duration > 0,
-                });
-            });
-        });
+    members.forEach((entity) => {
+        const casts = getEntityCasts(details, entity.id);
+        if (!casts || casts.length === 0) return;
+        const flat = casts
+            .filter((c) => c.skillId)
+            .map((c) => ({
+                slot: slotFor(c.skillId),
+                castTime: c.castTimeMs,
+                duration: c.durationMs,
+                // An interrupted/cancelled cast gives back exactly the time it
+                // would have taken. `duration > 0` excludes instant casts
+                // (duration 0, time gained 0), where `0 === -0` would
+                // otherwise false-positive.
+                interrupted: c.timeGainedMs === -c.durationMs && c.durationMs > 0,
+            }));
         if (flat.length === 0) return;
+        // Native casts are already time-ordered; the stable sort is a no-op
+        // there and keeps equal-time neighbours in source order.
         flat.sort((a, b) => a.castTime - b.castTime);
 
         const skill: number[] = [];
@@ -176,14 +178,14 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
             if (cast.interrupted) interrupted.push(i);
         });
 
-        const account = String(p?.account || p?.name || 'Unknown');
-        const profession = String(p?.profession || 'Unknown');
+        const account = String(entity?.account || entity?.character || 'Unknown');
+        const profession = String(getEntityProfession(entity) || 'Unknown');
         players.push({
             key: `${account}|${profession}`,
-            displayName: String(p?.name || account),
+            displayName: String(entity?.character || account),
             profession,
-            group: Number(p?.group || 0),
-            activeMs: Number(Array.isArray(p?.activeTimes) ? p.activeTimes[0] : 0) || 0,
+            group: Number(entity?.subgroup || 0),
+            activeMs: getEntityActiveMs(details, entity.id, 0),
             skill, dt, dur, interrupted,
         });
     });

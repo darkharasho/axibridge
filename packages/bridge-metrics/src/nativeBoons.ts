@@ -132,10 +132,17 @@ export const getEntityBuffStatesPerSource = (
     return out;
 };
 
+/**
+ * The entity's active time from `blocks.replay`. `fallbackMs` only when there
+ * is no recorded value: a recorded 0 stays 0, as EI's `activeTimes` kept it.
+ * Treating 0 as missing credited a member who was never active with the
+ * whole fight (100%-uptime special-buff rows the EI path never produced).
+ */
 export const getEntityActiveMs = (details: any, entityId: number, fallbackMs: number): number => {
     const active = nativeOf(details)?.blocks?.replay?.by_entity?.[String(entityId)]?.active_ms;
+    if (active === null || active === undefined) return fallbackMs;
     const value = Number(active);
-    return Number.isFinite(value) && value > 0 ? value : fallbackMs;
+    return Number.isFinite(value) && value >= 0 ? value : fallbackMs;
 };
 
 /**

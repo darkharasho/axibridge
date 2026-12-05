@@ -204,9 +204,10 @@ export const computeOutgoingConditions = (payload: {
         };
     }
 
-    // Native `catalogs.buffs` carries no icon field, and neither did EI's
-    // `buffMap` in practice — every icon the old path produced came out of
-    // DEFAULT_CONDITION_ICONS. Read them from there directly rather than
+    // EI's `buffMap` carried no icons in practice — every icon the old path
+    // produced came out of DEFAULT_CONDITION_ICONS — so they still come from
+    // there, for parity. (Native `catalogs.buffs` does carry `icon` since
+    // axilog 0.3.8; an earlier version of this comment said otherwise.) Read them from there directly rather than
     // through buildConditionIconMap, which returns an EMPTY map when handed
     // no buffMap and would silently drop every icon.
     const iconFor = (name: string) => getDefaultConditionIcon(name);

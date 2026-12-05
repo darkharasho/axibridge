@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withBreakdownNative } from '../../test/nativeSkillStubs';
+
+// Unit 7: the healing breakdown reads native `blocks.healing`; each EI-shaped
+// fixture is restated through `withBreakdownNative` (see there).
 
 const makeLog = (overrides: any = {}) => ({
     filePath: overrides.filePath || 'test-log-1',
     uploadTime: '2026-01-01T00:00:00Z',
-    details: {
+    details: withBreakdownNative({
         fightName: 'WvW Test',
         durationMS: 60000,
         encounterDuration: '1m 0s',
@@ -17,7 +21,7 @@ const makeLog = (overrides: any = {}) => ({
         buffMap: overrides.buffMap || {},
         players: overrides.players || [],
         targets: overrides.targets || [{ id: 1, name: 'Enemy', isFake: false, dpsAll: [{ damage: 0, dps: 0 }], statsAll: [{}], defenses: [{}], totalHealth: 100000, healthPercentBurned: 50, enemyPlayer: true }],
-    }
+    })
 });
 
 const makePlayer = (account: string, profession: string, overrides: any = {}) => ({
