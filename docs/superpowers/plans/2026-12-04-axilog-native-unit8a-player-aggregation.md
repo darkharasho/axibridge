@@ -215,3 +215,23 @@ Replace `players.forEach` with `squadEntities(native)`; identity from the entity
 - [ ] `scripts/corpus-oracle/checks/unit8a.ts` — one check per migrated slice, rows keyed `m<entityId>` via the `aggTags` pattern from `unit7.ts`; allowlisted differences routed to `*.excluded.*` twins with a `note`; registered in `checks/index.ts`.
 - [ ] `docs/axilog-cutover-report.md`: `### Unit 8a — player aggregation` with the field map, F1-F4, traps, carry-set sizes and test counts; strike follow-up 8.
 - [ ] `npm run build:viewer`, commit `docs/view`.
+
+---
+
+## Execution notes (2026-12-04)
+
+- **Shipped in this PR:** Tasks 1-4, plus slices H (damage modifiers) and I (incoming non-damaging
+  conditions) pulled forward from Tasks 6-7, because both write `playerStats` fields — so the PR
+  boundary is "every per-player metric total in `playerStats`", not just A-E. Task 10 ran for what
+  shipped. Remaining: Task 5 (F), the skill-damage-map half of Task 6 (G), Task 8 (J), Task 9 (K).
+- **Slice I measured differently from the outline.** axilog's EI output carries no condition rows in
+  squad `buffUptimes` (0 of 1,343), so there is nothing to compare against: the slice is an
+  "absent -> present" entry, sourced from `blocks.self_effects` (carried, 47.9 KB) and asserted
+  exactly against the EI formula. Its squad-wide total is summed per log, because adding each player
+  straight into the cross-log total broke bit-exact frame-merge parity (`mergePlayerAggregation.test.ts`).
+- **Slice H** carries `blocks.damage_mods.by_entity` only (61.9 KB); 728/728 rows equal.
+- **Support projection keeps field presence.** An older axilog's support row without the arcdps
+  family stays without those keys, because the cleanse-scope availability counters test presence;
+  `computeEntityCleansesArcdps` falls back exactly as `getPlayerCleansesArcdps` does.
+- **Res-utility, Battle Standard** moved with Task 4; `battleStandardSkillId` now comes from
+  `catalogs.skills` (part of Task 9's list, done early because Task 4 needed it).
