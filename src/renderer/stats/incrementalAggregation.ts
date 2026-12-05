@@ -69,6 +69,7 @@ import {
 } from '@axiapps/bridge-metrics/nativeSeries';
 import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { getEntityDamageSeries, getEntityDamageTakenSeries, getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage';
+import { getDamageModCatalog, getPersonalDamageMods } from '@axiapps/bridge-metrics/nativePlayerTotals';
 import { collectBoonSourceSkills } from '@axiapps/bridge-metrics/nativeBoons';
 import { resolveMapFromDetails, computeFightAvgPosition, buildFightLabelV2 } from '../../shared/mapUtils';
 import { findNearestLandmark } from '../../shared/wvwLandmarks';
@@ -861,23 +862,13 @@ export class IncrementalAggregator {
         // From here on, log is a "valid" log (has detailed roster)
         this.validLogCount++;
 
-        // 1. Merge damageModMap
-        const modMap = details?.damageModMap;
-        if (modMap && typeof modMap === 'object') {
-            for (const [key, value] of Object.entries(modMap)) {
-                if (!this.mergedDamageModMap[key] && value && typeof value === 'object') {
-                    const v = value as any;
-                    this.mergedDamageModMap[key] = {
-                        name: v.name ?? '',
-                        icon: v.icon ?? '',
-                        description: v.description ?? '',
-                        incoming: v.incoming ?? false,
-                    };
-                }
-            }
+        // 1. Merge the damage-modifier catalog and the personal classification
+        // (unit 8b: `catalogs.damage_mods`, `blocks.damage_mods.personal`).
+        for (const [key, value] of Object.entries(getDamageModCatalog(details))) {
+            if (!this.mergedDamageModMap[key]) this.mergedDamageModMap[key] = { ...value };
         }
-        const personalMods = details?.personalDamageMods;
-        if (personalMods && typeof personalMods === 'object') {
+        const personalMods = getPersonalDamageMods(details);
+        if (personalMods) {
             for (const ids of Object.values(personalMods)) {
                 if (Array.isArray(ids)) {
                     for (const id of ids) this.personalDamageModKeys.add(`d${id}`);

@@ -245,6 +245,38 @@ describe('unit 8b oracle — incremental aggregation slices', () => {
     });
 });
 
+describe('unit 8b oracle — damage-modifier catalog', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const agg = new IncrementalAggregator({ omitReplay: true } as any);
+    agg.ingestLog({ filePath: 'anon.zevtc', status: 'success', details: { ...ei, native } });
+    const frame: any = agg.exportFrameState();
+
+    it('the merged modifier map equals EI damageModMap on name, icon, description and direction (59 mods)', () => {
+        const eiMap = Object.fromEntries(Object.entries<any>(ei.damageModMap).map(([k, v]) => [k, {
+            name: v.name ?? '', icon: v.icon ?? '', description: v.description ?? '', incoming: v.incoming ?? false,
+        }]));
+        expect(frame.mergedDamageModMap).toEqual(eiMap);
+        expect(Object.keys(eiMap)).toHaveLength(59);
+    });
+
+    it('the personal-modifier keys equal EI personalDamageMods', () => {
+        const eiKeys = new Set<string>();
+        for (const ids of Object.values<any>(ei.personalDamageMods)) for (const id of ids) eiKeys.add(`d${id}`);
+        expect([...frame.personalDamageModKeys].sort()).toEqual([...eiKeys].sort());
+        expect(eiKeys.size).toBeGreaterThan(10);
+    });
+
+    it('sentinel: no catalog and no classification -> empty map and no personal keys (unclassified), though EI still has them', () => {
+        const { damage_mods: _c, ...catalogs } = native.catalogs;
+        const { damage_mods: _b, ...blocks } = native.blocks;
+        const a = new IncrementalAggregator({ omitReplay: true } as any);
+        a.ingestLog({ filePath: 'anon.zevtc', status: 'success', details: { ...ei, native: { ...native, catalogs, blocks } } });
+        const f: any = a.exportFrameState();
+        expect(f.mergedDamageModMap).toEqual({});
+        expect(f.personalDamageModKeys.size).toBe(0);
+    });
+});
+
 describe('unit 8b sentinels — incremental aggregation slices', () => {
     const { ei, native } = shimmedOracleFixture();
 

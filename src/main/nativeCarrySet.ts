@@ -99,6 +99,11 @@
  * source of the conditions a squad player HELD (incoming non-damaging
  * condition uptime). `blocks.hit_stats` is not carried.
  *
+ * Unit 8b (aggregators) adds `catalogs.damage_mods` (18.3 KB on the fixture)
+ * and `blocks.damage_mods.personal` (the spec -> modifier classification):
+ * the damage-modifier names and the personal/shared split the modifier
+ * tables read, which EI supplied as `damageModMap` / `personalDamageMods`.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -125,6 +130,8 @@ export const CARRIED_PATHS = [
     'blocks.minions',
     'catalogs.minions',
     'blocks.damage_mods.by_entity',
+    'blocks.damage_mods.personal',
+    'catalogs.damage_mods',
     'blocks.self_effects',
     'squad',
     'revives',
