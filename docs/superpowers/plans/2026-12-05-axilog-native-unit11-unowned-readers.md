@@ -88,3 +88,19 @@ Tasks:
 | `nativeBoons.resolveBoonSourceSkill` | `skillMap` names/icons | `getSkillInfo` name, the catalog's own icon, else the generic placeholder |
 | `skillCanonicalId` | `canonicalSkillId(details)` over `details.skillMap` | `canonicalSkillIdInMap(nameMap)`; only `canonicalNativeSkillId` calls it. The EI version is a legacy-only copy |
 | `wvwTeams.teamMapFromLog` | `wvWMapData` fallback | **kept for Step N**: native `encounter.teams` already wins and is present in all 184 corpus fights; the fallback is reached only by details with no native report (old cache entries) |
+
+## 11d — UI drill-downs
+
+Both surfaces were React components with their data shaping inline. Each is pulled out into a pure
+function; the component renders its result. The pre-migration inline code is lifted verbatim into
+legacy pure functions for the oracle and the corpus.
+
+| Surface | EI read | Native source |
+|---|---|---|
+| `ExpandableLogCard.tsx` → `buildLogCardData` (`src/renderer/logCardData.ts`) | `players[]`, `targets[]`, `partitionSquadPlayers`, `dpsAll`, `defenses`, `support`, `statsTargets`, `teamID`, `stabGeneration` (after `applySquadStabilityGeneration`), the distance resolver over EI rows, the revive key over EI rows, `fightName`/`encounterDuration`/`durationMS` | the unit 10 Discord readers: squad/friendly entities, `getFightSquadMembers`/`getFightFriendlyMembers`, `curatedTargetEntities`, `getEntityOutgoingDamage`, `getEntityDefenseTotals`, `getEntitySupportTotals`, `getEntityTargetStats`, `computeEntityIncomingDisruptions`, the `computeEntity*` metrics, `computeSquadStabilityGenerationNative`, `buildNativeDistanceLookup` (rounded, as EI's resolver), `reviveeEntityKey`, entity team colour via `encounter.teams`, `getEncounterLabel`/`getEncounterDurationMs` |
+| `StatsView.tsx` spike / incoming-strike fallbacks → `statsViewDrilldowns.ts` | inline duplicates of the spike aggregator over `players[]` (`targetDamageDist`, `totalDamageDist`, `targetDamage1S`, `damage1S`, `combatReplayData`), `targets[].totalDamageDist`, `skillMap`/`buffMap`, `durationMS`, `timeStartStd` | the aggregator modules themselves (`computeSpikeDamageData`, a solo `ingestLogSpikeDamage`, `ingestLogIncomingStrikeDamage`) and the entity's `blocks.replay.by_entity` row |
+
+Tasks: extract both pure functions and their EI twins; oracle
+`src/test/__tests__/unit11dUiDrilldowns.oracle.test.ts` (both sides from
+`src/test/unit11dDrilldowns.ts`); corpus check `scripts/corpus-oracle/checks/unit11d.ts`;
+cutover report with the final EI-read inventory; viewer rebuild.
