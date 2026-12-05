@@ -1,5 +1,16 @@
 # Release Notes
 
+Version v3.29.0 — December 4, 2026
+
+## One fight, many recorders
+- When several squad members record the same fight, or you multibox, AxiBridge now counts, uploads and posts it once. The first copy is kept and the others are skipped with "Same fight as <file>, skipped so it is only counted once."
+- Two logs count as the same fight when they're on the same map, start within 15 seconds, and each recorder is a player in the other's log. This works for arcdps logs, axidps logs and a mix of both.
+
+## Fixes
+- Fixed stab performance counting ranger pet spawns as deaths. It now counts real deaths, the same ones the tag distance and spike damage charts use.
+- Obsidian Sanctum and Armistice Bastion fights are now named after their map instead of "World vs World".
+- The strip-down time in down contribution now fills in for newly parsed fights. Fights already in the cache keep a blank column until they're parsed again.
+
 Version v3.28.0 — December 4, 2026
 
 ## Exact hand-revive credit
