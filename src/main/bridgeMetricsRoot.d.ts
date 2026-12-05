@@ -52,12 +52,12 @@ declare module '@axiapps/bridge-metrics' {
             revives: number;
             byCaster: Map<string, { casts: number; revives: number }>;
         }>;
-        iolRevives: Array<{ playerKey: string; playerIndex: number; at: number }>;
+        iolRevives: Array<{ playerKey: string; playerIndex: number; entityId: number; at: number }>;
     }
 
     export interface AttributionOptions {
         isWithinRadius?: (casterIndex: number, revivedIndex: number, atMs: number) => boolean;
-        playerKey?: (player: any) => string;
+        playerKey?: (entity: any) => string;
         handChannels?: Array<{
             reviverKey: string;
             reviverIndex: number;
@@ -69,6 +69,7 @@ declare module '@axiapps/bridge-metrics' {
 
     export function deriveReviveLogSummary(details: any, opts?: AttributionOptions): ReviveLogSummary;
     export function reviveePlayerKey(player: any): string;
+    export function reviveeEntityKey(entity: any): string;
 
     // `axilogParser.ts` — root-only too, mirrors `skillCanonicalId.ts`.
     export function withVariantLabel(name: string, label: unknown): string;

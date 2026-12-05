@@ -28,7 +28,7 @@ import { normalizeAccountName, partitionSquadPlayers } from '../../../packages/b
 import { getEntityProfession, squadEntities } from '../../../packages/bridge-metrics/src/nativeRoster';
 import { getEntityConditionDamageTakenRows } from '../../../packages/bridge-metrics/src/nativeConditions';
 import { getBuffMeta } from '../../../packages/bridge-metrics/src/nativeBoons';
-import { deriveReviveLogSummary } from '../../../packages/bridge-metrics/src/reviveDerivation';
+import { deriveReviveLogSummary } from './reviveDerivationEi';
 
 export interface PlayerStats {
     name: string;

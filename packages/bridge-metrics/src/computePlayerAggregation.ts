@@ -705,24 +705,15 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     // accumulator's playerStats map can never drift onto two conventions.
     //
     // Unit 8c: the roster is `squadEntities(native)`, and identity comes from
-    // the entity (`account`, `character`, `elite_spec`). The revive
-    // derivation still walks EI rows of its own (it is not part of this
-    // module), so its key resolves the EI row to its native entity first —
-    // one identity convention for both.
-    const nativeEntityByInstid = new Map<number, any>();
-    for (const entity of (Array.isArray(details?.native?.entities) ? details.native.entities : [])) {
-        const instid = Number(entity?.instid);
-        if (Number.isFinite(instid) && !nativeEntityByInstid.has(instid)) nativeEntityByInstid.set(instid, entity);
-    }
+    // the entity (`account`, `character`, `elite_spec`). Unit 11a: the revive
+    // derivation walks the same native squad, so it keys each entity with
+    // this module's own identity directly.
     const entityIdentity = (entity: any) => getPlayerIdentity(
         { account: entity?.account, name: entity?.character, profession: getEntityProfession(entity) },
         splitPlayersByClass,
     );
     const reviveSummary = deriveReviveLogSummary(details, {
-        playerKey: (player: any) => {
-            const entity = nativeEntityByInstid.get(Number(player?.instanceID));
-            return entity ? entityIdentity(entity).key : getPlayerIdentity(player, splitPlayersByClass).key;
-        },
+        playerKey: (entity: any) => entityIdentity(entity).key,
     });
     const squad = squadEntities(details?.native ?? {});
     // EI rows are read for ONE slice only: the special-buff `statesPerSource`

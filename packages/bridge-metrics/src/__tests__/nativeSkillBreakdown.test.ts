@@ -47,6 +47,31 @@ describe('nativeSkillBreakdown oracle', () => {
         for (const [p, e] of pairs as any) expect(getEntityHealingBreakdown(details, e.id)!.hasHealAddon).toBe(running.has(p.character_name));
     });
 
+    it('the recorder has the heal addon even when their own addon reported no event (EI seeds the PoV)', () => {
+        const recorder = details.native.encounter.recorded_by;
+        const healing = details.native.blocks.healing;
+        const quiet = {
+            ...details,
+            native: {
+                ...details.native,
+                blocks: {
+                    ...details.native.blocks,
+                    healing: { ...healing, by_entity: { ...healing.by_entity, [recorder]: { ...healing.by_entity[recorder], runs_extension: false } } },
+                },
+            },
+        };
+        expect(getEntityHealingBreakdown(quiet, recorder)!.hasHealAddon).toBe(true);
+        const other = Number(Object.keys(healing.by_entity).find((k) => Number(k) !== recorder && healing.by_entity[k]?.runs_extension === false));
+        expect(Number.isFinite(other)).toBe(true);
+        expect(getEntityHealingBreakdown(quiet, other)!.hasHealAddon).toBe(false);
+        // A block with no addon registration seeds nobody.
+        const { extension: _x, ...unregistered } = quiet.native.blocks.healing;
+        expect(getEntityHealingBreakdown({ ...quiet, native: { ...quiet.native, blocks: { ...quiet.native.blocks, healing: unregistered } } }, recorder)!.hasHealAddon).toBe(false);
+        // No healing block (addon absent from the log): no flag for anyone, recorder included.
+        const { healing: _h, ...noHealing } = details.native.blocks;
+        expect(getEntityHealingBreakdown({ ...details, native: { ...details.native, blocks: noHealing } }, recorder)).toBeNull();
+    });
+
     it('enemy-target per-skill damage matches EI targetDamageDist only when NPC targets are excluded', () => {
         for (const [p, e] of pairs as any) {
             const eiSum = new Map<number, number>();

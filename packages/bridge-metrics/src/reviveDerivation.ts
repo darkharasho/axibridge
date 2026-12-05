@@ -1,6 +1,17 @@
 import { classifyResurrectSkill, type ResurrectKind } from './resurrectCatalog';
 import { normalizeAccountName } from './playerIdentity';
-import type { NativeEntityLike, NativeRevive } from './nativeRoster';
+import { squadEntities, getEntityProfession, type NativeEntityLike, type NativeRevive } from './nativeRoster';
+import { getEntityCasts, getSkillInfo, type NativeCast } from './nativeSkills';
+
+/*
+ * Unit 11a: everything here reads the native report. Down/dead intervals come
+ * from `blocks.replay.by_entity[id].{down,dead}` (the interval half of the
+ * replay block, computed on every parse — EI's `combatReplayData.down/dead`),
+ * casts from `blocks.rotation` (EI's `rotation[].skills[]`), skill names and
+ * icons from `catalogs.skills` (EI's `skillMap`), and the roster is the native
+ * squad (EI's `players[]` minus `notInSquad`). The pre-migration EI copy is
+ * src/test/legacy/reviveDerivationEi.ts.
+ */
 
 /**
  * A down interval that ended in a stand-up rather than a death.
@@ -26,22 +37,38 @@ export const DEATH_MATCH_TOLERANCE_MS = 250;
 const intervals = (value: unknown): number[][] =>
     Array.isArray(value) ? value.filter((entry) => Array.isArray(entry) && entry.length >= 2) : [];
 
+/** One entity's down and dead intervals (encounter-relative ms). */
+export interface LifeIntervals {
+    down: unknown;
+    dead: unknown;
+}
+
+const replayRowOf = (details: any, entityId: number): any =>
+    details?.native?.blocks?.replay?.by_entity?.[String(entityId)] ?? null;
+
+/** The entity's down/dead intervals, or null when the replay block has no row for it. */
+export const getEntityLifeIntervals = (details: any, entityId: number): LifeIntervals | null => {
+    const row = replayRowOf(details, entityId);
+    if (!row) return null;
+    return { down: row.down, dead: row.dead };
+};
+
 /**
- * True when this player's data can support revive derivation at all.
+ * True when this entity's data can support revive derivation at all.
  *
- * Requires BOTH replay intervals (for recoveries) and rotation (for
- * attribution). Logs parsed without `replay: true` or `rotation: true`, and
- * logs cached before this feature shipped, have neither — for those, completed
+ * Requires BOTH life intervals (for recoveries) and rotation casts (for
+ * attribution). Logs without the rotation casts or the replay row, and logs
+ * cached before this feature shipped, have neither — for those, completed
  * revives must be reported as null, never as zero.
  */
-export const hasReviveData = (player: any): boolean =>
-    Array.isArray(player?.combatReplayData?.down)
-    && Array.isArray(player?.combatReplayData?.dead)
-    && Array.isArray(player?.rotation);
+export const hasReviveData = (details: any, entityId: number): boolean => {
+    const life = getEntityLifeIntervals(details, entityId);
+    return Array.isArray(life?.down) && Array.isArray(life?.dead) && getEntityCasts(details, entityId) !== null;
+};
 
-export const deriveRecoveries = (player: any, playerKey: string, playerIndex: number): Recovery[] => {
-    const down = intervals(player?.combatReplayData?.down);
-    const dead = intervals(player?.combatReplayData?.dead);
+export const deriveRecoveries = (life: LifeIntervals | null, playerKey: string, playerIndex: number): Recovery[] => {
+    const down = intervals(life?.down);
+    const dead = intervals(life?.dead);
     const recoveries: Recovery[] = [];
 
     for (const [downStart, downEnd] of down) {
@@ -66,37 +93,47 @@ export interface ResurrectCast {
 }
 
 /**
- * EI groups every cast of one skill into a SINGLE rotation entry with a
- * `skills[]` array. Counting rotation entries reports 1 where the player cast
- * the skill nine times, so always flat-map `skills[]`.
+ * One cast per native rotation entry (EI grouped every cast of one skill into a
+ * single rotation entry with a `skills[]` array; native lists casts one by one).
+ * Casts are taken grouped by skill id in first-cast order, then in time —
+ * EI's rotation order — so equal-time attribution ties resolve as they did.
  *
  * Channelled resurrects use their real cast duration. Utilities use their
  * catalogued window instead: a banner is planted in an instant but keeps
  * reviving for its lifetime, so the cast duration is not the credit window.
+ *
+ * Skill names (for the name-matched utilities) and icons come from the native
+ * skill catalog; an id the catalog does not know has neither.
  */
 export const extractResurrectCasts = (
-    player: any,
+    details: any,
+    nativeCasts: NativeCast[] | null,
     playerKey: string,
     playerIndex: number,
-    skillMap: Record<string, { name?: string; icon?: string }> | undefined
 ): ResurrectCast[] => {
-    const rotation = Array.isArray(player?.rotation) ? player.rotation : [];
+    const bySkill = new Map<number, NativeCast[]>();
+    for (const cast of Array.isArray(nativeCasts) ? nativeCasts : []) {
+        if (!cast?.skillId) continue;
+        (bySkill.get(cast.skillId) ?? bySkill.set(cast.skillId, []).get(cast.skillId)!).push(cast);
+    }
     const casts: ResurrectCast[] = [];
 
-    for (const entry of rotation) {
-        if (!entry?.id) continue;
-        const skill = classifyResurrectSkill(Number(entry.id), skillMap);
+    for (const [skillId, instances] of bySkill) {
+        const info = getSkillInfo(details, skillId);
+        const known = info.known ? { [`s${skillId}`]: { name: info.name } } : {};
+        const skill = classifyResurrectSkill(skillId, known);
         if (!skill) continue;
+        const icon = info.known ? getSkillInfo(details, skill.id).icon : null;
 
-        for (const instance of Array.isArray(entry.skills) ? entry.skills : []) {
-            const start = Number(instance?.castTime);
+        for (const instance of instances) {
+            const start = Number(instance.castTimeMs);
             if (!Number.isFinite(start)) continue;
-            const duration = Number(instance?.duration) || 0;
+            const duration = Number(instance.durationMs) || 0;
             const end = skill.kind === 'utility' ? start + skill.windowMs : start + duration;
             casts.push({
                 playerKey, playerIndex,
                 skillId: skill.id, skillName: skill.name, kind: skill.kind,
-                skillIcon: skillMap?.[`s${skill.id}`]?.icon || null,
+                skillIcon: icon,
                 start, end,
             });
         }
@@ -122,13 +159,13 @@ export interface AttributionOptions {
      */
     isWithinRadius?: (casterIndex: number, revivedIndex: number, atMs: number) => boolean;
     /**
-     * Overrides `reviveePlayerKey` for building the key each player is tracked
-     * under. A caller that keys its own player map differently (e.g.
+     * Overrides `reviveeEntityKey` for building the key each squad entity is
+     * tracked under. A caller that keys its own player map differently (e.g.
      * `computePlayerAggregation`'s account-or-`account::profession` identity)
      * passes its own function here rather than reconciling two separate key
      * conventions after the fact.
      */
-    playerKey?: (player: any) => string;
+    playerKey?: (entity: NativeEntityLike) => string;
     /**
      * Exact hand channels from axilog's native `revives` list, already mapped
      * to player keys and encounter-relative ms (see {@link readNativeHandChannels}).
@@ -160,6 +197,12 @@ export const HAND_CHANNEL_TOLERANCE_MS = 250;
 
 const PLAYER_ROLES = new Set(['squad', 'friendly_player']);
 
+/** One squad entity on the revive roster, at its position in the squad. */
+export interface ReviveRosterEntry {
+    entity: NativeEntityLike & { instid?: number };
+    index: number;
+}
+
 /**
  * Map axilog's native `revives` (1.22.0+) onto the roster's player keys.
  *
@@ -169,15 +212,16 @@ const PLAYER_ROLES = new Set(['squad', 'friendly_player']);
  * (before arcdps's 2026-05 cast change) where every `target` is null. Enemy
  * players' channels are dropped.
  *
- * Entities join to roster players by `instid` -> `instanceID`, then by
- * account. A usable channel whose reviver or target is not on the roster (a
- * pug) cannot be credited and is dropped too. Times are rebased from EVTC
- * absolute ms onto the encounter-relative base the down intervals use.
+ * Entities join to the roster by entity id, then by account (as the EI
+ * version joined `instid` -> `instanceID`, then account). A usable channel
+ * whose reviver or target is not on the roster (a pug) cannot be credited and
+ * is dropped too. Times are rebased from EVTC absolute ms onto the
+ * encounter-relative base the down intervals use.
  */
 export const readNativeHandChannels = (
     details: any,
-    roster: Array<{ player: any; index: number }>,
-    keyFor: (player: any) => string,
+    roster: ReviveRosterEntry[],
+    keyFor: (entity: NativeEntityLike) => string,
 ): HandChannel[] | null => {
     const native = details?.native;
     const revives: NativeRevive[] = Array.isArray(native?.revives) ? native.revives : [];
@@ -196,12 +240,12 @@ export const readNativeHandChannels = (
         && Number.isFinite(Number(entry.start_ms)) && Number.isFinite(Number(entry.end_ms)));
     if (usable.length === 0) return null;
 
-    const byInstid = new Map<number, { player: any; index: number }>();
-    const byAccount = new Map<string, { player: any; index: number }>();
+    const byInstid = new Map<number, ReviveRosterEntry>();
+    const byAccount = new Map<string, ReviveRosterEntry>();
     for (const entry of roster) {
-        const instid = Number(entry.player?.instanceID);
+        const instid = Number(entry.entity?.instid);
         if (Number.isFinite(instid) && !byInstid.has(instid)) byInstid.set(instid, entry);
-        const account = typeof entry.player?.account === 'string' ? normalizeAccountName(entry.player.account.trim()) : '';
+        const account = typeof entry.entity?.account === 'string' ? normalizeAccountName(entry.entity.account.trim()) : '';
         if (account && !byAccount.has(account)) byAccount.set(account, entry);
     }
     const rosterFor = (id: number) => {
@@ -219,9 +263,9 @@ export const readNativeHandChannels = (
         const target = rosterFor(entry.target as number);
         if (!reviver || !target) continue;
         channels.push({
-            reviverKey: keyFor(reviver.player),
+            reviverKey: keyFor(reviver.entity),
             reviverIndex: reviver.index,
-            targetKey: keyFor(target.player),
+            targetKey: keyFor(target.entity),
             start: Number(entry.start_ms) - origin,
             end: Number(entry.end_ms) - origin,
         });
@@ -349,7 +393,8 @@ export interface ReviveLogSummary {
     byKind: Record<'hand' | 'utility' | 'self' | 'unattributed', number>;
     players: Map<string, RevivePlayerCounts>;
     utilities: Map<number, ReviveUtilityTally>;
-    iolRevives: Array<{ playerKey: string; playerIndex: number; at: number }>;
+    /** `entityId` is the revived squad entity (its replay row holds the later downs). */
+    iolRevives: Array<{ playerKey: string; playerIndex: number; entityId: number; at: number }>;
 }
 
 const emptyCounts = (): RevivePlayerCounts => ({
@@ -362,9 +407,20 @@ const emptyCounts = (): RevivePlayerCounts => ({
  * derivation, the renderer accumulator (Task 7), and the aggregation layer
  * (Task 9). Exported so every consumer builds and splits the same string
  * instead of keeping its own private copy of this convention.
+ *
+ * Takes any `{ account, name, profession }` row (an EI-shaped player or a
+ * display row). {@link reviveeEntityKey} builds the same string from a native
+ * entity.
  */
 export const reviveePlayerKey = (player: any): string =>
     `${player?.account || player?.name || 'Unknown'}|${player?.profession || 'Unknown'}`;
+
+/**
+ * `reviveePlayerKey` for a native entity: account, else character name, then
+ * the elite spec (EI's `profession` is the elite spec, not the base class).
+ */
+export const reviveeEntityKey = (entity: NativeEntityLike | null | undefined): string =>
+    reviveePlayerKey({ account: entity?.account, name: entity?.character, profession: getEntityProfession(entity) });
 
 export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = {}): ReviveLogSummary => {
     const summary: ReviveLogSummary = {
@@ -373,15 +429,14 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
         players: new Map(), utilities: new Map(), iolRevives: [],
     };
 
-    const roster = (Array.isArray(details?.players) ? details.players : [])
-        .map((player: any, index: number) => ({ player, index }))
-        .filter(({ player }: any) => !player?.notInSquad);
+    const roster: ReviveRosterEntry[] = squadEntities(details?.native ?? {})
+        .map((entity, index) => ({ entity, index }));
     if (roster.length === 0) return summary;
 
-    summary.hasData = roster.some(({ player }: any) => hasReviveData(player));
+    summary.hasData = roster.some(({ entity }) => hasReviveData(details, entity.id));
     if (!summary.hasData) return summary;
 
-    const keyFor = opts.playerKey || reviveePlayerKey;
+    const keyFor = opts.playerKey || reviveeEntityKey;
 
     const counts = (key: string) => {
         let entry = summary.players.get(key);
@@ -407,11 +462,13 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
     const allCasts: ResurrectCast[] = [];
     const allRecoveries: Recovery[] = [];
 
-    for (const { player, index } of roster) {
-        const key = keyFor(player);
+    const entityIdAt: number[] = [];
+    for (const { entity, index } of roster) {
+        entityIdAt[index] = entity.id;
+        const key = keyFor(entity);
         counts(key);
 
-        const casts = extractResurrectCasts(player, key, index, details?.skillMap);
+        const casts = extractResurrectCasts(details, getEntityCasts(details, entity.id), key, index);
         allCasts.push(...casts);
 
         for (const cast of casts) {
@@ -427,9 +484,10 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
             }
         }
 
-        const downCount = Array.isArray(player?.combatReplayData?.down) ? player.combatReplayData.down.length : 0;
+        const life = getEntityLifeIntervals(details, entity.id);
+        const downCount = Array.isArray(life?.down) ? (life!.down as unknown[]).length : 0;
         summary.downs += downCount;
-        allRecoveries.push(...deriveRecoveries(player, key, index));
+        allRecoveries.push(...deriveRecoveries(life, key, index));
     }
 
     summary.recovered = allRecoveries.length;
@@ -460,6 +518,7 @@ export const deriveReviveLogSummary = (details: any, opts: AttributionOptions = 
                     summary.iolRevives.push({
                         playerKey: recovery.playerKey,
                         playerIndex: recovery.playerIndex,
+                        entityId: entityIdAt[recovery.playerIndex],
                         at: recovery.standUpAt,
                     });
                 }

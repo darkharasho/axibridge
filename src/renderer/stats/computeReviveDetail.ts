@@ -1,6 +1,9 @@
 import {
-    DEATH_MATCH_TOLERANCE_MS, deriveReviveLogSummary, reviveePlayerKey, type RevivePlayerCounts,
+    DEATH_MATCH_TOLERANCE_MS, deriveReviveLogSummary, reviveeEntityKey, getEntityLifeIntervals, type RevivePlayerCounts,
 } from '@axiapps/bridge-metrics';
+import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityActiveMs } from '@axiapps/bridge-metrics/nativeBoons';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import { REVIVE_RE_DOWN_BUCKETS_MS } from './statsTypes';
 import type { ReviveDetailFrame, ReviveDetailSummary, ReviveUtilityCasterRow } from './statsTypes';
 
@@ -127,25 +130,21 @@ export function ingestLogReviveDetail(log: any, acc: ReviveDetailAccumulator): v
         mergeCasters(row, utility.byCaster);
     });
 
-    const roster = Array.isArray(details?.players) ? details.players : [];
-
     // Per-player active time for the rate toggle. Only covered logs contribute,
     // matching the counts above: a log excluded from the numerators must be
     // excluded from the denominator too. Mirrors computePlayerAggregation's
-    // definition of active time (activeTimes[0], else the fight duration).
-    for (const player of roster) {
-        if (player?.notInSquad) continue;
-        const row = acc.players.get(reviveePlayerKey(player));
+    // definition of active time (the replay row's `active_ms`, else the fight
+    // duration).
+    const durationMs = getEncounterDurationMs(details) ?? 0;
+    for (const entity of squadEntities(details?.native ?? {})) {
+        const row = acc.players.get(reviveeEntityKey(entity));
         if (!row) continue;
-        const activeMs = Array.isArray(player?.activeTimes) && typeof player.activeTimes[0] === 'number'
-            ? Number(player.activeTimes[0] || 0)
-            : Number(details?.durationMS || 0);
-        row.activeMs += Math.max(0, activeMs);
+        row.activeMs += Math.max(0, getEntityActiveMs(details, entity.id, durationMs));
     }
 
     for (const revive of summary.iolRevives) {
         acc.iol.revives += 1;
-        const replay = roster[revive.playerIndex]?.combatReplayData;
+        const replay = getEntityLifeIntervals(details, revive.entityId);
         const next = intervals(replay?.down)
             .filter(([start]) => start > revive.at)
             .sort((a, b) => a[0] - b[0])[0];
@@ -209,14 +208,16 @@ export function finalizeReviveDetail(acc: ReviveDetailAccumulator): ReviveDetail
         revivesPerCast: row.utilityCasts > 0 ? row.utilityRevives / row.utilityCasts : 0,
         assists: row.assists,
         totalRevives: row.handRevives + row.utilityRevives,
-    })).sort((a, b) => b.totalRevives - a.totalRevives);
+    // Ties break on the key: the derivation's roster order (EI's arcdps agent
+    // order before unit 11a) is not something native carries.
+    })).sort((a, b) => (b.totalRevives - a.totalRevives) || a.key.localeCompare(b.key));
 
     const utilities = Array.from(acc.utilities.entries()).map(([skillId, row]) => {
         let topCasterKey: string | null = null;
         let topCount = 0;
         const casters: ReviveUtilityCasterRow[] = [];
         row.byCaster.forEach((counts, caster) => {
-            if (counts.revives > topCount) {
+            if (counts.revives > topCount || (counts.revives === topCount && topCount > 0 && topCasterKey !== null && caster.localeCompare(topCasterKey) < 0)) {
                 topCount = counts.revives;
                 topCasterKey = caster;
             }
@@ -230,7 +231,7 @@ export function finalizeReviveDetail(acc: ReviveDetailAccumulator): ReviveDetail
                 revivesPerCast: counts.casts > 0 ? counts.revives / counts.casts : 0,
             });
         });
-        casters.sort((a, b) => (b.revives - a.revives) || (b.casts - a.casts));
+        casters.sort((a, b) => (b.revives - a.revives) || (b.casts - a.casts) || a.key.localeCompare(b.key));
         return {
             skillId,
             name: row.name,
@@ -241,7 +242,7 @@ export function finalizeReviveDetail(acc: ReviveDetailAccumulator): ReviveDetail
             topCasterKey,
             casters,
         };
-    }).sort((a, b) => b.revives - a.revives);
+    }).sort((a, b) => (b.revives - a.revives) || (a.skillId - b.skillId));
 
     return {
         coverage: { logsWithData: acc.logsWithData, logsWithoutData: acc.logsWithoutData },

@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { deriveRecoveries, hasReviveData, extractResurrectCasts, attributeRecovery } from '../reviveDerivation';
+import { getEntityCasts } from '../nativeSkills';
+import { withPlayerStatsNative } from '../../../../src/test/nativePlayerStubs';
 
-const player = (down: number[][], dead: number[][]) => ({
-    combatReplayData: { down, dead },
-});
+// Unit 11a: the derivation reads native. Tests keep their EI-shaped players and
+// restate them through `withPlayerStatsNative` (rotation -> blocks.rotation,
+// combatReplayData -> blocks.replay, skillMap -> catalogs.skills).
+const player = (down: number[][], dead: number[][]) => ({ down, dead });
 
 describe('deriveRecoveries', () => {
     it('counts a down that ended without a death as a recovery', () => {
@@ -33,23 +36,30 @@ describe('deriveRecoveries', () => {
     });
 
     it('returns nothing when replay data is absent', () => {
-        expect(deriveRecoveries({}, 'A|Guardian', 0)).toEqual([]);
+        expect(deriveRecoveries(null, 'A|Guardian', 0)).toEqual([]);
     });
 });
 
 describe('hasReviveData', () => {
+    const one = (p: any) => withPlayerStatsNative({ players: [{ account: 'A', profession: 'Guardian', ...p }] });
     it('is false without replay data', () => {
-        expect(hasReviveData({ rotation: [] })).toBe(false);
+        expect(hasReviveData(one({ rotation: [] }), 0)).toBe(false);
     });
 
     it('is false without rotation', () => {
-        expect(hasReviveData({ combatReplayData: { down: [], dead: [] } })).toBe(false);
+        expect(hasReviveData(one({ combatReplayData: { down: [], dead: [] } }), 0)).toBe(false);
     });
 
     it('is true with both', () => {
-        expect(hasReviveData({ combatReplayData: { down: [], dead: [] }, rotation: [] })).toBe(true);
+        expect(hasReviveData(one({ combatReplayData: { down: [], dead: [] }, rotation: [] }), 0)).toBe(true);
     });
 });
+
+/** Native casts + details for one EI-shaped rotation. */
+const castsOf = (rotation: any[], skillMap: any = {}) => {
+    const details = withPlayerStatsNative({ skillMap, players: [{ account: 'A', profession: 'Guardian', rotation }] });
+    return { details, casts: getEntityCasts(details, 0) };
+};
 
 const recovery = { playerKey: 'Downed|Scourge', playerIndex: 1, downStart: 1000, standUpAt: 5000 };
 
@@ -60,25 +70,23 @@ const cast = (over: Partial<any> = {}) => ({
 
 describe('extractResurrectCasts', () => {
     it('emits one cast per entry in skills[], not one per rotation entry', () => {
-        const player = {
-            rotation: [{ id: 1066, skills: [
-                { castTime: 1000, duration: 500 },
-                { castTime: 4000, duration: 900 },
-            ] }],
-        };
-        const casts = extractResurrectCasts(player, 'Reviver|Firebrand', 0, {});
+        const { details, casts: native } = castsOf([{ id: 1066, skills: [
+            { castTime: 1000, duration: 500 },
+            { castTime: 4000, duration: 900 },
+        ] }]);
+        const casts = extractResurrectCasts(details, native, 'Reviver|Firebrand', 0);
         expect(casts).toHaveLength(2);
         expect(casts[1]).toMatchObject({ start: 4000, end: 4900, kind: 'hand' });
     });
 
     it('ignores skills that are not resurrects', () => {
-        const player = { rotation: [{ id: 5491, skills: [{ castTime: 0, duration: 100 }] }] };
-        expect(extractResurrectCasts(player, 'A|Elementalist', 0, { s5491: { name: 'Fireball' } })).toEqual([]);
+        const { details, casts } = castsOf([{ id: 5491, skills: [{ castTime: 0, duration: 100 }] }], { s5491: { name: 'Fireball' } });
+        expect(extractResurrectCasts(details, casts, 'A|Elementalist', 0)).toEqual([]);
     });
 
     it('extends a utility cast to its catalogued window', () => {
-        const player = { rotation: [{ id: 14419, skills: [{ castTime: 1000, duration: 200 }] }] };
-        const casts = extractResurrectCasts(player, 'A|Warrior', 0, {});
+        const { details, casts: native } = castsOf([{ id: 14419, skills: [{ castTime: 1000, duration: 200 }] }]);
+        const casts = extractResurrectCasts(details, native, 'A|Warrior', 0);
         expect(casts[0]).toMatchObject({ kind: 'utility', start: 1000, end: 46000 });
     });
 });
@@ -141,7 +149,7 @@ describe('attributeRecovery', () => {
 
 import { deriveReviveLogSummary, reviveePlayerKey } from '../reviveDerivation';
 
-const details = (players: any[], skillMap: any = {}) => ({ players, skillMap });
+const details = (players: any[], skillMap: any = {}) => withPlayerStatsNative({ players, skillMap });
 
 const squadPlayer = (over: any) => ({
     account: over.account, profession: over.profession || 'Guardian',
@@ -192,10 +200,10 @@ describe('deriveReviveLogSummary', () => {
     });
 
     it('reports hasData false when a log has no rotation', () => {
-        const summary = deriveReviveLogSummary({
+        const summary = deriveReviveLogSummary(withPlayerStatsNative({
             players: [{ account: 'A', profession: 'Guardian', combatReplayData: { down: [[1, 2]], dead: [] } }],
             skillMap: {},
-        });
+        }));
         expect(summary.hasData).toBe(false);
     });
 
@@ -209,7 +217,7 @@ describe('deriveReviveLogSummary', () => {
         const iol = summary.utilities.get(10244);
         expect(iol).toMatchObject({ casts: 1, revives: 1 });
         expect(iol!.byCaster.get('Mes|Chronomancer')).toEqual({ casts: 1, revives: 1 });
-        expect(summary.iolRevives).toEqual([{ playerKey: 'Downed|Guardian', playerIndex: 1, at: 5000 }]);
+        expect(summary.iolRevives).toEqual([{ playerKey: 'Downed|Guardian', playerIndex: 1, entityId: 1, at: 5000 }]);
     });
 
     it('counts a caster who cast but never landed a revive, with zero revives', () => {
@@ -232,14 +240,11 @@ describe('deriveReviveLogSummary', () => {
     });
 
     it('carries the skill icon from the skill map onto the utility row', () => {
-        const summary = deriveReviveLogSummary({
-            ...details([
-                squadPlayer({ account: 'Mes', profession: 'Chronomancer',
-                    rotation: [{ id: 10244, skills: [{ castTime: 4000, duration: 0 }] }] }),
-                squadPlayer({ account: 'Downed', down: [[1000, 5000]] }),
-            ]),
-            skillMap: { s10244: { name: 'Illusion of Life', icon: 'https://example.test/iol.png' } },
-        });
+        const summary = deriveReviveLogSummary(details([
+            squadPlayer({ account: 'Mes', profession: 'Chronomancer',
+                rotation: [{ id: 10244, skills: [{ castTime: 4000, duration: 0 }] }] }),
+            squadPlayer({ account: 'Downed', down: [[1000, 5000]] }),
+        ], { s10244: { name: 'Illusion of Life', icon: 'https://example.test/iol.png' } }));
 
         expect(summary.utilities.get(10244)!.icon).toBe('https://example.test/iol.png');
     });
@@ -343,15 +348,15 @@ describe('deriveReviveLogSummary with native revives', () => {
         { ...squadPlayer({ account: 'C.3', down: [[2000, 5500]] }), instanceID: 13 },
     ];
     const entities = [
-        { id: 0, role: 'squad', account: 'A.1', instid: 11 },
-        { id: 1, role: 'squad', account: 'B.2', instid: 12 },
-        { id: 2, role: 'squad', account: 'C.3', instid: 13 },
+        { id: 0, role: 'squad', account: 'A.1', instid: 11, elite_spec: 'Guardian' },
+        { id: 1, role: 'squad', account: 'B.2', instid: 12, elite_spec: 'Guardian' },
+        { id: 2, role: 'squad', account: 'C.3', instid: 13, elite_spec: 'Guardian' },
         { id: 3, role: 'enemy_player', account: 'E.4', instid: 14 },
     ];
-    const withRevives = (revives: any[] | undefined, players = roster()) => ({
+    const withRevives = (revives: any[] | undefined, players = roster()) => withPlayerStatsNative({
         players,
         skillMap: {},
-        native: { encounter: { log_start_ms: LOG_START }, entities, ...(revives ? { revives } : {}) },
+        native: { encounter: { log_start_ms: LOG_START }, entities: structuredClone(entities), ...(revives ? { revives } : {}) },
     });
     const abs = (ms: number) => LOG_START + ms;
 
@@ -379,11 +384,13 @@ describe('deriveReviveLogSummary with native revives', () => {
         expect(summary.players.get('C.3|Guardian')).toMatchObject({ handRevives: 0, assists: 1, attempts: 1 });
     });
 
-    it('joins by account when instid is missing, through the caller key', () => {
-        const players = roster().map(({ instanceID: _drop, ...rest }: any) => rest);
-        const summary = deriveReviveLogSummary(withRevives([
-            { reviver: 0, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
-        ], players), { playerKey: (p: any) => `k:${p.account}` });
+    it('joins a channel entity that is not on the roster by account, through the caller key', () => {
+        // Entity 4 is a second (non-squad) entity of account A.1 with no instid of its own.
+        const details = withRevives([
+            { reviver: 4, target: 1, start_ms: abs(3000), end_ms: abs(5000), outcome: 'completed' },
+        ]);
+        details.native.entities.push({ id: 4, role: 'friendly_player', account: 'A.1' });
+        const summary = deriveReviveLogSummary(details, { playerKey: (e: any) => `k:${e.account}` });
         expect(summary.players.get('k:A.1')).toMatchObject({ handRevives: 1 });
     });
 
@@ -401,8 +408,11 @@ describe('deriveReviveLogSummary with native revives', () => {
         expect(summary.players.get('A.1|Guardian')).toMatchObject({ handRevives: 2 });
     });
 
-    it('is unchanged without a native container', () => {
+    it('has no data without a native report (an EI-only cache entry), never zeros', () => {
         const { native: _n, ...plain } = withRevives(undefined) as any;
-        expect(deriveReviveLogSummary(plain)).toEqual(deriveReviveLogSummary(withRevives(undefined)));
+        const summary = deriveReviveLogSummary(plain);
+        expect(summary.hasData).toBe(false);
+        expect(summary.downs).toBe(0);
+        expect(summary.players.size).toBe(0);
     });
 });
