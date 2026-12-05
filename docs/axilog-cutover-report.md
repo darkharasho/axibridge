@@ -1952,6 +1952,109 @@ it is compared order-insensitively.
 | Not migrated | the special-buff output half (no native source) |
 | Step N | as above, plus `detailsProcessing.ts`'s `boonsAppliedCount` (now unread) |
 
+### Unit 11c — shared helpers (2026-12-05)
+
+The Commander view (`src/shared/commanderMetrics/*`), the replay map's member data
+(`movementData.buildMovementData`), squad guild detection (`squadGuilds.extractSquadGuilds`), the
+boon-source skill names (`nativeBoons.resolveBoonSourceSkill`) and skill-id canonicalisation
+(`skillCanonicalId`) read the native report. Field map:
+`docs/superpowers/plans/2026-12-05-axilog-native-unit11-unowned-readers.md` (11c).
+
+New readers:
+- `getEntityHealingSeries` and `getEntityHealthPercents` (`nativeSeries`)
+- `getEncounterEiFightName` (`nativeEncounter`)
+- `canonicalSkillIdInMap` (`skillCanonicalId`). It replaces `canonicalSkillId(details)`, which read
+  `details.skillMap`. Its only production caller was already `canonicalNativeSkillId`, through a
+  synthetic holder. The EI version survives only as the legacy copies' baseline
+  (`src/test/legacy/skillCanonicalIdEi.ts`).
+
+Frozen EI copies: `src/test/legacy/commanderMetricsEi/`, `movementDataEi.ts`, `squadGuildsEi.ts`,
+`boonSourceSkillEi.ts`. Oracle: `src/test/__tests__/unit11cSharedHelpers.oracle.test.ts`. Both sides
+come from `src/test/unit11cSharedHelpers.ts`, which the corpus check
+(`scripts/corpus-oracle/checks/unit11c.ts`) shares. The Commander invariant tests moved from an EI-only
+JSON fixture to the anonymized fixture, because the metrics now need the native report.
+
+**Allowlist — one reviewed entry.** *`commander.matchup.enemyComp` (native is right).* The Commander
+view took each enemy's class from the first word of its EI target name ("Tempest pl-2421"). axilog's EI
+output does not name enemies that way, so all 32 enemies on the fixture read "Unknown". Native reads
+the entity's elite spec (`getEntityProfession`). The oracle asserts the same total and real classes,
+and that nothing else in the Commander view differs.
+
+**Kept on EI, and why.**
+- *Commander `kills` (follow-up 22).* This is enemies with a dead interval. Native enemy tracks
+  (`blocks.replay.tracks`) record a dead interval only when the enemy gets back up. A death that ends
+  in a despawn, or is still open at the end of the log, is missing. GW2EI, and axilog's EI output,
+  close those intervals. Reading the tracks would undercount kills in 58 of 184 corpus fights, and
+  none of the other native sources match (squad `killed` credit, or tracks plus down-then-despawn).
+  So `kills` still reads EI `targets[].combatReplayData.dead`, and the tracks are only the fallback
+  for details without EI targets. Every plain `.zevtc` parse carries both.
+- *`teamMapFromLog`'s `wvWMapData` fallback (Step N).* Native `encounter.teams` already wins, and all
+  184 corpus fights have it. The fallback is reached only by details with no native report: old cache
+  entries, and `ExpandableLogCard` (11d) colouring EI team ids for them.
+- *`extractSquadGuilds`'s EI path (Step N).* This is for details with no native report. The renderer
+  backfill reads exactly those (logs cached before guild extraction existed).
+
+**Full corpus (184 fights):**
+
+| Check | Result |
+|---|---|
+| `unit11c.commander` (every field; enemy teams as colour sums; deaths as a set) | 15266/15266 |
+| `unit11c.movement` | 54222/54222 |
+| `unit11c.guilds` (top-3 counts, full per-guild counts) | 552/552 |
+| `unit11c.boonSources` | 2815/2815 |
+| `unit11c.excluded.enemyComp` | 11/184, 173 fights |
+| `unit11c.excluded.accountlessAllies` | 271/2688, 54 fights |
+| `unit11c.excluded.guildOrder` | 80/184, 104 fights |
+| `unit11c.excluded.teamRows` | 165/184, 19 fights |
+| `unit11c.excluded.deathOrder` | 540/552, 10 fights |
+| `unit11c.excluded.boonSourceIcon` | 0/1, 1 fight |
+
+**Excluded checks:**
+- `enemyComp` is the allowlisted class scrape above.
+- `accountlessAllies` (native is right). Non-squad allies without an account (WvW pugs) now get
+  boons, casts, health and damage taken on the replay map. The EI path joined by account and gave
+  them none.
+- `guildOrder` (neither wrong). Guilds tied on member count were in roster order; native breaks the
+  tie on the guild id. The counts match in every fight.
+- `teamRows`. Enemies of uncoloured teams form one `unknown` row. The bar is drawn by colour and
+  the colour sums match (follow-up 21).
+- `deathOrder` (neither wrong). Deaths at the same second were listed in roster order. The deaths
+  match as a set.
+- `boonSourceIcon`. A catalogued skill with no art and outside EI's skillMap showed no icon; native
+  shows the placeholder.
+
+**Corpus coverage.** Every fight has native teams, health, damage-taken and boon states, and the
+Commander and replay comparisons cover all of them. Positions exist in only 6 fights, so the cohesion,
+tag-bubble and replay-track paths get the least coverage. They were already native and unchanged
+here. Boon `sources` appear in 1408 skill rows.
+
+**Legacy logs.** A plain `.zevtc` with no `.axlog` is parsed by axilog to both EI and native, so it
+takes the native paths above exactly like an `.axlog`. Nothing in 11c depends on the `.axlog` file.
+Only details with no native report behave differently: old cache entries written before the native
+carry set. For those, the Commander view and the replay map now come out empty, as every other
+migrated surface already does. Guild detection and team colours keep their EI fallbacks for them
+until Step N.
+
+**What users will see.**
+- *Commander, enemy composition:* real classes instead of a single "Unknown" bar.
+- *Commander, enemy team bar:* uncoloured enemy teams are one `unknown` segment, with the same
+  totals.
+- *Commander deaths:* deaths at the same second may list in a different order, and the "first
+  death" among equal times may name a different player.
+- *Replay map:* pugs without an account now show boons, casts, health and damage taken.
+- *WvW match detection:* guilds tied on member count are chosen by guild id instead of roster order.
+  This can change which guild is tried first when the top 3 tie.
+- *Boon sources:* one corpus skill without art shows the generic placeholder instead of no icon.
+
+**Remaining EI JSON reads** (updated):
+
+| Owner | Reads |
+|---|---|
+| Units 9-11c | none in their files, except Commander `kills` (follow-up 22) and the two Step N fallbacks above |
+| 11d | `StatsView.tsx` drill-downs; `ExpandableLogCard.tsx` |
+| Not migrated | the special-buff output half (no native source) |
+| Step N | as above, plus `teamMapFromLog`'s `wvWMapData` and `extractSquadGuilds`' `players[]` fallbacks (details with no native report) |
+
 ---
 
 ## 6. Test evidence
@@ -2103,3 +2206,7 @@ Gates:
     cannot colour reads `unknown`, the same as no team, so the Discord split-by-team embed falls
     back to the combined summary where EI showed an "Unknown team" (12 of 184 corpus fights; unit
     10).
+22. **Ask axilog to close enemy dead intervals at a despawn / the end of the log** in
+    `blocks.replay.tracks` (GW2EI's `GetStatus` does; axilog's EI output follows it). Until then the
+    Commander view's `kills` reads EI `targets[].combatReplayData.dead` (unit 11c): the native tracks
+    miss deaths that never get back up, undercounting kills in 58 of 184 corpus fights.

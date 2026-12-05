@@ -19,7 +19,7 @@ import { DisruptionMethod } from '../../../packages/bridge-metrics/src/metricsSe
 import { buildConditionIconMap, computeOutgoingConditions, getDefaultConditionIcon, normalizeConditionLabel, resolveBuffMetaById } from '../../../packages/bridge-metrics/src/conditionsMetrics';
 import { NON_DAMAGING_CONDITIONS, OFFENSE_METRICS, DEFENSE_METRICS, SUPPORT_METRICS } from '../../../packages/bridge-metrics/src/statsMetrics';
 import { isResUtilitySkill } from '../../../packages/bridge-metrics/src/resUtility';
-import { canonicalSkillId } from '../../../packages/bridge-metrics/src/skillCanonicalId';
+import { canonicalSkillId } from './skillCanonicalIdEi';
 import { PlayerSkillDamageEntry, PlayerHealingSkillEntry } from '../../../packages/bridge-metrics/src/aggregationTypes';
 import { PROFESSION_COLORS } from '../../../packages/bridge-metrics/src/professionUtils';
 import { resolveFightTimestamp } from '../../../packages/bridge-metrics/src/timestampUtils';

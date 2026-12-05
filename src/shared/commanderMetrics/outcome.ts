@@ -1,11 +1,31 @@
 // src/shared/commanderMetrics/outcome.ts
 
-import type { DPSReportJSON, Player } from '../dpsReportTypes';
 import type { CommanderFightData } from '../commanderTypes';
+import { getPositionTracks } from '@axiapps/bridge-metrics/nativePositioning';
+import { getEntityOutgoingDamage } from '@axiapps/bridge-metrics/nativePlayerTotals';
+import { getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage';
+import type { CommanderMember } from './shared';
 
+/**
+ * Unit 11c: native, except `kills`. Damage out/in are each squad entity's
+ * `damage.total` / `damage.taken` (EI's `dpsAll[0].damage` /
+ * `defenses[0].damageTaken`); ally deaths are the friendly entities' replay
+ * dead intervals.
+ *
+ * `kills` still reads EI `targets[].combatReplayData.dead` when the details
+ * carry it. Native enemy tracks (`blocks.replay.tracks`) record a dead
+ * interval only when the enemy gets back up, so a death that ends in a
+ * despawn or at the end of the log is missing: on the 184-fight corpus that
+ * undercounts kills in 58 fights. GW2EI (and axilog's EI output) close such
+ * an interval at the despawn / log end. Until axilog's native tracks do the
+ * same (cutover follow-up 22), the native tracks are only the fallback for
+ * details without EI targets.
+ */
 export function computeOutcome(
-  json: DPSReportJSON,
-  squadPlayers: Player[],
+  details: any,
+  enemyEntities: any[],
+  squadPlayers: CommanderMember[],
+  allyPlayers: CommanderMember[],
   survival: CommanderFightData['survival'],
   matchup: CommanderFightData['matchup'],
   cohesion: CommanderFightData['cohesion'],
@@ -14,34 +34,33 @@ export function computeOutcome(
   outcome: CommanderFightData['outcome'];
   verdictChips: CommanderFightData['verdictChips'];
 } {
-  // kills: enemy players who have at least one dead interval in combatReplayData
-  const enemyPlayerTargets = json.targets.filter(t => t.enemyPlayer === true);
-  const kills = enemyPlayerTargets.filter(t => {
-    const dead = (t as unknown as { combatReplayData?: { dead?: Array<[number, number]> } })
-      .combatReplayData?.dead;
-    return Array.isArray(dead) && dead.length > 0;
-  }).length;
+  // kills: enemy players who have at least one dead interval
+  const eiTargets: any[] | null = Array.isArray(details?.targets) ? details.targets : null;
+  let kills: number;
+  if (eiTargets) {
+    kills = eiTargets.filter((t) => t?.enemyPlayer === true
+      && Array.isArray(t?.combatReplayData?.dead) && t.combatReplayData.dead.length > 0).length;
+  } else {
+    const tracks = getPositionTracks(details);
+    kills = enemyEntities.filter(e => (tracks.get(e.id)?.dead.length ?? 0) > 0).length;
+  }
 
   // squadDeaths = total squad members who died at least once
   const squadDeaths = survival.squadTotal - survival.squadAliveAtEnd;
 
   // allyDeaths = same calculation for off-squad allies (notInSquad === true)
-  const allyPlayers = json.players.filter(p => p.notInSquad === true);
-  const allyDeaths = allyPlayers.filter(p => {
-    const dead = p.combatReplayData?.dead;
-    return Array.isArray(dead) && dead.length > 0;
-  }).length;
+  const allyDeaths = allyPlayers.filter(p => p.dead.length > 0).length;
 
-  // damageOut: sum of dpsAll[0].damage across all squad members
+  // damageOut: sum of damage dealt across all squad members
   let damageOut = 0;
   for (const p of squadPlayers) {
-    damageOut += p.dpsAll?.[0]?.damage ?? 0;
+    damageOut += getEntityOutgoingDamage(details, p.id)?.damage ?? 0;
   }
 
-  // damageIn: sum of defenses[0].damageTaken across all squad members
+  // damageIn: sum of damage taken across all squad members
   let damageIn = 0;
   for (const p of squadPlayers) {
-    damageIn += p.defenses?.[0]?.damageTaken ?? 0;
+    damageIn += getEntityDamageTakenTotal(details, p.id);
   }
 
   // netTrade: kills / max(1, squadDeaths), but if squadDeaths === 0 and kills > 0 use kills directly

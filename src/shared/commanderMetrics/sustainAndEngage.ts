@@ -1,12 +1,15 @@
 // src/shared/commanderMetrics/sustainAndEngage.ts
 
-import type { DPSReportJSON, Player } from '../dpsReportTypes';
 import type { CommanderFightData, BombWindow } from '../commanderTypes';
+import { getEntitySupportTotals, getEntityDefenseTotals } from '@axiapps/bridge-metrics/nativePlayerTotals';
+import { getEntityCasts, getSkillInfo } from '@axiapps/bridge-metrics/nativeSkills';
+import { getEntityHealthPercents } from '@axiapps/bridge-metrics/nativeSeries';
 import {
   STAB_BUFF_ID,
   RESISTANCE_BUFF_ID,
   AEGIS_BUFF_ID,
   squadBuffUptimeAtSec,
+  type CommanderMember,
 } from './shared';
 
 /**
@@ -36,10 +39,11 @@ const KEY_SKILL_PATTERNS: readonly string[] = [
  *
  * For each second `t ∈ [0, seriesLen)`, the value is the fraction of squad
  * players who had Stability stacks > 0 at the *start* of that second.
- * Uses `buffUptimes[id=1122].states` (an array of `[timeMs, stackCount]` pairs).
+ * Uses each member's native Stability (1122) `states` (EI's
+ * `buffUptimes[id=1122].states`, `[timeMs, stackCount]` pairs).
  */
 export function buildStabUptimeSeries(
-  squadPlayers: Player[],
+  squadPlayers: CommanderMember[],
   seriesLen: number,
 ): number[] {
   const out = new Array<number>(seriesLen).fill(0);
@@ -77,7 +81,7 @@ function stabThroughBombs(stabUptime: number[], bombWindows: BombWindow[]): numb
  * starting at `tStart`.
  */
 function meanBuff3s(
-  squadPlayers: Player[],
+  squadPlayers: CommanderMember[],
   buffId: number,
   tStart: number,
   seriesLen: number,
@@ -94,31 +98,29 @@ function meanBuff3s(
 }
 
 export function computeSustain(
-  squadPlayers: Player[],
+  details: any,
+  squadPlayers: CommanderMember[],
   stabUptime: number[],
   bombWindows: BombWindow[],
   worst3sIncomingTSec: number,
   seriesLen: number,
 ): CommanderFightData['sustain'] {
-  // cleansesApplied: sum of support[0].condiCleanse across squad
+  // cleansesApplied: sum of cleanses across squad (EI support[0].condiCleanse)
   let cleansesApplied = 0;
-  // stripsLanded: sum of support[0].boonStrips across squad
+  // stripsLanded: sum of strips across squad (EI support[0].boonStrips)
   let stripsLanded = 0;
-  // conditionsTaken: sum of defenses[0].conditionDamageTakenCount across squad
+  // conditionsTaken: sum of condition hits taken (EI defenses[0].conditionDamageTakenCount)
   let conditionsTaken = 0;
-  // stripsReceived: sum of defenses[0].boonStrips across squad
+  // stripsReceived: sum of boon strips taken (EI defenses[0].boonStrips)
   let stripsReceived = 0;
 
   for (const p of squadPlayers) {
-    const sup = p.support?.[0];
+    const sup = getEntitySupportTotals(details, p.id);
     if (sup) {
       cleansesApplied += sup.condiCleanse ?? 0;
       stripsLanded += sup.boonStrips ?? 0;
     }
-    const def = p.defenses?.[0] as (typeof p.defenses[0] & {
-      conditionDamageTakenCount?: number;
-      boonStrips?: number;
-    });
+    const def = getEntityDefenseTotals(details, p.id);
     if (def) {
       conditionsTaken += def.conditionDamageTakenCount ?? 0;
       stripsReceived += def.boonStrips ?? 0;
@@ -148,48 +150,48 @@ export function computeSustain(
  * Compute `keyCdsUsed0to10s`: fraction of squad players who cast at least one
  * "key" skill in the first 10 seconds (castTime ∈ [0, 10000) ms).
  *
- * Key skills are identified by matching the skill name from `json.skillMap`
- * against `KEY_SKILL_PATTERNS`.
+ * Key skills are identified by matching the skill name from the native skill
+ * catalog (variant-labelled, as EI's shimmed `skillMap` was) against
+ * `KEY_SKILL_PATTERNS`; casts are the native rotation (`blocks.rotation`).
  */
 function computeKeyCdsUsed0to10s(
-  squadPlayers: Player[],
-  skillMap: DPSReportJSON['skillMap'],
+  details: any,
+  squadPlayers: CommanderMember[],
 ): number {
   if (squadPlayers.length === 0) return 0;
+  const isKeySkill = new Map<number, boolean>();
+  const keyOf = (id: number): boolean => {
+    let key = isKeySkill.get(id);
+    if (key === undefined) {
+      const info = getSkillInfo(details, id);
+      const skillName = info.known ? info.name : '';
+      key = KEY_SKILL_PATTERNS.some(pat => skillName.includes(pat));
+      isKeySkill.set(id, key);
+    }
+    return key;
+  };
   let playersWithKey = 0;
   for (const p of squadPlayers) {
-    if (!p.rotation) continue;
-    let usedKey = false;
-    for (const rotEntry of p.rotation) {
-      const skillName = skillMap?.['s' + rotEntry.id]?.name ?? '';
-      const isKey = KEY_SKILL_PATTERNS.some(pat => skillName.includes(pat));
-      if (!isKey) continue;
-      const casts = rotEntry.skills;
-      if (!casts) continue;
-      for (const cast of casts) {
-        if (cast.castTime >= 0 && cast.castTime < 10_000) {
-          usedKey = true;
-          break;
-        }
-      }
-      if (usedKey) break;
-    }
+    const casts = getEntityCasts(details, p.id);
+    if (!casts) continue;
+    const usedKey = casts.some((cast) => keyOf(cast.skillId) && cast.castTimeMs >= 0 && cast.castTimeMs < 10_000);
     if (usedKey) playersWithKey++;
   }
   return playersWithKey / squadPlayers.length;
 }
 
 /**
- * Compute `squadHpAtEngage`: mean healthPercents[0][1] / 100 across squad.
- * healthPercents is `Array<[timeMs, healthPct]>` where healthPct is 0–100.
- * We use the first sample (index 0) which corresponds to the fight start.
+ * Compute `squadHpAtEngage`: mean first health sample / 100 across squad.
+ * Health is native `health_percents` (EI's `healthPercents`),
+ * `Array<[timeMs, healthPct]>` where healthPct is 0–100. We use the first
+ * sample (index 0) which corresponds to the fight start.
  * Defaults to 1.0 if no HP data is available.
  */
-function computeSquadHpAtEngage(squadPlayers: Player[]): number {
+function computeSquadHpAtEngage(details: any, squadPlayers: CommanderMember[]): number {
   let sum = 0;
   let count = 0;
   for (const p of squadPlayers) {
-    const hp = p.healthPercents;
+    const hp = getEntityHealthPercents(details, p.id);
     if (Array.isArray(hp) && hp.length > 0) {
       sum += (hp[0][1] ?? 100) / 100;
       count++;
@@ -199,18 +201,18 @@ function computeSquadHpAtEngage(squadPlayers: Player[]): number {
 }
 
 export function computeEngage(
-  squadPlayers: Player[],
-  skillMap: DPSReportJSON['skillMap'],
+  details: any,
+  squadPlayers: CommanderMember[],
   stabUptime: number[],
   seriesLen: number,
 ): CommanderFightData['engage'] {
-  const squadHpAtEngage = computeSquadHpAtEngage(squadPlayers);
-  const keyCdsUsed0to10s = computeKeyCdsUsed0to10s(squadPlayers, skillMap);
+  const squadHpAtEngage = computeSquadHpAtEngage(details, squadPlayers);
+  const keyCdsUsed0to10s = computeKeyCdsUsed0to10s(details, squadPlayers);
 
   // preEngageDowns: count squad down events with tSec < 3
   let preEngageDowns = 0;
   for (const p of squadPlayers) {
-    for (const [startMs] of p.combatReplayData?.down ?? []) {
+    for (const [startMs] of p.down) {
       if (startMs / 1000 < 3) preEngageDowns++;
     }
   }

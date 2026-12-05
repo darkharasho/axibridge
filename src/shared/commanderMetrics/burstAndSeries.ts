@@ -1,35 +1,38 @@
 // src/shared/commanderMetrics/burstAndSeries.ts
 
-import type { Player } from '../dpsReportTypes';
 import type { CommanderFightData, DeathEvent, BombWindow } from '../commanderTypes';
-import { cumulativeToDelta } from './shared';
+import { getEntityDamageTakenSeries } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEntityHealingSeries } from '@axiapps/bridge-metrics/nativeSeries';
+import { cumulativeToDelta, type CommanderMember } from './shared';
 
 /**
  * Build the `incomingDps` and `healingThroughput` per-second series from the
  * squad player list.
  *
- * - `incomingDps`: sum of `player.damageTaken1S[0]` (phase 0, cumulative)
- *   diffed across all squad members.
- * - `healingThroughput`: sum of `player.extHealingStats.healing1S[0]` (total
- *   outgoing healing per second) across all squad members.  This is outgoing
+ * - `incomingDps`: each squad member's cumulative `damage_taken` series
+ *   (`blocks.series`, EI's `damageTaken1S[0]`), diffed and summed.
+ * - `healingThroughput`: each member's cumulative `healing_1s` series (EI's
+ *   `extHealingStats.healing1S[0]`, total outgoing healing per second), diffed
+ *   and summed.  This is outgoing
  *   healing from each squad member to any target; it is the closest available
  *   proxy for "healing applied to squad" without target-filtering.
  */
 export function buildSeries(
-  squadPlayers: Player[],
+  details: any,
+  squadPlayers: CommanderMember[],
   seriesLen: number,
 ): { incomingDps: number[]; healingThroughput: number[] } {
   const incomingDps = new Array<number>(seriesLen).fill(0);
   const healingThroughput = new Array<number>(seriesLen).fill(0);
 
   for (const p of squadPlayers) {
-    const dmgArr = p.damageTaken1S?.[0];
-    if (dmgArr) {
+    const dmgArr = getEntityDamageTakenSeries(details, p.id);
+    if (dmgArr.length > 0) {
       const delta = cumulativeToDelta(dmgArr, seriesLen);
       for (let i = 0; i < seriesLen; i++) incomingDps[i] += delta[i];
     }
 
-    const healArr = p.extHealingStats?.healing1S?.[0];
+    const healArr = getEntityHealingSeries(details, p.id);
     if (healArr) {
       const delta = cumulativeToDelta(healArr, seriesLen);
       for (let i = 0; i < seriesLen; i++) healingThroughput[i] += delta[i];
@@ -53,10 +56,10 @@ function p75(values: number[]): number {
  * Compute all burst metrics and bomb-window detection from the per-second
  * series and combat-replay data.
  *
- * Damage taken source : `player.damageTaken1S[0]` (cumulative, diffed)
- * Healing source      : `player.extHealingStats.healing1S[0]` (cumulative,
- *                       diffed) – total outgoing healing from squad members
- *                       (proxy for healing applied to squad).
+ * Damage taken source : native `damage_taken` series (cumulative, diffed)
+ * Healing source      : native `healing_1s` series (cumulative, diffed) –
+ *                       total outgoing healing from squad members (proxy for
+ *                       healing applied to squad).
  */
 export function computeBurst(
   incomingDps: number[],
@@ -64,7 +67,7 @@ export function computeBurst(
   seriesLen: number,
   durationSec: number,
   deathsTimeline: DeathEvent[],
-  squadPlayers: Player[],
+  squadPlayers: CommanderMember[],
 ): CommanderFightData['burst'] {
   // ----- Sliding 3-second window sums -----
   interface Window3s { t: number; inc: number; heal: number }
@@ -112,7 +115,7 @@ export function computeBurst(
   // Collect down-event start times (ms → s) for all squad members
   const downStartsSec: number[] = [];
   for (const p of squadPlayers) {
-    for (const [startMs] of p.combatReplayData?.down ?? []) {
+    for (const [startMs] of p.down) {
       downStartsSec.push(startMs / 1000);
     }
   }
@@ -143,7 +146,7 @@ export function computeBurst(
   });
 
   // ----- Downs in worst 3-second window -----
-  // Combine deathsTimeline entries AND combatReplayData.down start times
+  // Combine deathsTimeline entries AND the members' down start times
   const worstEnd = worst3sIncomingTSec + 3;
   const deathCountInWorst = deathsTimeline.filter(
     e => e.tSec >= worst3sIncomingTSec && e.tSec < worstEnd,

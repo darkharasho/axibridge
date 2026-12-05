@@ -70,3 +70,21 @@ Tasks:
    (both sides computed by `src/test/unit11bFightStats.ts`).
 4. Corpus check `scripts/corpus-oracle/checks/unit11b.ts`; full-corpus run; cutover report; viewer
    rebuild.
+
+## 11c — shared helpers
+
+| Module | EI read | Native source |
+|---|---|---|
+| `commanderMetrics/*` | `durationMS`, `fightName` | `getEncounterDurationMs`, `getEncounterEiFightName` (new; EI's `Detailed WvW - <map>` spelling, which `fightId` keys on) |
+| | `players[]` (squad / `notInSquad`), `account ?? name`, `profession`, `combatReplayData.{down,dead}` | `squadMembers` / `allyMembers` (new, `commanderMetrics/shared.ts`): native entities, `replay.by_entity[id].{down,dead}` |
+| | `buffUptimes[].states` (Stability, Resistance, Aegis) | `getEntityBuffStates`, fetched once per member and buff |
+| | `damageTaken1S[0]`, `extHealingStats.healing1S[0]`, `healthPercents` | `getEntityDamageTakenSeries`, `getEntityHealingSeries` / `getEntityHealthPercents` (new, `nativeSeries`) |
+| | `support[0].{condiCleanse,boonStrips}`, `defenses[0].{conditionDamageTakenCount,boonStrips,damageTaken}`, `dpsAll[0].damage` | `getEntitySupportTotals`, `getEntityDefenseTotals`, `getEntityDamageTakenTotal`, `getEntityOutgoingDamage` |
+| | `rotation` + `skillMap` names (key cooldowns) | `getEntityCasts` + `getSkillInfo` |
+| | `partitionSquadPlayers` counts; `targets[]` (`enemyPlayer`), class from the target name, `teamID` | `getFightSquadMembers` / `getFightFriendlyMembers`; `enemyPlayerEntities`, `getEntityProfession`, entity team colour + `encounter.teams` |
+| | `targets[].combatReplayData.dead` (kills) | **kept** (native tracks drop deaths that end in a despawn; follow-up 22), native tracks only as the fallback |
+| `movementData.buildMovementData` | `durationMS`; `players[]` joined by account: `buffUptimes`, `rotation`, `healthPercents`, `damageTaken1S` | `getEncounterDurationMs`; the entity's own `blocks.boons` states, `blocks.rotation` casts, `health_percents`, `damage_taken` series |
+| `squadGuilds.extractSquadGuilds` | `players[]` `guildID` (`partitionSquadPlayers`) | squad entities' `guild_id`, one per person; EI kept only for details with no native report (Step N) |
+| `nativeBoons.resolveBoonSourceSkill` | `skillMap` names/icons | `getSkillInfo` name, the catalog's own icon, else the generic placeholder |
+| `skillCanonicalId` | `canonicalSkillId(details)` over `details.skillMap` | `canonicalSkillIdInMap(nameMap)`; only `canonicalNativeSkillId` calls it. The EI version is a legacy-only copy |
+| `wvwTeams.teamMapFromLog` | `wvWMapData` fallback | **kept for Step N**: native `encounter.teams` already wins and is present in all 184 corpus fights; the fallback is reached only by details with no native report (old cache entries) |

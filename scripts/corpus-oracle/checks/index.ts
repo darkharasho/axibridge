@@ -19,6 +19,7 @@ import { unit9Checks } from './unit9';
 import { unit10Checks } from './unit10';
 import { unit11aChecks } from './unit11a';
 import { unit11bChecks } from './unit11b';
+import { unit11cChecks } from './unit11c';
 
 export const CHECKS: Check[] = [
     ...rosterEncounterChecks,
@@ -33,4 +34,5 @@ export const CHECKS: Check[] = [
     ...unit10Checks,
     ...unit11aChecks,
     ...unit11bChecks,
+    ...unit11cChecks,
 ];

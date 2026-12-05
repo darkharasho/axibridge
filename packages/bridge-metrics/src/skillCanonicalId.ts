@@ -10,9 +10,15 @@
  * `skillMap` as `"Name (Label)"`. So grouping by exact name merges exactly the
  * rows that should merge and nothing else.
  *
- * The canonical id is the smallest id sharing the name in THIS log's
- * `skillMap`. Placeholder names (`"Skill <id>"`, blank) never group — two
- * unnamed ids are not known to be the same skill.
+ * The canonical id is the smallest id sharing the name in THIS log's name
+ * map. Placeholder names (`"Skill <id>"`, blank) never group — two unnamed ids
+ * are not known to be the same skill.
+ *
+ * Unit 11c: the name map is no longer read off the details' EI `skillMap`.
+ * `canonicalNativeSkillId` (`nativeSkills.ts`) builds it from
+ * `catalogs.skills` with the variant labels applied and passes it here. The
+ * EI-`skillMap` version lives on only as the legacy copies' baseline
+ * (src/test/legacy/skillCanonicalIdEi.ts).
  */
 const PLACEHOLDER = /^Skill \d+$/;
 
@@ -47,9 +53,11 @@ const buildIndex = (skillMap: Record<string, { name?: unknown }>): Map<number, n
     return canonical;
 };
 
-export const canonicalSkillId = (details: any, id: number | string): number => {
+/** `{ "s<id>": { name } }` (or bare-id keys) — the labelled names of one log's skills. */
+export type SkillNameMap = Record<string, { name?: unknown }>;
+
+export const canonicalSkillIdInMap = (skillMap: SkillNameMap | null | undefined, id: number | string): number => {
     const numeric = Number(id);
-    const skillMap = details?.skillMap;
     if (!skillMap || typeof skillMap !== 'object') return numeric;
     let index = cache.get(skillMap);
     if (!index) {

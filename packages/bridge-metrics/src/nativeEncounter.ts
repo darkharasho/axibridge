@@ -54,6 +54,18 @@ export const getEncounterLabel = (details: any): string | null => {
     return getEncounterZone(details);
 };
 
+/**
+ * The fight's name as axilog's EI output spelled it (`fightName`):
+ * `Detailed WvW - <map>` for WvW, the encounter's own name otherwise. For
+ * surfaces that showed or keyed on that exact string.
+ */
+export const getEncounterEiFightName = (details: any): string => {
+    const encounter = encounterOf(details);
+    const map = typeof encounter?.map === 'string' ? encounter.map.trim() : '';
+    if (encounter?.kind === 'wvw' && map) return `Detailed WvW - ${map}`;
+    return getEncounterLabel(details) ?? '';
+};
+
 export const getEncounterStartMs = (details: any): number | null => {
     const started = finiteOrNull(encounterOf(details)?.started_at_unix);
     return started === null ? null : started * 1000;

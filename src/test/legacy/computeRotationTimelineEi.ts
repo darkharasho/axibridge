@@ -11,7 +11,7 @@
  *
  * DO NOT "fix" anything in here. Its value is that it is unchanged.
  */
-import { canonicalSkillId } from '@axiapps/bridge-metrics';
+import { canonicalSkillId } from './skillCanonicalIdEi';
 import { isPlaceholderSkillName } from '../../renderer/stats/computeSkillUsageData';
 import { buildFightLabelV2, computeFightAvgPosition } from '../../renderer/stats/utils/labelUtils';
 import { resolveFightTimestamp } from '../../renderer/stats/utils/timestampUtils';
