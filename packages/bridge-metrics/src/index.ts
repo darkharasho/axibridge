@@ -28,6 +28,7 @@ export * from './nativeHealing';
 export * from './nativeFocus';
 export * from './nativeSkills';
 export * from './nativeSkillBreakdown';
+export * from './nativePlayerTotals';
 export {
     deriveReviveLogSummary,
     deriveRecoveries,

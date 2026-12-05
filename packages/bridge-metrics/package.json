@@ -38,7 +38,8 @@
         "./nativeHealing": { "types": "./dist/nativeHealing.d.ts", "import": "./dist/nativeHealing.js", "require": "./dist/nativeHealing.cjs" },
         "./nativeFocus": { "types": "./dist/nativeFocus.d.ts", "import": "./dist/nativeFocus.js", "require": "./dist/nativeFocus.cjs" },
         "./nativeSkills": { "types": "./dist/nativeSkills.d.ts", "import": "./dist/nativeSkills.js", "require": "./dist/nativeSkills.cjs" },
-        "./nativeSkillBreakdown": { "types": "./dist/nativeSkillBreakdown.d.ts", "import": "./dist/nativeSkillBreakdown.js", "require": "./dist/nativeSkillBreakdown.cjs" }
+        "./nativeSkillBreakdown": { "types": "./dist/nativeSkillBreakdown.d.ts", "import": "./dist/nativeSkillBreakdown.js", "require": "./dist/nativeSkillBreakdown.cjs" },
+        "./nativePlayerTotals": { "types": "./dist/nativePlayerTotals.d.ts", "import": "./dist/nativePlayerTotals.js", "require": "./dist/nativePlayerTotals.cjs" }
     },
     "typesVersions": {
         "*": { "*": ["dist/*.d.ts"] }
