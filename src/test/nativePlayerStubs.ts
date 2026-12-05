@@ -29,6 +29,9 @@
  * - `damageModifiers` / `incomingDamageModifiers` (phase 0; EI incoming ids are
  *   already negative) -> `damage_mods.by_entity[id].overall`;
  * - `rotation` -> `blocks.rotation` casts (unless a stub already has them);
+ * - `totalDamageTaken` -> `damage.by_skill_taken` (attempt hits in `outcomes`,
+ *   `playerTotal` -> `player_total`); `targets[].totalDamageDist` -> the enemy
+ *   entity's `by_skill`; `skillMap` -> `catalogs.skills` names and icons;
  * - `combatReplayData.{down,dead}` -> `replay.by_entity[id].{down,dead}` for
  *   players and `replay.tracks.by_entity[900+t].{down,dead}_intervals` for
  *   targets;
@@ -74,6 +77,23 @@ const TARGET: Record<string, string> = {
 /** Present on a native row only when the EI row carried it (newer axilog only). */
 const OPTIONAL_SUPPORT = new Set(['cleanses_minions', 'cleanses_arcdps', 'cleanses_arcdps_by_minion',
     'cleanses_arcdps_on_minion', 'strips_arcdps', 'strips_arcdps_by_minion', 'strips_arcdps_on_minion']);
+
+/** EI `totalDamageTaken` rows -> native `by_skill_taken` (attempt hits under `outcomes`). */
+const takenRows = (list: any[]): Record<string, any> => {
+    const out: Record<string, any> = {};
+    for (const r of (list ?? []).flatMap((l: any) => l ?? [])) {
+        out[unsigned(n(r?.id))] = {
+            total: n(r?.totalDamage), hits: n(r?.connectedHits ?? r?.hits), connected_hits: n(r?.connectedHits),
+            min: n(r?.min), max: n(r?.max),
+            ...(typeof r?.playerTotal === 'number' ? { player_total: r.playerTotal } : {}),
+            outcomes: {
+                attempt_hits: n(r?.hits), blocked: n(r?.blocked), evaded: n(r?.evaded), glance: n(r?.glance ?? r?.glanced),
+                missed: n(r?.missed), invulned: n(r?.invulned), interrupted: n(r?.interrupted), indirect: Boolean(r?.indirectDamage),
+            },
+        };
+    }
+    return out;
+};
 
 /** EI's `computeDownContribution` chain, restated so stubs keep its answer. */
 const eiDownContribution = (p: any): number => {
@@ -183,7 +203,7 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
             };
         });
     }
-    if (any((p) => p?.dpsAll?.[0] || p?.statsTargets || p?.defenses?.[0])) {
+    if (any((p) => p?.dpsAll?.[0] || p?.statsTargets || p?.defenses?.[0] || p?.totalDamageTaken || p?.totalDamageDist)) {
         const damage = byEntity('damage');
         players.forEach((p, i) => {
             const prev = damage[ids[i]] ?? {};
@@ -202,8 +222,29 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
                 breakbar_damage_dealt: prev.breakbar_damage_dealt ?? n(p?.dpsAll?.[0]?.breakbarDamage),
                 taken: prev.taken ?? n(p?.defenses?.[0]?.damageTaken),
                 per_target: perTarget,
+                ...(Array.isArray(p?.totalDamageTaken) && !prev.by_skill_taken ? { by_skill_taken: takenRows(p.totalDamageTaken) } : {}),
             };
         });
+    }
+    if ((d.targets ?? []).some((t: any) => t?.totalDamageDist)) {
+        const damage = byEntity('damage');
+        (d.targets ?? []).forEach((t: any, ti: number) => {
+            if (!t?.totalDamageDist) return;
+            const bySkill: Record<string, any> = {};
+            for (const r of t.totalDamageDist?.[0] ?? []) {
+                bySkill[unsigned(n(r?.id))] = { total: n(r?.totalDamage), connected_hits: n(r?.connectedHits), min: n(r?.min), max: n(r?.max) };
+            }
+            damage[900 + ti] = { ...(damage[900 + ti] ?? {}), by_skill: bySkill };
+        });
+    }
+    if (Object.keys(d.skillMap ?? {}).length > 0) {
+        const skills: Record<string, any> = { ...(catalogs.skills ?? {}) };
+        for (const [k, v] of Object.entries<any>(d.skillMap)) {
+            const id = String(unsigned(Number(String(k).replace(/^s/, ''))));
+            if (skills[id]) continue;
+            skills[id] = { name: v?.name, ...(v?.icon ? { icon: v.icon } : {}) };
+        }
+        catalogs.skills = skills;
     }
     if (any((p) => p?.extHealingStats?.outgoingHealingAllies || p?.extBarrierStats?.outgoingBarrierAllies)) {
         const healing = byEntity('healing');
@@ -231,7 +272,11 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
                 catalog[minionId] = { name: m?.name };
                 const taken: Record<string, any> = {};
                 for (const e of m?.totalDamageTakenDist?.[0] ?? []) {
-                    taken[unsigned(n(e?.id))] = { total: n(e?.totalDamage ?? e?.damageTaken), hits: n(e?.hits) };
+                    taken[unsigned(n(e?.id))] = {
+                        total: n(e?.totalDamage ?? e?.damageTaken), hits: n(e?.hits), connected_hits: n(e?.connectedHits),
+                        blocked: n(e?.blocked), evaded: n(e?.evaded), glance: n(e?.glance ?? e?.glanced), missed: n(e?.missed),
+                        invulned: n(e?.invulned), interrupted: n(e?.interrupted),
+                    };
                 }
                 return { minion_id: minionId, taken };
             });

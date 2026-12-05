@@ -86,9 +86,10 @@ describe('unit 8a oracle — per-player totals', () => {
     });
 
     it('leaves everything outside playerStats and incomingCondiTotals as it was', () => {
-        // The unit-7 slices carry their own allowlisted icon differences (unit 7 oracle).
+        // The unit-7 slices carry their own allowlisted icon differences (unit 7
+        // oracle); the global skillDamageMap moved in unit 8c (unit 8c oracle).
         const strip = ({ playerStats: _a, incomingCondiTotals: _b, playerSkillBreakdownMap: _c, healingBreakdownMap: _d,
-            specialBuffAgg: _e, specialBuffMeta: _f, ...rest }: any) => rest;
+            specialBuffAgg: _e, specialBuffMeta: _f, skillDamageMap: _g, ...rest }: any) => rest;
         expect(strip(next)).toEqual(strip(prev));
     });
 
@@ -284,15 +285,11 @@ describe('unit 8a sentinels — per-player totals', () => {
         expect(uptimeNames(r.incomingCondiTotals)).toEqual([]);
     });
 
-    it('a squad player with no native entity contributes no native-derived totals', () => {
+    it('an EI row with no native entity is not aggregated at all (unit 8c: the roster is the native squad)', () => {
         const victim = ei.players.find((p: any) => !p.notInSquad && p.dpsAll?.[0]?.damage > 0);
         const entities = native.entities.filter((e: any) => e.instid !== victim.instanceID);
         const r = run({ ...ei, native: { ...native, entities } });
-        const key = [...r.playerStats.keys()].find((k) => k === victim.account)!;
-        const s = r.playerStats.get(key)!;
-        expect(s.logsJoined).toBe(1);
-        expect([s.damage, s.dps, s.cleanses, s.dodges, s.squadActiveMs, s.healing]).toEqual([0, 0, 0, 0, 0, 0]);
-        expect(s.defenseTotals).toEqual({});
-        expect(supportKeys(s)).toEqual([]);
+        expect(r.playerStats.has(victim.account)).toBe(false);
+        expect(r.playerStats.size).toBe(36);
     });
 });

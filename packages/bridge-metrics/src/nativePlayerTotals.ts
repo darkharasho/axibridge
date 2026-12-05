@@ -360,3 +360,129 @@ export const getPersonalDamageMods = (details: any): Record<string, number[]> | 
     const personal = details?.native?.blocks?.damage_mods?.personal;
     return personal && typeof personal === 'object' ? personal : null;
 };
+
+export interface NativeGlobalSkillRow { skillId: number; damage: number; hits: number; downContribution: number }
+
+const toSigned = (id: number): number => (id > 0x7fffffff && id < 2 ** 32 ? id - 2 ** 32 : id);
+
+/**
+ * One entity's outgoing per-skill rows for the GLOBAL skill-damage map, with
+ * the semantics of EI's `totalDamageDist` / `targetDamageDist` fold (unit 8c):
+ *
+ * - `total`: every `by_skill` row — damage `total`, hits `connected_hits`
+ *   (EI's `connectedHits`), down contribution from
+ *   `contribution.downs_contribution_by_skill`.
+ * - `target`: every curated `per_target[t].by_skill` row — damage `total`,
+ *   hits `hits` (the per-target rows carry no `connected_hits`, exactly as
+ *   EI's `targetDamageDist` carried no `connectedHits`), no down
+ *   contribution. With `supplement`, a skill with no target row adds its
+ *   whole total row; a skill with target rows adds the positive remainder
+ *   (damage, connected hits minus the target hits, down contribution).
+ *
+ * Skill ids are signed (native writes arcdps's negative ids unsigned).
+ * `[]` when `blocks.damage` is absent.
+ */
+export const getEntityGlobalSkillRows = (
+    details: any, entityId: number, opts: { source: 'target' | 'total'; supplement: boolean },
+): NativeGlobalSkillRow[] => {
+    const row = rowOf(details, 'damage', entityId);
+    if (!row) return [];
+    const downs = rowOf(details, 'contribution', entityId)?.downs_contribution_by_skill ?? {};
+    const totalRow = (id: string, r: any): NativeGlobalSkillRow => ({
+        skillId: toSigned(Number(id)), damage: num(r?.total), hits: num(r?.connected_hits), downContribution: num(downs[id]),
+    });
+    const bySkill: Record<string, any> = row.by_skill ?? {};
+    if (opts.source === 'total') return Object.entries(bySkill).map(([id, r]) => totalRow(id, r));
+    const out: NativeGlobalSkillRow[] = [];
+    const targetTotals = new Map<string, { damage: number; hits: number }>();
+    const isCurated = curatedTargetPredicate(details);
+    for (const [targetId, perTarget] of Object.entries<any>(row.per_target ?? {})) {
+        if (!isCurated(targetId)) continue;
+        for (const [id, r] of Object.entries<any>(perTarget?.by_skill ?? {})) {
+            out.push({ skillId: toSigned(Number(id)), damage: num(r?.total), hits: num(r?.hits), downContribution: 0 });
+            const t = targetTotals.get(id) ?? { damage: 0, hits: 0 };
+            t.damage += num(r?.total);
+            t.hits += num(r?.hits);
+            targetTotals.set(id, t);
+        }
+    }
+    if (!opts.supplement) return out;
+    for (const [id, r] of Object.entries(bySkill)) {
+        const target = targetTotals.get(id);
+        if (!target) { out.push(totalRow(id, r)); continue; }
+        const deltaDamage = num(r?.total) - target.damage;
+        const deltaHits = num(r?.connected_hits) - target.hits;
+        const deltaDown = num(downs[id]);
+        if (deltaDamage <= 0 && deltaHits <= 0 && deltaDown <= 0) continue;
+        out.push({ skillId: toSigned(Number(id)), damage: Math.max(0, deltaDamage), hits: Math.max(0, deltaHits), downContribution: Math.max(0, deltaDown) });
+    }
+    return out;
+};
+
+export interface NativeIncomingSkillRow {
+    skillId: number; total: number; hits: number; playerTotal?: number;
+    blocked: number; evaded: number; glanced: number; missed: number; invulned: number; interrupted: number;
+}
+
+/**
+ * Incoming per-skill rows (`by_skill_taken`) with the outcome columns and the
+ * player-sourced refinement EI's `totalDamageTaken` carried: `hits` is the
+ * attempt count (`outcomes.attempt_hits ?? hits`, unit 6), `playerTotal` only
+ * when native measured it. `[]` when `blocks.damage` is absent.
+ */
+export const getEntityIncomingSkillDetail = (details: any, entityId: number): NativeIncomingSkillRow[] =>
+    Object.entries<any>(rowOf(details, 'damage', entityId)?.by_skill_taken ?? {}).map(([id, r]) => ({
+        skillId: toSigned(Number(id)),
+        total: num(r?.total),
+        hits: num(r?.outcomes?.attempt_hits ?? r?.hits),
+        ...(typeof r?.player_total === 'number' ? { playerTotal: r.player_total } : {}),
+        blocked: num(r?.outcomes?.blocked),
+        evaded: num(r?.outcomes?.evaded),
+        glanced: num(r?.outcomes?.glance),
+        missed: num(r?.outcomes?.missed),
+        invulned: num(r?.outcomes?.invulned),
+        interrupted: num(r?.outcomes?.interrupted),
+    }));
+
+/**
+ * Per-skill damage the curated enemies dealt (`by_skill` on each enemy row):
+ * EI's `targets[].totalDamageDist[0]`, which mitigation averages over. One
+ * entry per (enemy, skill), as EI listed them (323/323 on the fixture).
+ */
+export const listCuratedEnemySkillRows = (
+    details: any,
+): Array<{ skillId: number; totalDamage: number; connectedHits: number; min: number }> => {
+    const out: Array<{ skillId: number; totalDamage: number; connectedHits: number; min: number }> = [];
+    const isCurated = curatedTargetPredicate(details);
+    const byEntity = blocksOf(details)?.damage?.by_entity ?? {};
+    for (const entity of (details?.native?.entities ?? []) as any[]) {
+        if (!isCurated(entity?.id)) continue;
+        for (const [id, r] of Object.entries<any>(byEntity[String(entity.id)]?.by_skill ?? {})) {
+            out.push({ skillId: toSigned(Number(id)), totalDamage: num(r?.total), connectedHits: num(r?.connected_hits), min: num(r?.min) });
+        }
+    }
+    return out;
+};
+
+/**
+ * Per-minion-name, per-skill damage-taken outcome rows from `blocks.minions`
+ * (EI's `minions[].totalDamageTakenDist[0]`). `null` when the block is absent.
+ */
+export const getEntityMinionTakenRows = (
+    details: any, entityId: number,
+): Array<{ minion: string; skillId: number; hits: number; blocked: number; evaded: number; glanced: number; missed: number; invulned: number; interrupted: number }> | null => {
+    const rows = rowOf(details, 'minions', entityId);
+    if (rows === undefined) return null;
+    const catalog = details?.native?.catalogs?.minions ?? {};
+    const out: Array<any> = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+        const minion = normalizeMinionName(catalog[String(row?.minion_id)]?.name);
+        for (const [id, t] of Object.entries<any>(row?.taken ?? {})) {
+            out.push({
+                minion, skillId: toSigned(Number(id)), hits: num(t?.hits), blocked: num(t?.blocked), evaded: num(t?.evaded),
+                glanced: num(t?.glance), missed: num(t?.missed), invulned: num(t?.invulned), interrupted: num(t?.interrupted),
+            });
+        }
+    }
+    return out;
+};
