@@ -567,7 +567,7 @@ export class AxilogManager {
         parsed: { nativeError: string | null; singleParseError: string | null }
     ): void {
         if (parsed.singleParseError) {
-            this.parseProgressCallback?.(`[axilog] one-call parse failed for ${logId}, parsed twice instead: ${parsed.singleParseError}\n`);
+            this.parseProgressCallback?.(`[axilog] one-call parse failed for ${logId}, used parseFile instead: ${parsed.singleParseError}\n`);
         }
         if (parsed.nativeError) {
             this.parseProgressCallback?.(`[axilog] native parse failed for ${logId}: ${parsed.nativeError}\n`);

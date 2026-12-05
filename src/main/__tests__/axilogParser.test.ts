@@ -14,6 +14,7 @@ import { DEFAULT_PARSER_SETTINGS } from '../parserSettings';
 import { pruneDetailsForStats, buildDashboardSummaryFromDetails, hasUsableFightDetails } from '../detailsProcessing';
 import { getDistanceScalars, getPositionTracks, getArena } from '@axiapps/bridge-metrics/nativePositioning';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { curatedTargetEntities } from '@axiapps/bridge-metrics/nativeDamage';
 
 /**
  * Anonymized WvW fixture — every character name in it is an `Anon<N>`
@@ -519,47 +520,33 @@ describe.runIf(binding && fs.existsSync(FIXTURE))('axilog real parse (anonymized
         details = await mgr.parseLog(FIXTURE, 'fixture');
     }, 120_000);
 
-    it('produces a parseLog-shaped EI JSON payload', () => {
+    it('produces native-only details with the header facts projected', () => {
+        // Step N: AxiBridge asks axilog for the native report only. The EI
+        // document's tests (its player rows, maps and per-target split) went
+        // with it; axilog's own tests cover its EI writer.
         expect(details).toBeTruthy();
         expect(details.error).toBeUndefined();
+        expect(details.native?.axilog).toBeTruthy();
+        expect(details.players).toBeUndefined();
+        expect(details.targets).toBeUndefined();
+        expect(details.skillMap).toBeUndefined();
         expect(hasUsableFightDetails(details)).toBe(true);
         expect(details.durationMS).toBeGreaterThan(0);
-        expect(typeof details.fightName).toBe('string');
-        expect(Array.isArray(details.players)).toBe(true);
-        expect(Array.isArray(details.targets)).toBe(true);
-        expect(details.players.length).toBeGreaterThan(0);
-    });
-
-    it('leaves statsAll[0].distToCom absent rather than reconstructing it', () => {
-        // Absent beats invented. The EI side never carried these; axibridge
-        // reconstructed them from pixel arrays with a rounded inchToPixel
-        // (-3.12% systematic) and a first-commander-track approximation
-        // standing in for real commander segments. axilog measures them
-        // in-core now — see @axiapps/bridge-metrics/nativePositioning.
-        const player = details.players.find((p: any) => !p.notInSquad);
-        expect(player.statsAll[0].distToCom).toBeUndefined();
-        expect(player.statsAll[0].stackDist).toBeUndefined();
+        expect(details.fightName).toMatch(/^Detailed WvW - /);
+        expect(typeof details.success).toBe('boolean');
+        expect(typeof details.encounterDuration).toBe('string');
+        expect(details.timeStart).toBeGreaterThan(0);
     });
 
     it('carries every block the enabled ParseOptions gate', () => {
-        const player = details.players.find((p: any) => !p.notInSquad);
-        expect(player.dpsAll[0].damage).toBeGreaterThan(0);
-        expect(player.statsAll[0]).toBeTruthy();
-        expect(player.defenses[0]).toBeTruthy();
-        expect(player.support[0]).toBeTruthy();
-        expect(player.buffUptimes.length).toBeGreaterThan(0);
-        expect(details.buffMap).toBeTruthy();
-        expect(details.skillMap).toBeTruthy();
-        // modifiers: true
-        expect(details.damageModMap).toBeTruthy();
+        const blocks = details.native.blocks;
+        for (const block of ['damage', 'boons', 'defenses', 'support', 'healing', 'rotation', 'replay']) {
+            expect(blocks[block], block).toBeTruthy();
+        }
+        expect(details.native.catalogs?.skills).toBeTruthy();
+        expect(details.native.catalogs?.buffs).toBeTruthy();
         // replay: true
-        expect(details.combatReplayMetaData.pollingRate).toBeGreaterThan(0);
-        expect(details.combatReplayMetaData.inchToPixel).toBeGreaterThan(0);
-        expect(player.combatReplayData.positions.length).toBeGreaterThan(0);
-        // skillDamage / timeseries / rotation: at least one squad player has each
-        expect(details.players.some((p: any) => p.totalDamageDist?.[0]?.length)).toBe(true);
-        expect(details.players.some((p: any) => p.damage1S?.[0]?.length)).toBe(true);
-        expect(details.players.some((p: any) => p.rotation?.length)).toBe(true);
+        expect(getPositionTracks(details).size).toBeGreaterThan(0);
     });
 
     it('carries plausible native distToCom/stackDist for every squad player', () => {
@@ -598,22 +585,16 @@ describe.runIf(binding && fs.existsSync(FIXTURE))('axilog real parse (anonymized
 
     it('survives the stats pruning pipeline in both retention modes', () => {
         const kept = pruneDetailsForStats(details, { keepReplayPositions: true });
-        expect(kept.players[0].combatReplayData.positions.length).toBeGreaterThan(0);
         expect(getPositionTracks(kept).size).toBeGreaterThan(0);
         expect(getDistanceScalars(kept).size).toBeGreaterThan(0);
 
         const coarse = pruneDetailsForStats(details, { keepReplayPositions: false });
-        // Positions go; the down/dead intervals stay because revive tracking needs them.
-        expect(coarse.players[0].combatReplayData.positions).toBeUndefined();
-        expect(Array.isArray(coarse.players[0].combatReplayData.down)).toBe(true);
-        expect(Array.isArray(coarse.players[0].combatReplayData.dead)).toBe(true);
-        // Coarse mode must drop BOTH sample surfaces, or it would be larger
-        // after the migration than before it — 284 KB of native tracks against
-        // 6.0 KB of intervals on this fixture.
+        // Coarse mode drops the native sample tracks (284 KB against 6.0 KB of
+        // intervals on this fixture)...
         expect(getPositionTracks(coarse).size).toBe(0);
         expect(getArena(coarse)).toBeNull();
-        // ...but the scalars and intervals survive: they ARE the coarse data
-        // this mode exists to keep, and Closest-to-Tag still resolves from them.
+        // ...but the scalars survive: they ARE the coarse data this mode exists
+        // to keep, and Closest-to-Tag still resolves from them.
         expect(getDistanceScalars(coarse).size).toBeGreaterThan(0);
 
         // And the source object is untouched — pruning returns a new tree.
@@ -629,138 +610,13 @@ describe.runIf(binding && fs.existsSync(FIXTURE))('axilog real parse (anonymized
         expect(summary.isWin).not.toBeNull();
     });
 
-    it('carries a per-target downs/kills split narrower than the whole-fight total', () => {
-        // The `statsAll` substitution this once guarded against was deleted at
-        // 0.3.4 (it was a deliberately high-biased substitute: it counts NPCs,
-        // guards and siege too). What still needs pinning is that the split is
-        // present AND genuinely per-target — on this fixture it totals 25
-        // against statsAll's 49, so a regression that silently widened the
-        // split back to whole-fight scope would show up here as equality.
-        const sawSplit = details.players.some((p: any) =>
-            (p.statsTargets ?? []).some((t: any) => t?.[0]?.downed !== undefined || t?.[0]?.killed !== undefined));
-        expect(sawSplit).toBe(true);
-
-        const splitTotal = details.players
-            .filter((p: any) => !p.notInSquad)
-            .reduce((sum: number, p: any) => sum + (p.statsTargets ?? []).reduce(
-                (inner: number, t: any) => inner + Number(t?.[0]?.downed || 0) + Number(t?.[0]?.killed || 0), 0), 0);
-        const statsAllTotal = details.players
-            .filter((p: any) => !p.notInSquad)
-            .reduce((sum: number, p: any) => sum + Number(p.statsAll?.[0]?.downed || 0) + Number(p.statsAll?.[0]?.killed || 0), 0);
-
-        expect(splitTotal).toBeGreaterThan(0);
-        expect(splitTotal).toBeLessThan(statsAllTotal);
-    });
-
-    it('emits the read-surface blocks that MEIGAP/MEIGAP2 closed', () => {
-        // One assertion per gap the ORIGINAL audit listed as blocking the
-        // default flip (its §4.2-§4.4; see §1.5 of the current report for the
-        // closed list, which re-numbered these sections).
-        // These are the fields whose absence rendered whole features blank, so
-        // a silent upstream regression would be a silent UI regression.
-        const players: any[] = details.players;
-        const targets: any[] = details.targets;
-        const some = (f: (p: any) => any) => players.some((p) => { try { return Boolean(f(p)); } catch { return false; } });
-
-        // Boon-generation attribution (boonGeneration.ts, Stability generation).
-        expect(some((p) => p.selfBuffs?.[0]?.buffData?.[0]?.generation !== undefined)).toBe(true);
-        expect(some((p) => p.groupBuffs?.[0]?.buffData?.[0]?.generation !== undefined)).toBe(true);
-        expect(some((p) => p.squadBuffs?.[0]?.buffData?.[0]?.generation !== undefined)).toBe(true);
-        // Per-source boon timelines.
-        expect(some((p) => p.buffUptimes?.[0]?.statesPerSource)).toBe(true);
-        expect(some((p) => p.buffUptimes?.[0]?.states?.length)).toBe(true);
-        // Incoming CC and incoming strips.
-        expect(some((p) => p.defenses?.[0]?.receivedCrowdControl !== undefined)).toBe(true);
-        expect(some((p) => p.defenses?.[0]?.boonStrips !== undefined)).toBe(true);
-        // Per-ally / per-skill healing and barrier.
-        expect(some((p) => p.extHealingStats?.outgoingHealingAllies)).toBe(true);
-        expect(some((p) => p.extHealingStats?.totalHealingDist)).toBe(true);
-        expect(some((p) => p.extBarrierStats?.outgoingBarrierAllies)).toBe(true);
-        // Minion damage-taken rollups (the mitigation "avoided" minion term).
-        expect(some((p) => p.minions?.length)).toBe(true);
-        // Squad-guild auto-detection, boon-application counts, health timelines.
-        expect(some((p) => typeof p.guildID === 'string')).toBe(true);
-        expect(some((p) => p.boonsStates?.length)).toBe(true);
-        expect(some((p) => p.healthPercents?.length)).toBe(true);
-        // Power/condi split on the incoming series.
-        expect(some((p) => p.powerDamageTaken1S?.[0]?.length)).toBe(true);
-        // Outcome columns on the outgoing skill distribution.
-        expect(some((p) => p.totalDamageDist?.[0]?.some((e: any) => e.connectedHits !== undefined))).toBe(true);
-        // Breakbar damage.
-        expect(some((p) => p.dpsAll?.[0]?.breakbarDamage !== undefined)).toBe(true);
-
-        // Enemy-side: the damage-mitigation and incoming-conditions inputs.
-        expect(targets.some((t) => t.totalDamageDist?.[0]?.length)).toBe(true);
-        expect(targets.some((t) => t.damage1S?.[0]?.length)).toBe(true);
-        expect(targets.some((t) => t.powerDamage1S?.[0]?.length)).toBe(true);
-        expect(targets.some((t) => t.buffs?.[0]?.statesPerSource)).toBe(true);
-        expect(targets.some((t) => t.dpsAll?.[0]?.damage !== undefined)).toBe(true);
-    });
-
-    it('emits the residuals axilog 0.3.2 and 0.3.4 closed', () => {
-        // Promoted out of the inverse pin below as the dependency moved
-        // 0.3.0 -> 0.3.2 -> 0.3.4. Each was a documented gap in §4.3 of the
-        // cutover report; each now carries real values, not just keys, so these
-        // assert on populated data rather than field presence alone.
-        const players: any[] = details.players;
-
-        // Boon overstack. Generation was already exact; `wasted` closes the
-        // other half, so "how much of it was wasted" stops reading 0.
-        const wastedCells = players.flatMap((p) =>
-            ['selfBuffs', 'groupBuffs', 'squadBuffs'].flatMap((k) =>
-                (p[k] ?? []).map((e: any) => e.buffData?.[0]?.wasted),
-            ),
-        ).filter((w) => w !== undefined);
-        expect(wastedCells.length).toBeGreaterThan(0);
-        expect(wastedCells.some((w) => w > 0)).toBe(true);
-
-        // Deferred upstream until 0.3.2.
-        expect(players.every((p) => typeof p.statsAll?.[0]?.saved === 'number')).toBe(true);
-        expect(players.some((p) => p.statsAll[0].saved > 0)).toBe(true);
-
-        // Enemy profession — every enemy player resolves a class, so the
-        // per-target damage-split labels and the incoming-strike legend stop
-        // falling back to the character name.
-        const enemyPlayers = details.targets.filter((t: any) => t.enemyPlayer);
-        expect(enemyPlayers.length).toBeGreaterThan(0);
-        expect(enemyPlayers.every((t: any) => typeof t.profession === 'string' && t.profession)).toBe(true);
-
-        // 0.3.4's headline closure: the per-target split widened 8 -> 23
-        // fields, which retired BOTH remaining workarounds (the statsAll
-        // offense fallback and the enemy-downs substitution). The 15 Offense
-        // Detailed columns that had read 0 now source per-target throughout.
-        // packages/bridge-metrics/src/__tests__/statsTargetsFieldSurface.test.ts
-        // pins the individual field names; this pins the width.
-        const perTarget = players[0].statsTargets[0][0];
-        expect(Object.keys(perTarget).length).toBeGreaterThanOrEqual(23);
-        for (const field of [
-            'directDmg', 'missed', 'evaded', 'blocked', 'invulned',
-            'appliedCrowdControlDownContribution', 'appliedCrowdControlDurationDownContribution',
-        ]) {
-            expect(perTarget[field], `per-target ${field}`).toBeDefined();
-        }
-    });
-
     it('keeps the enemy roster free of squad-side minions', () => {
-        // 0.3.2 stopped enumerating squad pets, spirits, banners, conjures and
-        // food as enemy targets (they were 48 of 0.3.0's 80 entries on this
-        // fixture). Two consequences this pins, both correctness rather than
-        // cosmetics:
-        //   - friendly minion damage was being folded into the global ENEMY
-        //     per-skill buckets behind damage mitigation;
-        //   - downs credited against a squad member's own pet counted as ENEMY
-        //     downs, inflating the fixture's split total 15 -> 25.
-        // `statsTargets`/`targetDamageDist` are positionally indexed against
-        // `targets`, so the three must stay the same length or every per-target
-        // read silently misattributes.
-        const targets: any[] = details.targets;
-        expect(targets.length).toBeGreaterThan(0);
-        expect(targets.every((t) => t.enemyPlayer)).toBe(true);
-
-        for (const p of details.players) {
-            if (Array.isArray(p.statsTargets)) expect(p.statsTargets.length).toBe(targets.length);
-            if (Array.isArray(p.targetDamageDist)) expect(p.targetDamageDist.length).toBe(targets.length);
-        }
+        // Squad pets, spirits, banners, conjures and food are not enemies; a
+        // down credited against a squad member's own pet would count as an
+        // enemy down.
+        const enemies = curatedTargetEntities(details);
+        expect(enemies.length).toBeGreaterThan(0);
+        expect(enemies.every((e: any) => e.role === 'enemy_player')).toBe(true);
     });
 
     /// Ground markers, from a REAL log rather than a synthetic one.
@@ -789,51 +645,6 @@ describe.runIf(binding && fs.existsSync(FIXTURE))('axilog real parse (anonymized
         expect(markers.slice(0, -1).every((m: any) => typeof m.end_ms === 'number')).toBe(true);
     });
 
-    it('leaves the documented residual gaps absent rather than faked', () => {
-        // The inverse pin: §4 of the cutover report promises these are MISSING,
-        // and the doc comment on DEFAULT_PARSER_BACKEND justifies the flip on
-        // the basis that each degrades to 0/empty at a null-guarded read site.
-        // If axilog starts emitting one, the report and comment go stale — fail
-        // loudly rather than let the docs drift.
-        const players: any[] = details.players;
-        const every = (f: (p: any) => any) => players.every((p) => { try { return !f(p); } catch { return true; } });
-
-        // Every reader falls back to character_name/name.
-        expect(every((p) => p.display_name !== undefined)).toBe(true);
-        // CLOSED, deliberately: `applyEiCompatShims` backfills icons onto both
-        // EI maps from `native.catalogs`. `to_ei_json` still emits none of its
-        // own -- this is the shim projecting native facts onto legacy field
-        // names, which is what that function is for.
-        //
-        // It had to close here rather than at each reader: ~20 surfaces read an
-        // icon straight off `skillMap`/`buffMap` (Top Outgoing/Incoming Skills,
-        // the boon selector, skill usage, heal effectiveness, commander stats),
-        // and every one of them rendered blank under the native engine.
-        //
-        // `/v2/skills` does not list every id an arcdps log carries, so the
-        // catalogs cannot cover the whole map: ~17 of 508 skills here, and
-        // `b30498` (Resolve) / `b78312` (Radiant Resolve) on the buff side,
-        // have no art in any catalog and 404 on `/v2/skills`. Elite Insights
-        // had the same gap and never rendered a blank cell -- `SkillItem`
-        // falls back to `SkillImages.MonsterSkill` -- so the shim substitutes
-        // the same placeholder and EVERY entry ends up with an icon.
-        const skillEntries = Object.values(details.skillMap) as any[];
-        expect(skillEntries.every((s) => typeof s.icon === 'string' && s.icon)).toBe(true);
-        const buffEntries = Object.values(details.buffMap) as any[];
-        expect(buffEntries.every((b) => typeof b.icon === 'string' && b.icon)).toBe(true);
-        // The catalog art must still win wherever it exists; the placeholder is
-        // a floor, not a blanket.
-        expect(details.skillMap.s5491?.icon).not.toBe(GENERIC_SKILL_ICON);
-        expect(skillEntries.filter((s) => s.icon === GENERIC_SKILL_ICON).length)
-            .toBeLessThan(skillEntries.length * 0.25);
-        // The exact URL matters: it is what EI emitted, so a report parsed by
-        // either backend renders the same image for an unknown skill.
-        expect(GENERIC_SKILL_ICON)
-            .toBe('https://render.guildwars2.com/file/1D55D34FB4EE20B1962E315245E40CA5E1042D0E/62248.png');
-        // Still absent, and still needs EI's bundled GW2 DB: native carries no
-        // buff `classification`.
-        expect(Object.values(details.buffMap).every((b: any) => b.classification === undefined)).toBe(true);
-    });
 });
 
 describe('native carry-set at the seam', () => {

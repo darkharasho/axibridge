@@ -39,18 +39,18 @@ describe('CARRIED_BLOCK_PATHS', () => {
 describe('parseDetailsWithNative with a binding that has parse', () => {
     const singleBinding = (result: () => any) => ({
         parse: vi.fn(result),
-        parseFileEi: vi.fn(() => ({ players: ['two-call'] })),
+        parseFileEi: vi.fn(() => ({ players: ['ei-fallback'] })),
         parseFile: vi.fn(() => nativeReport()),
     });
 
-    it('makes one call, asking for both outputs and only the carried blocks', () => {
-        const binding = singleBinding(() => ({ ei: { players: [] }, native: nativeReport() }));
+    it('makes one call, asking for the native output only and only the carried blocks', () => {
+        const binding = singleBinding(() => ({ native: nativeReport() }));
         const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
 
         expect(binding.parse).toHaveBeenCalledTimes(1);
         expect(binding.parse).toHaveBeenCalledWith('/tmp/a.zevtc', {
             ...OPTIONS,
-            outputs: ['ei', 'native'],
+            outputs: ['native'],
             blocks: [...CARRIED_BLOCK_PATHS],
             raw: true,
         });
@@ -60,101 +60,80 @@ describe('parseDetailsWithNative with a binding that has parse', () => {
         expect(out.singleParseError).toBeNull();
     });
 
-    it('uses ei as the details and trims the projection to the carry set', () => {
-        const ei = { players: [] };
-        const out = parseDetailsWithNative(singleBinding(() => ({ ei, native: nativeReport() })), '/tmp/a.zevtc', OPTIONS);
-        expect(out.details).toBe(ei);
+    it('returns the carry set alone as the details', () => {
+        const out = parseDetailsWithNative(singleBinding(() => ({ native: nativeReport() })), '/tmp/a.zevtc', OPTIONS);
         // The projection keeps all of `catalogs` and `warnings`; the carry set doesn't.
-        expect(out.details.native).toEqual(expectedCarry);
+        expect(out.details).toEqual({ native: expectedCarry });
     });
 
-    it('gives the same details as the two calls for the same documents', () => {
-        const single = parseDetailsWithNative(
-            singleBinding(() => ({ ei: { players: [] }, native: nativeReport() })), '/tmp/a.zevtc', OPTIONS);
-        const twice = parseDetailsWithNative(
+    it('gives the same details as parseFile for the same document', () => {
+        const single = parseDetailsWithNative(singleBinding(() => ({ native: nativeReport() })), '/tmp/a.zevtc', OPTIONS);
+        const fallback = parseDetailsWithNative(
             { parseFileEi: () => ({ players: [] }), parseFile: () => nativeReport() }, '/tmp/a.zevtc', OPTIONS);
-        expect(JSON.stringify(single.details)).toBe(JSON.stringify(twice.details));
+        expect(JSON.stringify(single.details)).toBe(JSON.stringify(fallback.details));
     });
 
     it('decodes raw JSON buffers', () => {
         const json = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8');
-        const out = parseDetailsWithNative(
-            singleBinding(() => ({ ei: json({ players: [{ account: ':Ünïcode.1234' }] }), native: json(nativeReport()) })),
-            '/tmp/a.zevtc', OPTIONS);
-        expect(out.details.players).toEqual([{ account: ':Ünïcode.1234' }]);
-        expect(out.details.native).toEqual(expectedCarry);
+        const report = { ...nativeReport(), entities: [{ id: 0, role: 'squad', account: ':Ünïcode.1234' }] };
+        const out = parseDetailsWithNative(singleBinding(() => ({ native: json(report) })), '/tmp/a.zevtc', OPTIONS);
+        expect(out.details.native.entities).toEqual([{ id: 0, role: 'squad', account: ':Ünïcode.1234' }]);
         expect(out.singleParseError).toBeNull();
     });
 
-    it('parses twice when a raw buffer is not valid JSON', () => {
-        const out = parseDetailsWithNative(
-            singleBinding(() => ({ ei: Buffer.from('{"players":'), native: Buffer.from('{}') })), '/tmp/a.zevtc', OPTIONS);
-        expect(out.details.players).toEqual(['two-call']);
+    it('falls back to parseFile when a raw buffer is not valid JSON', () => {
+        const binding = singleBinding(() => ({ native: Buffer.from('{"axilog":') }));
+        const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
+        expect(binding.parseFile).toHaveBeenCalledWith('/tmp/a.zevtc', OPTIONS);
+        expect(out.details).toEqual({ native: expectedCarry });
         expect(out.singleParseError).not.toBeNull();
     });
 
-    it('leaves details.native absent when native has no axilog key', () => {
-        const out = parseDetailsWithNative(
-            singleBinding(() => ({ ei: { players: [] }, native: { blocks: {} } })), '/tmp/a.zevtc', OPTIONS);
-        expect('native' in out.details).toBe(false);
-    });
-
-    it('parses twice when parse throws, and says why', () => {
-        const binding = singleBinding(() => { throw new Error('unknown native path "blocks.nope"'); });
+    it('falls back when parse returns no native report, and says why', () => {
+        const binding = singleBinding(() => ({ native: { blocks: {} } }));
         const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
-        expect(binding.parseFileEi).toHaveBeenCalledWith('/tmp/a.zevtc', OPTIONS);
-        expect(binding.parseFile).toHaveBeenCalledWith('/tmp/a.zevtc', OPTIONS);
-        expect(out.details.players).toEqual(['two-call']);
-        expect(out.details.native).toEqual(expectedCarry);
-        expect(out.singleParseError).toContain('blocks.nope');
-        expect(out.nativeError).toBeNull();
+        expect(out.details).toEqual({ native: expectedCarry });
+        expect(out.singleParseError).toMatch(/no native report/);
+        expect(binding.parseFileEi).not.toHaveBeenCalled();
     });
 
-    it('parses twice when parse returns no ei', () => {
-        const binding = singleBinding(() => ({ native: nativeReport() }));
-        const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
-        expect(out.details.players).toEqual(['two-call']);
-        expect(out.singleParseError).toMatch(/no ei/);
-    });
-
-    it('keeps EI details without native when only the native half fails', () => {
+    it('keeps EI details without native when the native parse fails both ways', () => {
         const binding = {
             parse: vi.fn(() => { throw new Error('native boom'); }),
             parseFileEi: vi.fn(() => ({ players: [] })),
             parseFile: vi.fn(() => { throw new Error('native boom'); }),
         };
         const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
+        expect(out.details).toEqual({ players: [] });
         expect('native' in out.details).toBe(false);
         expect(out.nativeError).toContain('native boom');
     });
 
-    it('still fails a log EI cannot parse', () => {
+    it('fails a log neither native nor EI can parse', () => {
         const binding = {
             parse: vi.fn(() => { throw new Error('corrupt log'); }),
             parseFileEi: vi.fn(() => { throw new Error('corrupt log'); }),
-            parseFile: vi.fn(() => nativeReport()),
+            parseFile: vi.fn(() => { throw new Error('corrupt log'); }),
         };
         expect(() => parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS)).toThrow('corrupt log');
     });
 });
 
 describe('parseDetailsWithNative with a binding that has no parse (axilog 1.18.0)', () => {
-    it('calls parseFileEi then parseFile with the options unchanged', () => {
-        const calls: string[] = [];
+    it('calls parseFile only, with the options unchanged', () => {
         const binding = {
-            parseFileEi: vi.fn(() => { calls.push('ei'); return { players: [] }; }),
-            parseFile: vi.fn(() => { calls.push('native'); return nativeReport(); }),
+            parseFileEi: vi.fn(() => ({ players: [] })),
+            parseFile: vi.fn(() => nativeReport()),
         };
         const out = parseDetailsWithNative(binding, '/tmp/a.zevtc', OPTIONS);
-        expect(calls).toEqual(['ei', 'native']);
-        expect(binding.parseFileEi).toHaveBeenCalledWith('/tmp/a.zevtc', OPTIONS);
         expect(binding.parseFile).toHaveBeenCalledWith('/tmp/a.zevtc', OPTIONS);
-        expect(out.details.native).toEqual(expectedCarry);
+        expect(binding.parseFileEi).not.toHaveBeenCalled();
+        expect(out.details).toEqual({ native: expectedCarry });
         expect(out.nativeError).toBeNull();
         expect(out.singleParseError).toBeNull();
     });
 
-    it('reports a native failure without failing the parse', () => {
+    it('reports a native failure and keeps the EI details', () => {
         const out = parseDetailsWithNative({
             parseFileEi: () => ({ players: [] }),
             parseFile: () => { throw new Error('native boom'); },
@@ -163,17 +142,17 @@ describe('parseDetailsWithNative with a binding that has no parse (axilog 1.18.0
         expect(out.nativeError).toContain('native boom');
     });
 
-    it('carries nothing when the binding has no parseFile either', () => {
+    it('uses the EI document when the binding has no native parse at all', () => {
         const out = parseDetailsWithNative({ parseFileEi: () => ({ players: [] }) }, '/tmp/a.zevtc', OPTIONS);
-        expect('native' in out.details).toBe(false);
-        expect(out.nativeError).toBeNull();
+        expect(out.details).toEqual({ players: [] });
+        expect(out.nativeError).toMatch(/no native parse/);
     });
 });
 
 describe('AxilogManager in-process parse', () => {
     it('uses the one-call parse when the binding has it, and logs a fallback', async () => {
         const progress: string[] = [];
-        const parse = vi.fn(() => ({ ei: { players: [], durationMS: 1000 }, native: nativeReport() }));
+        const parse = vi.fn(() => ({ native: nativeReport() }));
         const mgr = new AxilogManager({ parse, parseFileEi: () => { throw new Error('unused'); } } as any);
         mgr.setParseProgressCallback((line) => progress.push(line));
         const details: any = await mgr.parseLog('/tmp/a.zevtc', 'log-1');
