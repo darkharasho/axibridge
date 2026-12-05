@@ -9,55 +9,53 @@ describe('computeHealEffectivenessData', () => {
                 uploadTime: '2026-02-01T10:00:00Z',
                 details: {
                     fightName: 'Detailed WvW - Eternal Battlegrounds',
-                    skillMap: {
-                        s1001: { name: 'Big Heal', icon: 'heal.png' },
-                        s2001: { name: 'Enemy Spike', icon: 'spike.png' }
+                    native: {
+                        entities: [
+                            { id: 1, role: 'squad', account: 'alpha.1234' },
+                            { id: 2, role: 'squad', account: 'beta.1234' },
+                            { id: 3, role: 'friendly_player', account: 'offsquad.1234' },
+                        ],
+                        catalogs: {
+                            skills: {
+                                1001: { name: 'Big Heal', icon: 'heal.png' },
+                                2001: { name: 'Enemy Spike', icon: 'spike.png' },
+                            },
+                        },
+                        blocks: {
+                            damage: {
+                                by_entity: {
+                                    1: { taken: 300, by_skill_taken: { 2001: { total: 300, hits: 3, outcomes: { attempt_hits: 3 } } } },
+                                    2: { taken: 100, by_skill_taken: { 2001: { total: 100, hits: 1, outcomes: { attempt_hits: 1 } } } },
+                                    3: { taken: 9999, by_skill_taken: { 2001: { total: 9999, hits: 99, outcomes: { attempt_hits: 99 } } } },
+                                },
+                            },
+                            healing: {
+                                by_entity: {
+                                    1: {
+                                        detail: {
+                                            by_ally: { 1: { healing: 200, barrier: 50, downed_healing: 0 } },
+                                            by_skill: { 1001: { total: 200, hits: 2 } },
+                                            barrier_by_skill: {},
+                                        },
+                                    },
+                                    2: {
+                                        detail: {
+                                            by_ally: { 1: { healing: 100, barrier: 25, downed_healing: 0 } },
+                                            by_skill: { 1001: { total: 100, hits: 1 } },
+                                            barrier_by_skill: {},
+                                        },
+                                    },
+                                    3: {
+                                        detail: {
+                                            by_ally: { 1: { healing: 9999, barrier: 0, downed_healing: 0 } },
+                                            by_skill: { 1001: { total: 9999, hits: 99 } },
+                                            barrier_by_skill: {},
+                                        },
+                                    },
+                                },
+                            },
+                        },
                     },
-                    players: [
-                        {
-                            account: 'alpha.1234',
-                            defenses: [{ damageTaken: 300 }],
-                            extHealingStats: {
-                                outgoingHealingAllies: [[{ healing: 200, hps: 20 }]],
-                                totalHealingDist: [[
-                                    { id: 1001, totalHealing: 200, hits: 2 }
-                                ]]
-                            },
-                            extBarrierStats: {
-                                outgoingBarrierAllies: [[{ barrier: 50 }]]
-                            },
-                            totalDamageTaken: [[
-                                { id: 2001, totalDamage: 300, hits: 3 }
-                            ]]
-                        },
-                        {
-                            account: 'beta.1234',
-                            defenses: [{ damageTaken: 100 }],
-                            extHealingStats: {
-                                outgoingHealingAllies: [[{ healing: 100, hps: 10 }]],
-                                totalHealingDist: [[
-                                    { id: 1001, totalHealing: 100, hits: 1 }
-                                ]]
-                            },
-                            extBarrierStats: {
-                                outgoingBarrierAllies: [[{ barrier: 25 }]]
-                            },
-                            totalDamageTaken: [[
-                                { id: 2001, totalDamage: 100, hits: 1 }
-                            ]]
-                        },
-                        {
-                            account: 'offsquad.1234',
-                            notInSquad: true,
-                            defenses: [{ damageTaken: 9999 }],
-                            extHealingStats: {
-                                outgoingHealingAllies: [[{ healing: 9999, hps: 999 }]],
-                                totalHealingDist: [[
-                                    { id: 1001, totalHealing: 9999, hits: 99 }
-                                ]]
-                            }
-                        }
-                    ]
                 }
             }
         ]);
