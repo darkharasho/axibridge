@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { deriveReviveLogSummary } from '../reviveDerivation';
+import { countAllyRevives, deriveReviveLogSummary } from '../reviveDerivation';
 import { withPlayerStatsNative } from '../../../../src/test/nativePlayerStubs';
 
 /**
@@ -40,6 +40,11 @@ describe('deriveReviveLogSummary on a real parsed log', () => {
 
     it('attributes every recovery, splitting 2 hand / 1 utility', () => {
         expect(summary.byKind).toEqual({ hand: 2, utility: 1, self: 0, unattributed: 0 });
+    });
+
+    it('counts Allies Revived as the hand and revive-skill recoveries (follow-up 18)', () => {
+        expect(countAllyRevives(details)).toBe(3);
+        expect(countAllyRevives({})).toBe(0);
     });
 
     it('finds Spirit of Nature with 2 casts and 1 credited revive', () => {

@@ -2279,6 +2279,18 @@ corpus fights; every strict unit 10 check still matches on all 184) and is allow
 note; `unit10Discord.oracle.test.ts` asserts the native board equals EI's rows with the commanders
 removed.
 
+### Follow-up 18 — "Allies Revived" counts real revives (2026-12-05)
+
+Owner decision: "Allies Revived" counts revives, meaning downed squad members picked back up by another player,
+by hand or with a revive skill. The Fight Breakdown column and the fight-diff metric now read
+`countAllyRevives` (bridge-metrics `reviveDerivation.ts`): the hand plus revive-skill recoveries,
+attributed exactly as the Revives page attributes them. EI's value was `statsAll[0].saved`, the
+aftercast-save count, which is not a revive count and was 0 in every corpus fight.
+
+The corpus check `fu18.alliesRevived` holds both readers strictly to the Revives page's own count
+(368 of 368 values across all 184 corpus fights). `unit8c.excluded.alliesRevived` stays allowlisted
+with this note, since the EI value is no longer the reference.
+
 ## 6. Test evidence
 
 `src/main/__tests__/axilogParser.test.ts` — **36 tests**:
@@ -2418,8 +2430,8 @@ Gates:
 17. **~~Finish the fight-outcome consolidation~~ RESOLVED in unit 8c.** **Finish the fight-outcome consolidation** — `computeFightDiffMode.ts` and
     `computeTimelineAndMapData.ts` still keep private EI `getFightDownsDeaths`/`getFightOutcome`
     copies; point them at the shared native helpers (unit 8b).
-18. **Decide the fight-diff "Allies Revived (Players)" metric** — it counts members with an aftercast
-    save (EI `statsAll[0].saved`, native `aftercast.saved_count`), not revives (unit 8c finding).
+18. ~~**Decide the fight-diff "Allies Revived (Players)" metric**~~ Done: it counts real revives
+    (owner decision; see "Follow-up 18").
 19. **Migrate the remaining EI readers** listed under §5, Unit 8c, owner by owner, before the EI JSON
     can be dropped.
 20. ~~**Decide the Discord "Distance to Tag" commander filter**~~ Done: the commander is left out

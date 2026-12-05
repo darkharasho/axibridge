@@ -11,8 +11,16 @@ import { describe, expect, it } from 'vitest';
 import { type DivergenceAllowlist } from '../axilogOracle';
 import { shimmedOracleFixture } from '../shimmedOracle';
 import { computeAll } from '../unit11bFightStats';
+import { countAllyRevives } from '@axiapps/bridge-metrics';
 
-export const ALLOWLIST: DivergenceAllowlist = {};
+export const ALLOWLIST: DivergenceAllowlist = {
+    'breakdown.alliesRevived': {
+        reason: 'Owner decision (follow-up 18): Allies Revived counts revives, downed squad members picked back up by '
+            + 'another player (hand or revive skill) as the Revives page attributes them. EI\'s value was '
+            + '`statsAll[0].saved`, the aftercast-save count (37 members on the fixture), not a revive count. '
+            + 'Asserted: equals countAllyRevives (1 on the fixture).',
+    },
+};
 
 describe('unit 11b oracle — fight-level renderer stats', () => {
     const { ei } = shimmedOracleFixture();
@@ -48,7 +56,11 @@ describe('unit 11b oracle — fight-level renderer stats', () => {
     });
 
     it('the fight breakdown row equals EI', () => {
-        expect(r.breakdown.next).toEqual(r.breakdown.prev);
+        const { alliesRevived, ...next } = r.breakdown.next as any;
+        const { alliesRevived: _eiSaved, ...prev } = r.breakdown.prev as any;
+        expect(next).toEqual(prev);
+        expect(ALLOWLIST['breakdown.alliesRevived']).toBeDefined();
+        expect(alliesRevived).toBe(countAllyRevives(ei));
     });
 });
 

@@ -161,7 +161,10 @@ export const unit8cChecks: Check[] = [
             const e: any = ingestLogFightDiffModeEi(log(ctx, ctx.details), 0);
             const rows: Row[] = [{ key: 'fight', field: 'isWin', ei: e?.isWin ?? null, native: n?.isWin ?? null }];
             const em = new Map((e?.squadMetrics ?? []).map((m: any) => [m.metricId, m.value]));
-            for (const m of n?.squadMetrics ?? []) rows.push({ key: m.metricId, field: 'value', ei: (em.get(m.metricId) as any) ?? null, native: m.value });
+            for (const m of n?.squadMetrics ?? []) {
+                if (m.metricId === 'alliesRevived') continue;   // unit8c.excluded.alliesRevived
+                rows.push({ key: m.metricId, field: 'value', ei: (em.get(m.metricId) as any) ?? null, native: m.value });
+            }
             const ef = new Map((e?.targetFocus ?? []).map((t: any) => [t.label, t]));
             const nf = new Map((n?.targetFocus ?? []).map((t: any) => [t.label, t]));
             for (const label of new Set([...ef.keys(), ...nf.keys()])) {
@@ -170,6 +173,18 @@ export const unit8cChecks: Check[] = [
                 rows.push({ key: `focus/${label}`, field: 'hits', ei: a?.hits ?? null, native: b?.hits ?? null });
             }
             return rows;
+        },
+    },
+    {
+        name: 'unit8c.excluded.alliesRevived',
+        unit: '8c',
+        description: 'fight diff mode: the Allies Revived metric',
+        note: 'Owner decision (follow-up 18): Allies Revived counts revives (downed squad members picked back up by another player, by hand or a revive skill, as the Revives page attributes them). EI\'s value was `statsAll[0].saved`, the aftercast-save count, which is not a revive count. Checked strictly against the Revives page by fu18.alliesRevived.',
+        run: (ctx) => {
+            const n: any = ingestLogFightDiffMode(log(ctx, ctx.details), 0);
+            const e: any = ingestLogFightDiffModeEi(log(ctx, ctx.details), 0);
+            const pick = (f: any) => (f?.squadMetrics ?? []).find((m: any) => m.metricId === 'alliesRevived')?.value ?? null;
+            return [{ key: 'alliesRevived', field: 'value', ei: pick(e), native: pick(n) }];
         },
     },
     {

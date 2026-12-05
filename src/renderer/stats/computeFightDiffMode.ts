@@ -1,4 +1,5 @@
 import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
+import { countAllyRevives } from '@axiapps/bridge-metrics';
 import {
     squadEntities, enemyPlayerEntities, getEntityProfession,
     getEntityDamageTotal, getEntityVsTargetSeries,
@@ -110,13 +111,9 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
     const incomingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierAbsorbed(details, m.id), 0);
     // EI extBarrierStats.outgoingBarrier: barrier onto every target, = native barrier_out.
     const outgoingBarrierAbsorbed = members.reduce((sum, m) => sum + getEntityBarrierOut(details, m.id), 0);
-    // NOTE: EI's `statsAll[0].saved` is the aftercast-save count (casts that
-    // skipped their aftercast), not a revive count, despite this metric's
-    // label; native's equal is `rotation.aftercast.saved_count`. Kept as it
-    // was — fixing the metric's meaning is not part of the migration.
-    const squadRevivedPlayers = members.reduce((sum, m) => (
-        Number(details?.native?.blocks?.rotation?.by_entity?.[String(m.id)]?.aftercast?.saved_count ?? 0) > 0 ? sum + 1 : sum
-    ), 0);
+    // Downed squad members picked back up by another player (follow-up 18;
+    // this used to read the aftercast-save count).
+    const squadAllyRevives = countAllyRevives(details);
     const squadCleanses = members.reduce((sum, m) => sum + computeEntityCleansesArcdps(details, m.id), 0);
     // Strips use the default method like getPlayerStrips did, but with ms
     // durations (EI fed seconds as ms; only non-default methods differ).
@@ -156,7 +153,7 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
         { metricId: 'barrierUnused', metricLabel: 'Barrier Unused', higherIsBetter: false, value: Math.max(0, squadBarrierOutput - incomingBarrierAbsorbed) },
         { metricId: 'cc', metricLabel: 'Squad CC', higherIsBetter: true, value: squadCC },
         { metricId: 'downContrib', metricLabel: 'Squad Down Contribution', higherIsBetter: true, value: squadDownContribution },
-        { metricId: 'alliesRevived', metricLabel: 'Allies Revived (Players)', higherIsBetter: true, value: squadRevivedPlayers }
+        { metricId: 'alliesRevived', metricLabel: 'Allies Revived', higherIsBetter: true, value: squadAllyRevives }
     ];
 
     return {

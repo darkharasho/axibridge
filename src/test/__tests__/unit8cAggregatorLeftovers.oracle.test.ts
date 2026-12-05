@@ -12,6 +12,12 @@ import { createPlayerAggregationAccumulators as createAccEi, precomputeGlobalEne
 import { computePlayerAggregation as computePlayerAggregationEi } from '../legacy/computePlayerAggregationEi';
 
 const ALLOWLIST: DivergenceAllowlist = {
+    'fightDiff.alliesRevived': {
+        reason: 'Owner decision (follow-up 18): Allies Revived counts revives, downed squad members picked back up by '
+            + 'another player (hand or revive skill) as the Revives page attributes them. EI\'s value was '
+            + '`statsAll[0].saved`, the aftercast-save count (37 members on the fixture), not a revive count. '
+            + 'Asserted: equals countAllyRevives (1 on the fixture), and the label drops "(Players)".',
+    },
     'skillDamage.targetHits': {
         reason: 'Native is right. In target mode EI accumulated each skill\'s target hits from connectedHits, which '
             + 'targetDamageDist rows never carry, so the target sum read 0 and the total-damage supplement added the '
@@ -171,6 +177,7 @@ describe('unit 8c sentinels', () => {
 });
 
 import { ingestLogFightDiffMode } from '../../renderer/stats/computeFightDiffMode';
+import { countAllyRevives } from '@axiapps/bridge-metrics';
 import { ingestLogFightDiffMode as ingestLogFightDiffModeEi } from '../legacy/computeFightDiffModeEi';
 import { computeTimelineAndMapData } from '../../renderer/stats/computeTimelineAndMapData';
 import { computeTimelineAndMapData as computeTimelineAndMapDataEi } from '../legacy/computeTimelineAndMapDataEi';
@@ -183,7 +190,11 @@ describe('unit 8c oracle — fight-outcome copies removed', () => {
     it('fight diff mode equals EI on every metric, the outcome and the target focus', () => {
         const next: any = ingestLogFightDiffMode(log, 0);
         const prev: any = ingestLogFightDiffModeEi(eiLog, 0);
-        expect(next).toEqual(prev);
+        const withoutRevived = (r: any) => ({ ...r, squadMetrics: r.squadMetrics.filter((m: any) => m.metricId !== 'alliesRevived') });
+        expect(withoutRevived(next)).toEqual(withoutRevived(prev));
+        expect(ALLOWLIST['fightDiff.alliesRevived']).toBeDefined();
+        expect(next.squadMetrics.find((m: any) => m.metricId === 'alliesRevived'))
+            .toEqual({ metricId: 'alliesRevived', metricLabel: 'Allies Revived', higherIsBetter: true, value: countAllyRevives(log.details) });
         expect(next.targetFocus.length).toBeGreaterThan(5);
         expect(Object.fromEntries(next.squadMetrics.map((m: any) => [m.metricId, m.value]))).toMatchObject({ squadCount: 37, enemyCount: 32, enemyDeaths: 6 });
     });

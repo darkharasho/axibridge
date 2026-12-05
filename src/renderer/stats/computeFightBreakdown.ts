@@ -11,7 +11,7 @@ import {
     getEncounterDurationMs, getEncounterLabel, parseEncounterDurationMs, squadEntities, getEntityStrips, getEntityStripsTaken,
     getEntityBarrierAbsorbed, getEntityBarrierOut, computeEntitySquadBarrier, getEntityProfession,
     curatedTargetEntities, getEntityOutgoingDamage, getEntityDefenseTotals, getEntityDamageTakenTotal,
-    countEntityBoonApplications,
+    countEntityBoonApplications, countAllyRevives,
 } from '@axiapps/bridge-metrics';
 
 const firstUploadLink = (details: any): string => {
@@ -185,12 +185,8 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
         alliesDead: members.length > 0
             ? sumMembers((id) => getEntityDefenseTotals(details, id)?.deadCount ?? 0)
             : Math.max(0, Number(summary?.squadDeaths || 0)),
-        // Labelled "revived", but EI's `statsAll[0].saved` was the aftercast-save
-        // count (follow-up 18); native's equal is `rotation.aftercast.saved_count`.
-        // Kept as it was: members with at least one.
-        alliesRevived: members.reduce((sum: number, m: any) => (
-            Number(details?.native?.blocks?.rotation?.by_entity?.[String(m.id)]?.aftercast?.saved_count ?? 0) > 0 ? sum + 1 : sum
-        ), 0),
+        // Downed squad members picked back up by another player (follow-up 18).
+        alliesRevived: countAllyRevives(details),
         rallies: 0,
         enemyDeaths: enemyTargets.length > 0 || members.length > 0
             ? enemyDeaths

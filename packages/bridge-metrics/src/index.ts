@@ -32,6 +32,7 @@ export * from './nativeSkillBreakdown';
 export * from './nativePlayerTotals';
 export {
     deriveReviveLogSummary,
+    countAllyRevives,
     deriveRecoveries,
     extractResurrectCasts,
     attributeRecovery,
