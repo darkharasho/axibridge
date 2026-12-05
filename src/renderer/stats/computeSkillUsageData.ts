@@ -1,3 +1,4 @@
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     classifyResurrectSkill,
     getEncounterDurationMs,
@@ -61,7 +62,7 @@ export function createSkillUsageAccumulator(): SkillUsageAccumulator {
 export function ingestLogSkillUsage(log: any, acc: SkillUsageAccumulator): void {
     const details = log.details;
     if (!details) return;
-    const label = details.fightName || 'Log';
+    const label = getEncounterEiFightName(details) || 'Log';
     const timestamp = resolveFightTimestamp(details, log) || Date.now();
 
     const record: SkillUsageLogRecord = {

@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     getBuffMeta, listBoonIds, squadEntities, getEntityProfession, getEntityBuffStatesPerSource,
 } from '@axiapps/bridge-metrics';
@@ -196,7 +197,7 @@ export function ingestLogBoonTimeline(log: any, acc: BoonTimelineAccumulator, _b
     const members = squadEntities(details?.native);
     const squadCount = members.length;
     if (squadCount <= 0) return;
-    const durationMs = Math.max(0, Number(details?.native?.encounter?.duration_ms ?? details?.durationMS ?? 0));
+    const durationMs = Math.max(0, getEncounterDurationMs(details) ?? 0);
     const bucketCount = Math.max(1, Math.ceil(Math.max(1, durationMs) / 5000));
     const idToKey = new Map<number, string>();
     const groupCounts = new Map<number, number>();
@@ -207,8 +208,8 @@ export function ingestLogBoonTimeline(log: any, acc: BoonTimelineAccumulator, _b
         idToKey.set(entity.id, key);
     });
     const fullLabel = buildFightLabelV2({
-        zone: details.fightName || log.fightName || `Fight ${index + 1}`,
-        durationMs: details.durationMS,
+        zone: getEncounterEiFightName(details) || log.fightName || `Fight ${index + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? 0,
         avgPosition: computeFightAvgPosition(details),
     });
     const fightValuesByBoon = new Map<string, Map<string, { selfBuffs: number; groupBuffs: number; squadBuffs: number; totalBuffs: number }>>();

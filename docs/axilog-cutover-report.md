@@ -2147,7 +2147,7 @@ nothing. Every other migrated surface already behaves this way.
 | Step N: parser, cache and plumbing | `src/main/axilogParser.ts` (the EI compat shim); `detailsProcessing.ts` (pruning, `boonsAppliedCount`, the dashboard summary from `players`/`targets`/`success`, timestamps); `skillNameCache.ts` (`skillMap`/`buffMap`); `index.ts` (`fightName` for the main-process fight label, `combatReplayMetaData` cache check, `fightName`/`encounterDuration` on import); `access.ts` (`recordedBy`, `players`); `dpsReportCache.ts`; `shareReplayStrip.ts` (prunes `combatReplayData` in a share payload); `useUploadListeners.ts` (`players.length`); `useStatsAggregationWorker.ts` (prunes `players`); `frameCache/frameKey.ts`; `slice/frameLabels.ts` seed (`fightName`, `durationMS`) |
 | Step N: fallbacks for details with no native report | `teamMapFromLog`'s `wvWMapData`; `extractSquadGuilds`' `players[]`; `buildShareReport`'s `players` gate; `timestampUtils`' `timeStart*`/`timeEnd*` after the native start; `dashboardUtils`' `encounterDuration`/`durationMS`/`timeStart*` label fallbacks; `labelUtils.resolveMapName`'s `fightName` after the native zone; the `details.success` fallback after the native outcome in `getFightOutcome`, `computeFightBreakdown`, `computeTagDistanceDeaths`, `incrementalAggregation`, `computeTimelineAndMapData` |
 | No native source | the special-buff output half in `computePlayerAggregation` (`players`, `buffMap`, `activeTimes`, `durationMS`) |
-| Leftover in migrated modules (identical values natively; one mechanical cleanup) | The zone/duration label chain, `details.fightName \|\| log.fightName` and `details.durationMS`, in `computeSpikeDamageData`, `computeStripSpikesData`, `computeAllDamageData`, `computeIncomingStrikeDamageData`, `computeBoonTimeline`, `computeBoonUptimeTimeline`, `computeHealEffectivenessData`, `computeEnemyAttention`, `computeRotationTimeline`, `computeCommanderStats`, `computeFightDiffMode`, `computeSkillUsageData` (its `label`), plus the `durationMS` bucket counts in the spike, incoming-strike and all-damage modules. They share the frame-label seed's `fullLabel` chain, so they move together (proposed follow-up 23). |
+| ~~Leftover in migrated modules~~ | Moved to native by follow-up 23 (see "Follow-up 23"). |
 | Dead after 11d | The EI player-row helper libraries in bridge-metrics (`dashboardMetrics`' `getPlayer*`/`getTargetStatTotal`/`createDistanceToTagResolver`, `combatMetrics`' EI `compute*` and `applySquadStabilityGeneration`) have no production caller left; `partitionSquadPlayers` only `detailsProcessing` (Step N). Delete at Step N. |
 
 ### Follow-up 22 — Commander kills from native (2026-12-05)
@@ -2169,6 +2169,22 @@ oracle compares them on the full corpus: `unit11c.commander` is 15255/15255 at a
 no new allowlist entry. AxiBridge requires `@axiapps/axilog` 1.25.0.
 
 ---
+
+### Follow-up 23 — fight labels and durations from native (2026-12-05)
+
+The twelve aggregator modules listed under unit 11d, and the frame-label seed, label fights with
+`getEncounterEiFightName(details)` (EI's `fightName`, rebuilt from the native encounter) instead of
+`details.fightName`, and read the duration with `getEncounterDurationMs(details)` instead of
+`details.durationMS`. The spike, incoming-strike and all-damage bucket counts read the native
+duration too. `log.fightName` and the `Fight N` fallback are unchanged.
+
+**Corpus (184 fights).** `encounter.facts` now also compares the EI-spelled fight name:
+`fightName` 184/184 and `durationMs` 184/184, so every label and bucket count is unchanged. No other
+check moved.
+
+**Left for Step N.** `labelUtils.resolveMapName`'s `fightName` and `dashboardUtils`' `durationMS`
+fallbacks (reached only without a native report), and `frameKey.isFrameEligibleLog`, which also
+checks EI `players[]`.
 
 ## 6. Test evidence
 
@@ -2321,7 +2337,7 @@ Gates:
     10).
 22. ~~**Ask axilog to close enemy dead intervals at a despawn / the end of the log.**~~ Done in
     axilog 1.25.0; Commander `kills` reads native (see "Follow-up 22").
-23. **Move the zone/duration label chain to native** in the twelve aggregator modules listed under
+23. ~~**Move the zone/duration label chain to native** in the twelve aggregator modules listed under
     unit 11d (`details.fightName || log.fightName`, `details.durationMS`) together with the
     frame-label seed's `fullLabel` chain. Values are identical natively; it is the last EI read in
-    the migrated modules.
+    the migrated modules.~~ Done (see "Follow-up 23").

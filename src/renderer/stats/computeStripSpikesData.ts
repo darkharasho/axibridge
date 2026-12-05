@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     squadEntities, getEntityProfession, getEntityStrips, getEntityStripDownContribution,
 } from '@axiapps/bridge-metrics';
@@ -129,8 +130,8 @@ export function ingestLogStripSpikes(log: any, acc: StripSpikesAccumulator, opti
 
     const index = acc.fightIndex++;
     const fullLabel = buildFightLabelV2({
-        zone: details.fightName || log.fightName || `Fight ${index + 1}`,
-        durationMs: details.durationMS,
+        zone: getEncounterEiFightName(details) || log.fightName || `Fight ${index + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? 0,
         avgPosition: computeFightAvgPosition(details),
     });
     const fightId = log.filePath || log.id || `fight-${index + 1}`;

@@ -12,7 +12,7 @@ import {
 import { buildNativeMovement } from '../../shared/movementData';
 import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { getBuffMeta, getEntityActiveMs, getEntityBuffStatesPerSource } from '@axiapps/bridge-metrics/nativeBoons';
-import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
+import { getEncounterDurationMs, getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import { curatedTargetEntities, getEntityIncomingSkillRows, getEntityDamageTakenSeries } from '@axiapps/bridge-metrics/nativeDamage';
 import { getEntityDefenseTotals } from '@axiapps/bridge-metrics/nativePlayerTotals';
 import { getSkillInfo, toSignedSkillId } from '@axiapps/bridge-metrics/nativeSkills';
@@ -585,7 +585,7 @@ export function ingestLogCommanderStats(log: any, idx: number, commanders: Map<s
         id: String(log?.filePath || log?.id || `fight-${idx + 1}`),
         shortLabel: `F${idx + 1}`,
         fullLabel: buildFightLabelV2({
-            zone: details?.fightName || log?.fightName || log?.encounterName || `Fight ${idx + 1}`,
+            zone: getEncounterEiFightName(details) || log?.fightName || log?.encounterName || `Fight ${idx + 1}`,
             durationMs,
             avgPosition: computeFightAvgPosition(details),
         }),

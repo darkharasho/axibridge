@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     squadEntities, resolveSkillMeta, getEntityDamageTakenTotal, getEntityIncomingSkillRows,
     getEntityAllyOutput, getEntityHealingSkillRows, getBuffMeta,
@@ -78,8 +79,8 @@ export function ingestLogHealEffectiveness(log: any, index: number): HealEffecti
         id: log.filePath || log.id || `fight-${index + 1}`,
         shortLabel: `F${index + 1}`,
         fullLabel: buildFightLabelV2({
-            zone: details?.fightName || log?.fightName || `Fight ${index + 1}`,
-            durationMs: details?.durationMS,
+            zone: getEncounterEiFightName(details) || log?.fightName || `Fight ${index + 1}`,
+            durationMs: getEncounterDurationMs(details) ?? 0,
             avgPosition: computeFightAvgPosition(details),
         }),
         timestamp: resolveFightTimestamp(details, log),
