@@ -1,0 +1,50 @@
+# axilog native unit 11 — the EI readers no unit owned
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** migrate the remaining EI readers listed under "No owner" in the cutover report (§5, after
+unit 10) to the native report, one reviewable sub-unit at a time. Out of scope: the special-buff
+output half (no native source) and Step N's parser and cache plumbing.
+
+**Spec:** `docs/superpowers/specs/2026-08-16-axilog-native-format-migration-design.md`; inventory in
+`docs/axilog-cutover-report.md` §5 (Unit 10, "Remaining EI JSON reads").
+
+**Open product questions stay as they are:** follow-up 18 (Allies Revived = aftercast saves) and
+follow-up 20 (Distance to Tag includes the commander) keep their current output.
+
+## Split
+
+Each sub-unit is its own branch off `main`, opened after the previous one merges (they touch
+different files; the shared files are the corpus check index and the cutover report, which only
+gain entries).
+
+| Sub-unit | Scope |
+|---|---|
+| **11a — revives** | `reviveDerivation.ts` (`deriveReviveLogSummary` and helpers), `computeReviveDetail.ts` (Revives section), and the callers' keying: `computePlayerAggregation`'s revive key, the Discord Revives board |
+| **11b — fight-level renderer stats** | `computeIncomingSkillsByPlayer`, `computeControlTimeline`, `computeStabPerformance`, `computeTagDistanceDeaths`, `computeFightBreakdown` |
+| **11c — shared helpers** | `src/shared/commanderMetrics/*`, `movementData`, `squadGuilds`, `teamMapFromLog`'s `wvWMapData` fallback, the `skillMap` fallbacks in `nativeBoons` and `skillCanonicalId` |
+| **11d — UI drill-downs** | `StatsView.tsx` drill-downs, `ExpandableLogCard.tsx` |
+
+## 11a — revives
+
+| EI read | Native source |
+|---|---|
+| roster: `players[]` minus `notInSquad` | `squadEntities(native)` |
+| `combatReplayData.{down,dead}` | `blocks.replay.by_entity[id].{down,dead}` (interval half, every parse) |
+| `rotation[].skills[].{castTime,duration}` | `blocks.rotation.by_entity[id].casts` (`getEntityCasts`) |
+| `skillMap` names (name-matched utilities) and icons | `catalogs.skills` (`getSkillInfo`), only for ids the catalog knows |
+| `instanceID` / `account` join for native hand channels | entity id / `instid`, then account |
+| `activeTimes[0]`, else `durationMS` (rate denominator) | `getEntityActiveMs` (`replay.by_entity[id].active_ms`), else `encounter.duration_ms` |
+| `account`/`name`/`profession` key | `reviveeEntityKey(entity)`: account, else character, `|` elite spec |
+
+Tasks:
+
+1. Freeze `src/test/legacy/reviveDerivationEi.ts` and `computeReviveDetailEi.ts`; repoint the
+   legacy aggregation and Discord copies at the frozen derivation.
+2. Rewrite the derivation over the native squad; `iolRevives` gains `entityId`; the
+   `playerKey` option takes an entity. `computeReviveDetail` reads active time and later downs
+   natively. Ties in the section break on key / skill id.
+3. Restate the EI-shaped revive tests through `withPlayerStatsNative`; oracle
+   `src/test/__tests__/unit11aRevives.oracle.test.ts` (summary, section, sentinels, profession trap).
+4. Corpus check `scripts/corpus-oracle/checks/unit11a.ts`; full-corpus run of every check;
+   cutover report; viewer rebuild (bridge-metrics changed).
