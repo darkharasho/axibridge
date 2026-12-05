@@ -192,42 +192,64 @@ const isEntityCombatInactive = (details: any, entityId: number): boolean => {
         return false;
     };
     const key = String(entityId);
-    const damage = blocks.damage?.by_entity?.[key];
+    // As EI's `isCombatInactiveEntry`: inactive only when the entity HAS rows
+    // and every one is zero. An entity with no rows at all is "not measured",
+    // which EI also counted as active.
+    const rows = [
+        blocks.damage?.by_entity?.[key], blocks.defenses?.by_entity?.[key], blocks.support?.by_entity?.[key],
+        blocks.cc?.by_entity?.[key], blocks.healing?.by_entity?.[key], blocks.boons?.by_entity?.[key],
+    ];
+    if (!rows.some((row) => row != null)) return false;
+    const damage = rows[0];
     if (damage && (Number(damage.total) || Number(damage.taken))) return false;
-    for (const block of ['defenses', 'support', 'cc']) {
-        if (anyNonZero(blocks[block]?.by_entity?.[key])) return false;
+    for (const row of rows.slice(1, 4)) {
+        if (anyNonZero(row)) return false;
     }
-    const healing = blocks.healing?.by_entity?.[key];
+    const healing = rows[4];
     if (healing && (Number(healing.outgoing_total) || Number(healing.barrier_out))) return false;
-    for (const row of Object.values<any>(blocks.boons?.by_entity?.[key] ?? {})) {
+    for (const row of Object.values<any>(rows[5] ?? {})) {
         if (anyNonZero(row?.generation)) return false;
     }
     return true;
 };
 
 /**
- * Distinct squad members who fought — native counterpart of
- * `partitionSquadPlayers(players).squadPrimaries.length`. Native already folds
- * relogs into one entity; entities are still keyed by account so two rows for
- * one person count once.
+ * The squad members who fought, one entity per person — the native
+ * `partitionSquadPlayers(players).squadPrimaries`. Native already folds relogs
+ * into one entity; entities are still keyed by account so two rows for one
+ * person count once (first in entity order wins).
  */
-export const getFightSquadCount = (details: any): number => {
-    const keys = new Set<string>();
+export const getFightSquadMembers = (details: any): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
     for (const entity of squadEntities(details?.native ?? {})) {
         if (isEntityCombatInactive(details, entity.id)) continue;
-        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
+        const key = getEntityAccountKey(entity) ?? `id:${entity.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(entity);
     }
-    return keys.size;
+    return out;
 };
 
+/** Distinct squad members who fought (see {@link getFightSquadMembers}). */
+export const getFightSquadCount = (details: any): number => getFightSquadMembers(details).length;
+
 /** Distinct non-squad players on the squad's team (EI's `pugPrimaries`). */
-export const getFightFriendlyCount = (details: any): number => {
-    const keys = new Set<string>();
+export const getFightFriendlyMembers = (details: any): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
     for (const entity of friendlyPlayerEntities(details?.native ?? {})) {
-        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
+        const key = getEntityAccountKey(entity) ?? `id:${entity.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(entity);
     }
-    return keys.size;
+    return out;
 };
+
+/** Distinct non-squad players on the squad's team (EI's `pugPrimaries.length`). */
+export const getFightFriendlyCount = (details: any): number => getFightFriendlyMembers(details).length;
 
 /** EI's `targets.filter(!isFake).length`: the curated enemy roster. */
 export const getFightEnemyCount = (details: any): number => curatedTargetEntities(details).length;

@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('axios');
 import axios from 'axios';
 import { DiscordNotifier, getSubstitutedLength, trimFieldValueToLength } from '../discord';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
+
+/** The rich embed reads the native report since unit 10: EI fixtures are restated as native rows. */
+const nat = (d: any) => withPlayerStatsNative(structuredClone(d));
 
 const DISCORD_LIMIT = 6000;
 const TOKEN = '{{spec:spellbreaker}}';
@@ -142,7 +146,7 @@ describe('embed character budget', () => {
         const notifier = new DiscordNotifier();
         notifier.setEmbedStatSettings(allStatsOn as never);
         notifier.setDestinations([destination]);
-        await notifier.sendLog(logData, hostileDetails);
+        await notifier.sendLog(logData, nat(hostileDetails));
         return (vi.mocked(axios.post).mock.calls[0][1] as any).embeds as any[];
     };
 
@@ -177,7 +181,7 @@ describe('embed character budget', () => {
         const notifier = new DiscordNotifier();
         notifier.setEmbedStatSettings(allStatsOn as never);
         notifier.setDestinations([{ id: 'b3', kind: 'bridge', relayUrl: 'https://bot.example.com', token: 'axb1.x.y' }]);
-        await notifier.sendLog(logData, zeroedDetails);
+        await notifier.sendLog(logData, nat(zeroedDetails));
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds as any[];
 
         const fields = embeds.flatMap(embed => embed.fields || []);

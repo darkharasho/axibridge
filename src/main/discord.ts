@@ -1,41 +1,37 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import {
-    getPlayerDamage,
-    getPlayerDps,
-    getPlayerDownsTaken,
-    getPlayerBreakbarDamage,
-    getPlayerCleansesArcdps,
-    getPlayerDamageTaken,
-    getPlayerDeaths,
-    createDistanceToTagResolver,
-    getPlayerDodges,
-    getPlayerMissed,
-    getPlayerBlocked,
-    getPlayerEvaded,
-    getPlayerInvulned,
-    getPlayerStrips,
-    getTargetStatTotal,
-} from '../shared/dashboardMetrics';
-import {
-    applySquadStabilityGeneration as applyStabilityGeneration,
-    computeDownContribution as getPlayerDownContribution,
-    computeSquadHealing as getPlayerSquadHealing,
-    computeSquadBarrier as getPlayerSquadBarrier,
-    computeOutgoingCrowdControl as getPlayerOutgoingCrowdControl,
-    computeIncomingDisruptions as getIncomingDisruptions,
-} from '../shared/combatMetrics';
+    computeEntityIncomingDisruptions,
+    computeEntityDownContribution,
+    computeEntitySquadHealing,
+    computeEntitySquadBarrier,
+    computeEntityOutgoingCrowdControl,
+    computeSquadStabilityGenerationNative,
+} from '@axiapps/bridge-metrics/combatMetrics';
 import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
+import { hasNativeSquad, getFightSquadMembers, getFightFriendlyMembers } from '@axiapps/bridge-metrics/computePlayerAggregation';
+import { curatedTargetEntities } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEncounterDurationMs, getEncounterStartMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
+import { buildNativeDistanceLookup } from '@axiapps/bridge-metrics/nativePositioning';
+import {
+    getEntityDefenseTotals,
+    getEntitySupportTotals,
+    getEntityTargetStats,
+    getEntityOutgoingDamage,
+    computeEntityCleansesArcdps,
+    computeEntityStrips,
+    getEntityVindicatorDodgeCasts,
+} from '@axiapps/bridge-metrics/nativePlayerTotals';
 import { DEFAULT_DISRUPTION_METHOD, DisruptionMethod } from '../shared/metricsSettings';
 import { getProfessionAbbrev, getProfessionBase, getProfessionEmoji } from '../shared/professionUtils';
 import { getProfessionEmojiToken } from '@axiapps/bridge-metrics/professionUtils';
-import { partitionSquadPlayers } from '../shared/playerIdentity';
 import { resolveEnemyClassLabel } from '../shared/computePlayerAggregation';
 import { shareIdentity } from '../shared/shareIdentity';
-import { Player } from '../shared/dpsReportTypes';
-import { TIMESTAMP_MS_THRESHOLD } from '../shared/constants';
 import { buildFightLabelV2, computeFightAvgPosition } from '../shared/mapUtils';
 import { getWvwTeamColor, teamMapFromLog, WVW_TEAM_COLOR_META, WVW_TEAM_COLOR_ORDER, type WvwTeamMap } from '../shared/wvwTeams';
+import { formatEncounterDuration } from './axilogParser';
+import { TIMESTAMP_MS_THRESHOLD } from '../shared/constants';
 import { buildFightMitigationByAccount } from './embedMitigation';
 
 export const DISCORD_WEBHOOK_AVATAR_URL = 'https://raw.githubusercontent.com/darkharasho/axibridge/main/public/img/AxiBridge-glyph.png';
@@ -312,15 +308,12 @@ export const buildTopListRows = (
     });
 };
 
+/** Fight start for the title: native `started_at_unix`, else the log's upload time. */
 const resolveFightTimestampMs = (jsonDetails: any, logData: any) => {
-    const raw = jsonDetails?.timeStartStd
-        ?? jsonDetails?.timeStart
-        ?? jsonDetails?.uploadTime
-        ?? logData?.uploadTime;
+    const nativeStart = getEncounterStartMs(jsonDetails);
+    if (nativeStart !== null && nativeStart > 0) return nativeStart;
+    const raw = logData?.uploadTime;
     if (raw === undefined || raw === null || raw === '') return 0;
-    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-        return raw > TIMESTAMP_MS_THRESHOLD ? raw : raw * 1000;
-    }
     const numeric = Number(raw);
     if (Number.isFinite(numeric) && numeric > 0) {
         return numeric > TIMESTAMP_MS_THRESHOLD ? numeric : numeric * 1000;
@@ -329,11 +322,24 @@ const resolveFightTimestampMs = (jsonDetails: any, logData: any) => {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
 
+/**
+ * The fight's name as axilog's EI output spelled it (`Detailed WvW - <map>`
+ * for WvW, the encounter name otherwise) — the title, the fallback title and
+ * the embed colour all match on that spelling.
+ */
+const nativeFightName = (jsonDetails: any): string => {
+    const encounter = jsonDetails?.native?.encounter;
+    const map = typeof encounter?.map === 'string' ? encounter.map.trim() : '';
+    if (encounter?.kind === 'wvw' && map) return `Detailed WvW - ${map}`;
+    return getEncounterLabel(jsonDetails) ?? '';
+};
+
 const formatFightTitleForDiscord = (jsonDetails: any, logData: any) => {
     const timestampMs = resolveFightTimestampMs(jsonDetails, logData);
+    const fightName = nativeFightName(jsonDetails);
     const fightLabel = buildFightLabelV2({
-        zone: jsonDetails?.fightName || logData?.encounterName || '',
-        durationMs: jsonDetails?.durationMS,
+        zone: fightName || logData?.encounterName || '',
+        durationMs: getEncounterDurationMs(jsonDetails) ?? undefined,
         avgPosition: computeFightAvgPosition(jsonDetails),
     });
     const dateLabel = timestampMs > 0
@@ -343,117 +349,89 @@ const formatFightTitleForDiscord = (jsonDetails: any, logData: any) => {
         : '';
     if (dateLabel && fightLabel) return `${dateLabel} - ${fightLabel}`;
     if (fightLabel) return fightLabel;
-    return jsonDetails?.fightName || 'Log Uploaded';
+    return fightName || 'Log Uploaded';
 };
 
-const normalizeTeamId = (raw: any): number | null => {
-    const value = raw?.teamID ?? raw?.teamId ?? raw?.team;
-    const numeric = Number(value);
-    return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+/** An entity's WvW team id: its team colour resolved through `encounter.teams`; null when unknown. */
+const nativeTeamIdOf = (details: any, entity: any): number | null => {
+    const color = typeof entity?.team === 'string' ? entity.team : '';
+    if (!color || color === 'unknown') return null;
+    const teams: any[] = Array.isArray(details?.native?.encounter?.teams) ? details.native.encounter.teams : [];
+    const id = Number(teams.find((t) => t?.color === color)?.team_id);
+    return Number.isFinite(id) && id > 0 ? id : null;
 };
 
-const resolveTargetProfession = (target: any): string => {
-    const direct = String(target?.profession || '').trim();
-    if (direct) return direct;
-    const name = String(target?.name || '').trim();
-    if (!name) return '';
-    const match = name.match(/^(.+?)\s+pl-\d+$/i);
-    if (match?.[1]) return match[1].trim();
-    return '';
-};
-
-export const computeEnemyTeamBreakdown = (players: any[], targets: any[], durationSec: number, teamMap: WvwTeamMap | null) => {
+/**
+ * Enemy summary split by WvW team, from native (unit 10): curated enemies by
+ * their team, their own damage (`damage.total`, EI's target `dpsAll`), their
+ * class (`elite_spec`), and the squad's downs/kills on them from curated
+ * `per_target.detail`. Non-squad allies on a non-ally team (EI's
+ * `notInSquad` rows) still count, as before. Returns [] when any enemy has no
+ * team, so the caller falls back to the combined summary.
+ */
+export const computeEnemyTeamBreakdown = (details: any, durationSec: number, teamMap: WvwTeamMap | null) => {
+    const native = details?.native ?? {};
     const allyTeamIds = new Set<number>();
-    players.forEach((player: any) => {
-        if (player?.notInSquad) return;
-        const teamId = normalizeTeamId(player);
+    getFightSquadMembers(details).forEach((entity: any) => {
+        const teamId = nativeTeamIdOf(details, entity);
         if (teamId !== null) allyTeamIds.add(teamId);
     });
 
-    const targetIndexTeamId = new Map<number, number>();
+    const teamOfEnemy = new Map<string, number>();
     const enemyTeamCountMap = new Map<number, number>();
     const enemyTeamDmgMap = new Map<number, number>();
     const enemyTeamDmgFallbackMap = new Map<number, number>();
     const enemyTeamClassMap = new Map<number, Record<string, number>>();
-    const seenEnemyIdsByTeam = new Map<number, Set<string>>();
-    // An enemy with no team (arcdps 20261018 stamps team 0 on every non-squad
-    // player) would silently vanish from a per-team split -- 13 enemies posted
-    // as "Green team: 1". If any enemy is untagged the split is incomplete, so
-    // return none and let the caller show the combined Enemy Summary instead.
     let hasUntaggedEnemy = false;
-    targets.forEach((target: any, index: number) => {
-        if (target?.isFake) return;
-        if (target?.enemyPlayer === false) return;
-        const teamId = normalizeTeamId(target);
+    const damageOf = (entity: any) => Number(native?.blocks?.damage?.by_entity?.[String(entity?.id)]?.total ?? 0);
+    curatedTargetEntities(details).forEach((enemy: any) => {
+        const teamId = nativeTeamIdOf(details, enemy);
         if (teamId === null) {
             hasUntaggedEnemy = true;
             return;
         }
         if (allyTeamIds.has(teamId)) return;
-        targetIndexTeamId.set(index, teamId);
-        if (!seenEnemyIdsByTeam.has(teamId)) {
-            seenEnemyIdsByTeam.set(teamId, new Set());
-        }
-        const seen = seenEnemyIdsByTeam.get(teamId)!;
-        const rawName = String(target?.name || `target-${index}`);
-        const rawId = target?.instanceID ?? target?.instid ?? target?.id ?? rawName;
-        const uniqueKey = String(rawId ?? rawName);
-        if (!seen.has(uniqueKey)) {
-            seen.add(uniqueKey);
-            enemyTeamCountMap.set(teamId, (enemyTeamCountMap.get(teamId) || 0) + 1);
-        }
-        const targetDamage = Number(target?.dpsAll?.[0]?.damage || 0);
-        if (targetDamage > 0) {
-            enemyTeamDmgMap.set(teamId, (enemyTeamDmgMap.get(teamId) || 0) + targetDamage);
-        }
-
-        const profession = resolveTargetProfession(target);
-        if (profession) {
+        teamOfEnemy.set(String(enemy.id), teamId);
+        enemyTeamCountMap.set(teamId, (enemyTeamCountMap.get(teamId) || 0) + 1);
+        const targetDamage = damageOf(enemy);
+        if (targetDamage > 0) enemyTeamDmgMap.set(teamId, (enemyTeamDmgMap.get(teamId) || 0) + targetDamage);
+        const profession = getEntityProfession(enemy);
+        if (profession !== 'Unknown') {
             if (!enemyTeamClassMap.has(teamId)) enemyTeamClassMap.set(teamId, {});
             const classCounts = enemyTeamClassMap.get(teamId)!;
             classCounts[profession] = (classCounts[profession] || 0) + 1;
         }
     });
 
-    players.forEach((player: any) => {
-        if (!player?.notInSquad) return;
-        const teamId = normalizeTeamId(player);
+    getFightFriendlyMembers(details).forEach((ally: any) => {
+        const teamId = nativeTeamIdOf(details, ally);
         if (teamId === null || allyTeamIds.has(teamId)) return;
         enemyTeamCountMap.set(teamId, (enemyTeamCountMap.get(teamId) || 0) + 1);
-        const playerDamage = getPlayerDamage(player);
-        if (playerDamage > 0) {
-            enemyTeamDmgFallbackMap.set(teamId, (enemyTeamDmgFallbackMap.get(teamId) || 0) + playerDamage);
-        }
-        const profession = String(player?.profession || '').trim();
-        if (profession) {
+        const playerDamage = damageOf(ally);
+        if (playerDamage > 0) enemyTeamDmgFallbackMap.set(teamId, (enemyTeamDmgFallbackMap.get(teamId) || 0) + playerDamage);
+        const profession = getEntityProfession(ally);
+        if (profession !== 'Unknown') {
             if (!enemyTeamClassMap.has(teamId)) enemyTeamClassMap.set(teamId, {});
             const classCounts = enemyTeamClassMap.get(teamId)!;
-            if (classCounts[profession] === undefined) {
-                classCounts[profession] = 1;
-            }
+            if (classCounts[profession] === undefined) classCounts[profession] = 1;
         }
     });
     enemyTeamDmgFallbackMap.forEach((fallbackDamage, teamId) => {
         const targetDamage = enemyTeamDmgMap.get(teamId) || 0;
-        if (targetDamage <= 0 && fallbackDamage > 0) {
-            enemyTeamDmgMap.set(teamId, fallbackDamage);
-        }
+        if (targetDamage <= 0 && fallbackDamage > 0) enemyTeamDmgMap.set(teamId, fallbackDamage);
     });
 
     if (hasUntaggedEnemy) return [];
 
     const enemyTeamDownsMap = new Map<number, number>();
     const enemyTeamKillsMap = new Map<number, number>();
-    players.forEach((player: any) => {
-        if (player?.notInSquad) return;
-        if (!Array.isArray(player?.statsTargets)) return;
-        player.statsTargets.forEach((targetStats: any, index: number) => {
-            if (!Array.isArray(targetStats) || targetStats.length === 0) return;
-            const teamId = targetIndexTeamId.get(index);
-            if (teamId === undefined) return;
-            const phase = targetStats[0] || {};
-            enemyTeamDownsMap.set(teamId, (enemyTeamDownsMap.get(teamId) || 0) + (phase.downed || 0));
-            enemyTeamKillsMap.set(teamId, (enemyTeamKillsMap.get(teamId) || 0) + (phase.killed || 0));
+    getFightSquadMembers(details).forEach((member: any) => {
+        const perTarget = native?.blocks?.damage?.by_entity?.[String(member.id)]?.per_target ?? {};
+        Object.entries<any>(perTarget).forEach(([targetId, row]) => {
+            const teamId = teamOfEnemy.get(targetId);
+            if (teamId === undefined || !row?.detail) return;
+            enemyTeamDownsMap.set(teamId, (enemyTeamDownsMap.get(teamId) || 0) + Number(row.detail.downed || 0));
+            enemyTeamKillsMap.set(teamId, (enemyTeamKillsMap.get(teamId) || 0) + Number(row.detail.killed || 0));
         });
     });
 
@@ -480,6 +458,44 @@ export const computeEnemyTeamBreakdown = (players: any[], targets: any[], durati
             };
         })
         .sort((a, b) => WVW_TEAM_COLOR_ORDER.indexOf(a.color) - WVW_TEAM_COLOR_ORDER.indexOf(b.color));
+};
+
+/**
+ * One roster row for the embed (unit 10): a native squad or ally entity with
+ * every stat the embed reads, under the names the embed's EI code used.
+ * `dps` is rounded per player, as EI's integer `dpsAll[0].dps` was, so the
+ * summed DPS lines stay what they were.
+ */
+type EmbedMember = {
+    entity: any; isSquad: boolean; name: string; account: string; profession: string;
+    dps: number; dmg: number; defense: Record<string, number> | null; dodges: number;
+    downContrib: number; healing: number; barrier: number; cleanses: number;
+    kills: number; downed: number; breakbar: number; resurrects: number;
+};
+
+const buildEmbedMember = (details: any, entity: any, isSquad: boolean): EmbedMember => {
+    const outgoing = getEntityOutgoingDamage(details, entity.id);
+    const defense = getEntityDefenseTotals(details, entity.id);
+    const targets = getEntityTargetStats(details, entity.id);
+    return {
+        entity,
+        isSquad,
+        name: String(entity?.character || entity?.account || 'Unknown'),
+        account: String(entity?.account || ''),
+        profession: getEntityProfession(entity),
+        dps: Math.round(outgoing?.dps ?? 0),
+        dmg: outgoing?.damage ?? 0,
+        defense,
+        dodges: defense ? defense.dodgeCount + getEntityVindicatorDodgeCasts(details, entity.id) : 0,
+        downContrib: computeEntityDownContribution(details, entity.id),
+        healing: computeEntitySquadHealing(details, entity.id),
+        barrier: computeEntitySquadBarrier(details, entity.id),
+        cleanses: computeEntityCleansesArcdps(details, entity.id),
+        kills: targets?.totals.killed ?? 0,
+        downed: targets?.totals.downed ?? 0,
+        breakbar: outgoing?.breakbarDamage ?? 0,
+        resurrects: getEntitySupportTotals(details, entity.id)?.resurrects ?? 0,
+    };
 };
 
 export class DiscordNotifier {
@@ -672,14 +688,20 @@ export class DiscordNotifier {
                 console.log("Sent Discord notification with image.");
             } else {
                 // EMBED MODE: Complex Rich Embed based on GitHub reference
-                if (jsonDetails && (jsonDetails.evtc || jsonDetails.players)) {
+                // Unit 10: the rich embed reads the native report only. The roster
+                // is the native squad (deduped, active members) plus the non-squad
+                // allies; every stat comes from the unit 6-8 native readers.
+                if (jsonDetails && hasNativeSquad(jsonDetails)) {
                     console.log('[Discord] Building Complex Rich Embed...');
-                    const players: Player[] = jsonDetails.players || [];
                     const settings = this.embedStatSettings;
                     const splitEnemiesByTeam = Boolean(logData.splitEnemiesByTeam);
+                    const squadMembers = getFightSquadMembers(jsonDetails).map((e: any) => buildEmbedMember(jsonDetails, e, true));
+                    const allyMembers = getFightFriendlyMembers(jsonDetails).map((e: any) => buildEmbedMember(jsonDetails, e, false));
+                    const players: EmbedMember[] = [...squadMembers, ...allyMembers];
 
-                    // Pre-calculate stability
-                    applyStabilityGeneration(players, { durationMS: jsonDetails.durationMS, buffMap: jsonDetails.buffMap });
+                    // Stability generated, per entity (unit 6's native twin).
+                    const stabilityByEntity = computeSquadStabilityGenerationNative(jsonDetails);
+                    const stabilityOf = (p: EmbedMember) => stabilityByEntity.get(p.entity.id) ?? 0;
 
                     let embedFields: any[] = [];
 
@@ -713,39 +735,40 @@ export class DiscordNotifier {
                     let totalStripsMissed = 0;
                     let totalStripsBlocked = 0;
 
-                    const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
+                    const squadPrimaries = squadMembers;
+                    const pugPrimaries = allyMembers;
 
                     const squadClassCounts: { [key: string]: number } = {};
                     const enemyClassCounts: { [key: string]: number } = {};
 
-                    players.forEach((p: any) => {
-                        const isSquad = !p.notInSquad;
+                    players.forEach((p) => {
+                        const isSquad = p.isSquad;
 
-                        const dps = getPlayerDps(p);
-                        const dmg = getPlayerDamage(p);
+                        const dps = p.dps;
+                        const dmg = p.dmg;
                         totalDps += dps;
                         totalDmg += dmg;
                         if (isSquad) {
                             squadDps += dps;
                             squadDmg += dmg;
                         }
-                        if (p.defenses && p.defenses.length > 0) {
-                            totalDowns += getPlayerDownsTaken(p);
-                            totalDeaths += getPlayerDeaths(p);
-                            totalDmgTaken += getPlayerDamageTaken(p);
+                        if (p.defense) {
+                            totalDowns += p.defense.downCount;
+                            totalDeaths += p.defense.deadCount;
+                            totalDmgTaken += p.defense.damageTaken;
 
                             if (isSquad) {
-                                squadDowns += getPlayerDownsTaken(p);
-                                squadDeaths += getPlayerDeaths(p);
+                                squadDowns += p.defense.downCount;
+                                squadDeaths += p.defense.deadCount;
                             }
 
-                            totalMiss += getPlayerMissed(p);
-                            totalBlock += getPlayerBlocked(p);
-                            totalEvade += getPlayerEvaded(p);
-                            totalDodge += getPlayerDodges(p);
+                            totalMiss += p.defense.missedCount;
+                            totalBlock += p.defense.blockedCount;
+                            totalEvade += p.defense.evadedCount;
+                            totalDodge += p.dodges;
                             // Uses per-skill weighting for CC/Strips instead of raw summary fields
                         }
-                        const pStats = getIncomingDisruptions(p, this.disruptionMethod);
+                        const pStats = computeEntityIncomingDisruptions(jsonDetails, p.entity.id, this.disruptionMethod);
                         totalCCTaken += pStats.cc.total;
                         totalCCMissed += pStats.cc.missed;
                         totalCCBlocked += pStats.cc.blocked;
@@ -755,81 +778,62 @@ export class DiscordNotifier {
                         totalStripsBlocked += pStats.strips.blocked;
                     });
 
-                    squadPrimaries.forEach((p: any) => {
+                    squadPrimaries.forEach((p) => {
                         const prof = p.profession || 'Unknown';
                         squadClassCounts[prof] = (squadClassCounts[prof] || 0) + 1;
                     });
 
-                    // Calculate Enemy (Target) Stats - how many times WE downed/killed them
-                    // We aggregate from player statsTargets, which records what each player did to targets
-                    const targets = jsonDetails.targets || [];
+                    // Enemy (target) stats: the curated enemies, and how many times
+                    // WE downed/killed them (squad `per_target.detail`, EI's
+                    // `statsTargets` phase 0).
+                    const enemies = curatedTargetEntities(jsonDetails);
                     let enemyDowns = 0;
                     let enemyDeaths = 0;
-                    let enemyCount = 0;
-                    const durationSec = jsonDetails.durationMS ? jsonDetails.durationMS / 1000 : 1;
-                    const enemyTeams = computeEnemyTeamBreakdown(players as any[], targets, durationSec || 1, teamMapFromLog(jsonDetails));
+                    let enemyCount = enemies.length;
+                    const durationMs = getEncounterDurationMs(jsonDetails) ?? 0;
+                    const durationSec = durationMs ? durationMs / 1000 : 1;
+                    const enemyTeams = computeEnemyTeamBreakdown(jsonDetails, durationSec || 1, teamMapFromLog(jsonDetails));
 
-                    // Count non-fake targets
-                    targets.forEach((t: any) => {
-                        if (!t.isFake) enemyCount++;
-                    });
                     if (enemyCount === 0) {
                         enemyCount = pugPrimaries.length;
                     }
 
                     const fromPlayers: Record<string, number> = {};
                     const enemyPlayers = pugPrimaries;
-                    enemyPlayers.forEach((p: any) => {
-                        const prof = String(p?.profession || '').trim();
+                    enemyPlayers.forEach((p) => {
+                        const prof = p.profession === 'Unknown' ? '' : p.profession;
                         if (!prof) return;
                         fromPlayers[prof] = (fromPlayers[prof] || 0) + 1;
                     });
 
+                    // Group by PROFESSION (the enemy's elite spec), never by name.
                     const fromTargets: Record<string, number> = {};
-                    if (targets && Array.isArray(targets)) {
-                        const seenEnemyIdsInFight = new Set<string>();
-                        targets.forEach((t: any) => {
-                            if (t?.isFake) return;
-                            if (t?.enemyPlayer === false) return;
-                            const rawName = t?.name || 'Unknown';
-                            const rawId = t?.instanceID ?? t?.instid ?? t?.id ?? rawName;
-                            const idKey = rawId !== undefined && rawId !== null ? String(rawId) : rawName;
-                            if (seenEnemyIdsInFight.has(idKey)) return;
-                            seenEnemyIdsInFight.add(idKey);
-
-                            // Group by PROFESSION, never by `name` -- a WvW
-                            // target's name is the player's rank title
-                            // ("Gold Invader"), not a class.
-                            const label = resolveEnemyClassLabel(t);
-                            fromTargets[label] = (fromTargets[label] || 0) + 1;
-                        });
-                    }
+                    enemies.forEach((enemy: any) => {
+                        const profession = getEntityProfession(enemy);
+                        const label = resolveEnemyClassLabel({ profession: profession === 'Unknown' ? undefined : profession });
+                        fromTargets[label] = (fromTargets[label] || 0) + 1;
+                    });
                     const playerTotal = Object.values(fromPlayers).reduce((sum, count) => sum + count, 0);
                     const targetTotal = Object.values(fromTargets).reduce((sum, count) => sum + count, 0);
                     const minExpectedFromPlayers = Math.max(3, Math.floor(enemyCount * 0.6));
                     const usePlayerCounts = playerTotal > 0 && (enemyCount === 0 || playerTotal >= minExpectedFromPlayers || targetTotal === 0);
                     Object.assign(enemyClassCounts, usePlayerCounts ? fromPlayers : fromTargets);
 
-                    // Aggregate downed/killed from statsTargets
-                    players.forEach((p: any) => {
-                        if (p.notInSquad) return; // Only count squad contributions
-                        if (p.statsTargets && p.statsTargets.length > 0) {
-                            p.statsTargets.forEach((targetStats: any) => {
-                                if (targetStats && targetStats.length > 0) {
-                                    const st = targetStats[0]; // Phase 0
-                                    enemyDowns += st.downed || 0;
-                                    enemyDeaths += st.killed || 0;
-                                }
-                            });
-                        }
+                    squadMembers.forEach((p) => {
+                        enemyDowns += p.downed;
+                        enemyDeaths += p.kills;
                     });
 
                     // Parse Duration
                     const totalIncomingDps = Math.round(totalDmgTaken / durationSec);
 
                     // Build Description
-                    let desc = `**Recorded by:** ${jsonDetails.recordedBy || 'Unknown'}\n`;
-                    desc += `**Duration:** ${jsonDetails.duration || jsonDetails.encounterDuration || 'Unknown'}\n`;
+                    // The recorder is the entity `encounter.recorded_by` names, shown by
+                    // account (EI's `recordedBy`); the duration in EI's spelling.
+                    const recorderId = jsonDetails?.native?.encounter?.recorded_by;
+                    const recorder = (jsonDetails?.native?.entities ?? []).find((e: any) => e?.id === recorderId);
+                    let desc = `**Recorded by:** ${recorder?.account || 'Unknown'}\n`;
+                    desc += `**Duration:** ${durationMs > 0 ? formatEncounterDuration(durationMs) : 'Unknown'}\n`;
 
                     // Line 1: Squad Summary | Team Summary (Enemy)
                     const formatStatLine = (label: string, value: string | number) => {
@@ -1060,10 +1064,12 @@ export class DiscordNotifier {
                             allowZero?: boolean;
                         }
                     ) => {
-                        const top = [...players]
-                            .filter((p: any) => !p.notInSquad)
+                        // Ties break on the display name. EI's tie order was its
+                        // players[] order (arcdps agent order), which native does not
+                        // carry; a name order is deterministic and readable.
+                        const top = [...squadMembers]
                             .filter((p: any) => options?.filterFn ? options.filterFn(p) : true)
-                            .sort(sortFn)
+                            .sort((a, b) => sortFn(a, b) || a.name.localeCompare(b.name))
                             .slice(0, maxTopRows);
                         const classDisplay = settings.classDisplay ?? 'off';
                         const getClassToken = (p: any) => {
@@ -1101,7 +1107,7 @@ export class DiscordNotifier {
                             if (!shouldRenderValue) return;
                             entries.push({
                                 rank: i + 1,
-                                name: p.name || p.character_name || p.account || 'Unknown',
+                                name: p.name,
                                 classToken: getClassToken(p),
                                 value: fmtVal(val),
                             });
@@ -1128,48 +1134,38 @@ export class DiscordNotifier {
                         });
                     };
 
-                    // Resolves against the native replay block as well as `statsAll`:
-                    // an axilog parse populates no distance scalars in `statsAll`, which
-                    // made this list print 0 for the whole squad.
-                    const resolveDistanceToTag = createDistanceToTagResolver(jsonDetails);
-                    const getDistanceToTag = (p: any) => resolveDistanceToTag(p) ?? 0;
+                    // Native `dist_to_com` (else `stack_dist`), by account then character.
+                    const nativeDistance = buildNativeDistanceLookup(jsonDetails);
+                    const getDistanceToTag = (p: EmbedMember) => {
+                        const d = nativeDistance({ account: p.account, name: p.name });
+                        return d === null ? 0 : Math.round(d);
+                    };
                     // Derived once per fight (not per player) and skipped entirely when
-                    // the stat is disabled -- `deriveReviveLogSummary` walks the whole
-                    // roster's rotation/replay data, the same cost `mitigationByAccount`
-                    // below avoids paying when its own stat is off. `hasData` false means
-                    // this fight lacks the rotation/replay data the derivation needs --
-                    // the Revives column is omitted entirely then, never rendered as a
-                    // fabricated 0.
+                    // the stat is disabled. `hasData` false means this fight lacks the
+                    // data the derivation needs -- the Revives column is omitted then,
+                    // never rendered as a fabricated 0. (The derivation itself still
+                    // walks EI rows; it has no owning unit yet.)
                     const reviveSummary = settings.showResurrects
                         ? deriveReviveLogSummary(jsonDetails)
                         : EMPTY_REVIVE_SUMMARY;
-                    // `reviveSummary.players` is keyed by identity, so a relog/build-swap
-                    // duplicate `players[]` entry would otherwise re-render the SAME
-                    // merged total under a second row. Credit only the first roster entry
-                    // seen for each key, matching this file's other duplicate-safe totals.
-                    const revivesCanonicalEntryByKey = new Map<string, any>();
-                    players.forEach((entry: any) => {
-                        if (entry?.notInSquad) return;
-                        const key = reviveePlayerKey(entry);
-                        if (!revivesCanonicalEntryByKey.has(key)) revivesCanonicalEntryByKey.set(key, entry);
-                    });
-                    const getRevivesCompleted = (p: any) => {
-                        const key = reviveePlayerKey(p);
-                        if (revivesCanonicalEntryByKey.get(key) !== p) return 0;
-                        const counts = reviveSummary.players.get(key);
+                    // Keyed `account|profession`, as `reviveePlayerKey` keys an EI row:
+                    // the entity's character is EI's `name`, its elite spec EI's
+                    // `profession`.
+                    const getRevivesCompleted = (p: EmbedMember) => {
+                        const counts = reviveSummary.players.get(reviveePlayerKey({ account: p.account, name: p.name, profession: p.profession }));
                         return counts ? counts.handRevives + counts.utilityRevives : 0;
                     };
-                    const getBreakbarDamage = (p: any) => getPlayerBreakbarDamage(p);
-                    const getDamageTaken = (p: any) => getPlayerDamageTaken(p);
-                    const getDeaths = (p: any) => getPlayerDeaths(p);
-                    const getDodges = (p: any) => getPlayerDodges(p);
+                    const getBreakbarDamage = (p: EmbedMember) => p.breakbar;
+                    const getDamageTaken = (p: EmbedMember) => p.defense?.damageTaken ?? 0;
+                    const getDeaths = (p: EmbedMember) => p.defense?.deadCount ?? 0;
+                    const getDodges = (p: EmbedMember) => p.dodges;
 
                     // Runs the shared metrics pipeline on this one fight (~25ms);
                     // skipped entirely when the stat is disabled.
                     const mitigationByAccount = settings.showDamageMitigation
                         ? buildFightMitigationByAccount(jsonDetails)
                         : new Map<string, number>();
-                    const getMitigation = (p: any) => mitigationByAccount.get(p.account && p.account !== 'Unknown' ? p.account : p.name) || 0;
+                    const getMitigation = (p: EmbedMember) => mitigationByAccount.get(p.account && p.account !== 'Unknown' ? p.account : p.name) || 0;
 
                     const topListItems: Array<{
                         enabled: boolean;
@@ -1181,57 +1177,57 @@ export class DiscordNotifier {
                             {
                                 enabled: settings.showDamage,
                                 title: "Damage",
-                                sortFn: (a: any, b: any) => getPlayerDamage(b) - getPlayerDamage(a),
-                                valFn: (p: any) => getPlayerDamage(p),
+                                sortFn: (a: any, b: any) => b.dmg - a.dmg,
+                                valFn: (p: any) => p.dmg,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showDownContribution,
                                 title: "Down Contribution",
-                                sortFn: (a: any, b: any) => getPlayerDownContribution(b) - getPlayerDownContribution(a),
-                                valFn: (p: any) => getPlayerDownContribution(p),
+                                sortFn: (a: any, b: any) => b.downContrib - a.downContrib,
+                                valFn: (p: any) => p.downContrib,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showHealing,
                                 title: "Healing",
-                                sortFn: (a: any, b: any) => getPlayerSquadHealing(b) - getPlayerSquadHealing(a),
-                                valFn: (p: any) => getPlayerSquadHealing(p),
+                                sortFn: (a: any, b: any) => b.healing - a.healing,
+                                valFn: (p: any) => p.healing,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showBarrier,
                                 title: "Barrier",
-                                sortFn: (a: any, b: any) => getPlayerSquadBarrier(b) - getPlayerSquadBarrier(a),
-                                valFn: (p: any) => getPlayerSquadBarrier(p),
+                                sortFn: (a: any, b: any) => b.barrier - a.barrier,
+                                valFn: (p: any) => p.barrier,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showCleanses,
                                 title: "Cleanses",
-                                sortFn: (a: any, b: any) => getPlayerCleansesArcdps(b) - getPlayerCleansesArcdps(a),
-                                valFn: (p: any) => getPlayerCleansesArcdps(p),
+                                sortFn: (a: any, b: any) => b.cleanses - a.cleanses,
+                                valFn: (p: any) => p.cleanses,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showBoonStrips,
                                 title: "Boon Strips",
-                                sortFn: (a: any, b: any) => getPlayerStrips(b, this.disruptionMethod) - getPlayerStrips(a, this.disruptionMethod),
-                                valFn: (p: any) => getPlayerStrips(p, this.disruptionMethod),
+                                sortFn: (a: any, b: any) => computeEntityStrips(jsonDetails, b.entity.id, this.disruptionMethod) - computeEntityStrips(jsonDetails, a.entity.id, this.disruptionMethod),
+                                valFn: (p: any) => computeEntityStrips(jsonDetails, p.entity.id, this.disruptionMethod),
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showCC,
                                 title: "CC",
-                                sortFn: (a: any, b: any) => getPlayerOutgoingCrowdControl(b, this.disruptionMethod) - getPlayerOutgoingCrowdControl(a, this.disruptionMethod),
-                                valFn: (p: any) => getPlayerOutgoingCrowdControl(p, this.disruptionMethod),
+                                sortFn: (a: any, b: any) => computeEntityOutgoingCrowdControl(jsonDetails, b.entity.id, this.disruptionMethod) - computeEntityOutgoingCrowdControl(jsonDetails, a.entity.id, this.disruptionMethod),
+                                valFn: (p: any) => computeEntityOutgoingCrowdControl(jsonDetails, p.entity.id, this.disruptionMethod),
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showStability,
                                 title: "Stability",
-                                sortFn: (a: any, b: any) => (b.stabGeneration || 0) - (a.stabGeneration || 0),
-                                valFn: (p: any) => p.stabGeneration || 0,
+                                sortFn: (a: any, b: any) => stabilityOf(b) - stabilityOf(a),
+                                valFn: (p: any) => stabilityOf(p),
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
@@ -1251,15 +1247,15 @@ export class DiscordNotifier {
                             {
                                 enabled: settings.showKills,
                                 title: "Kills",
-                                sortFn: (a: any, b: any) => getTargetStatTotal(b, 'killed') - getTargetStatTotal(a, 'killed'),
-                                valFn: (p: any) => getTargetStatTotal(p, 'killed'),
+                                sortFn: (a: any, b: any) => b.kills - a.kills,
+                                valFn: (p: any) => p.kills,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showDowns,
                                 title: "Downs",
-                                sortFn: (a: any, b: any) => getTargetStatTotal(b, 'downed') - getTargetStatTotal(a, 'downed'),
-                                valFn: (p: any) => getTargetStatTotal(p, 'downed'),
+                                sortFn: (a: any, b: any) => b.downed - a.downed,
+                                valFn: (p: any) => p.downed,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
@@ -1300,22 +1296,22 @@ export class DiscordNotifier {
                             {
                                 enabled: settings.showBlocks,
                                 title: "Blocks",
-                                sortFn: (a: any, b: any) => getPlayerBlocked(b) - getPlayerBlocked(a),
-                                valFn: (p: any) => getPlayerBlocked(p),
+                                sortFn: (a: any, b: any) => (b.defense?.blockedCount ?? 0) - (a.defense?.blockedCount ?? 0),
+                                valFn: (p: any) => p.defense?.blockedCount ?? 0,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showEvades,
                                 title: "Evades",
-                                sortFn: (a: any, b: any) => getPlayerEvaded(b) - getPlayerEvaded(a),
-                                valFn: (p: any) => getPlayerEvaded(p),
+                                sortFn: (a: any, b: any) => (b.defense?.evadedCount ?? 0) - (a.defense?.evadedCount ?? 0),
+                                valFn: (p: any) => p.defense?.evadedCount ?? 0,
                         fmtVal: (v: any) => fmtInt(v)
                             },
                             {
                                 enabled: settings.showInvulns,
                                 title: "Invulns",
-                                sortFn: (a: any, b: any) => getPlayerInvulned(b) - getPlayerInvulned(a),
-                                valFn: (p: any) => getPlayerInvulned(p),
+                                sortFn: (a: any, b: any) => (b.defense?.invulnedCount ?? 0) - (a.defense?.invulnedCount ?? 0),
+                                valFn: (p: any) => p.defense?.invulnedCount ?? 0,
                         fmtVal: (v: any) => fmtInt(v)
                             }
                         ];
@@ -1336,6 +1332,10 @@ export class DiscordNotifier {
                                 item.fmtVal,
                                 item.title === 'Distance to Tag'
                                     ? {
+                                        // Unchanged from the EI embed: no roster row has ever
+                                        // carried `isCommander` (EI's flag is `hasCommanderTag`),
+                                        // so this has never excluded the commander. Kept as-is
+                                        // to keep the embed identical; see the unit 10 report.
                                         filterFn: (p: any) => !p?.isCommander,
                                         allowZero: true
                                     }
@@ -1354,6 +1354,10 @@ export class DiscordNotifier {
 
                     // Determine embed color based on borderland
                     // WvW map names: "Detailed WvW - Red Desert Borderlands", "Detailed WvW - Blue Alpine Borderlands", etc.
+                    // EI's `success`: a PvE encounter states it; axilog's EI output
+                    // marked every WvW fight successful.
+                    const encounterSuccess = jsonDetails?.native?.encounter?.success;
+                    const fightSucceeded = typeof encounterSuccess === 'boolean' ? encounterSuccess : jsonDetails?.native?.encounter?.kind === 'wvw';
                     const getEmbedColor = (fightName: string): number => {
                         const name = (fightName || '').toLowerCase();
 
@@ -1369,7 +1373,7 @@ export class DiscordNotifier {
                         }
 
                         // Default: success = green, failure = red
-                        return jsonDetails.success ? 0x2ECC71 : 0xE74C3C;
+                        return fightSucceeded ? 0x2ECC71 : 0xE74C3C;
                     };
 
                     const baseEmbed = {
@@ -1380,7 +1384,7 @@ export class DiscordNotifier {
                         title: formatFightTitleForDiscord(jsonDetails, logData),
                         url: reportLinkFor(logData)?.url,
                         description: desc,
-                        color: getEmbedColor(jsonDetails.fightName),
+                        color: getEmbedColor(nativeFightName(jsonDetails)),
                         timestamp: new Date().toISOString(),
                         footer: {
                             text: `AxiBridge • ${new Date().toLocaleTimeString()}`

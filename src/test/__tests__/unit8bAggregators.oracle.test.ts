@@ -146,9 +146,13 @@ describe('unit 8b sentinels — fight-level results', () => {
         expect(getFightSquadCount(eiOnly)).toBe(0);
     });
 
-    it('a squad entity with no measurable activity does not count toward squad size', () => {
+    it('a squad entity whose rows are all zero does not count toward squad size; one with no rows does (unit 10: as EI)', () => {
         const idle = { id: 9999, instid: 9999, account: 'Idle.0000', character: 'Idle', role: 'squad', elite_spec: 'Firebrand', combat_participant: true };
-        expect(getFightSquadCount({ ...ei, native: { ...native, entities: [...native.entities, idle] } })).toBe(37);
+        const zeroDefenses = Object.fromEntries(Object.keys(native.blocks.defenses.by_entity['17']).map((k) => [k, 0]));
+        const blocks = { ...native.blocks, defenses: { by_entity: { ...native.blocks.defenses.by_entity, 9999: zeroDefenses } } };
+        expect(getFightSquadCount({ ...ei, native: { ...native, entities: [...native.entities, idle], blocks } })).toBe(37);
+        // No rows at all is "not measured": EI's isCombatInactiveEntry counted a row with no combat surface as active.
+        expect(getFightSquadCount({ ...ei, native: { ...native, entities: [...native.entities, idle] } })).toBe(38);
     });
 
     function details() { return { ...ei, native }; }

@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('axios');
 import axios from 'axios';
 import { DiscordNotifier } from '../discord';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
+
+/** The rich embed reads the native report since unit 10: EI fixtures are restated as native rows. */
+const nat = (d: any) => withPlayerStatsNative(structuredClone(d));
 
 // Blocks / Evades / Invulns top-10 lists, each behind its own embed toggle.
 const player = (account: string, blocked: number, evaded: number, invulned: number, notInSquad = false) => ({
@@ -46,7 +50,7 @@ const fieldsFor = async (overrides: Record<string, boolean>) => {
     const notifier = new DiscordNotifier();
     notifier.setEmbedStatSettings({ ...allOff, ...overrides } as never);
     notifier.setDestinations([{ id: 'w1', kind: 'webhook', url: 'https://discord.com/api/webhooks/1/x' } as never]);
-    await notifier.sendLog({ permalink: 'https://dps.report/abcd', id: 'log-1', filePath: '/tmp/f.zevtc', mode: 'embed' } as never, details);
+    await notifier.sendLog({ permalink: 'https://dps.report/abcd', id: 'log-1', filePath: '/tmp/f.zevtc', mode: 'embed' } as never, nat(details));
     const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds as any[];
     return embeds.flatMap(embed => embed.fields || []);
 };

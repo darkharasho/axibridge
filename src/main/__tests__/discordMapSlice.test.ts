@@ -4,6 +4,10 @@ vi.mock('axios');
 import axios from 'axios';
 import FormData from 'form-data';
 import { DiscordNotifier, buildSlicePayloadJson } from '../discord';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
+
+/** The rich embed reads the native report since unit 10: EI fixtures are restated as native rows. */
+const nat = (d: any) => withPlayerStatsNative(structuredClone(d));
 
 describe('map slice embed payload', () => {
     it('puts the attachment reference on the last embed only', () => {
@@ -94,7 +98,7 @@ describe('map slice send failure never blocks the report', () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'w1', kind: 'webhook', url: 'https://discord.example.com/webhook' }]);
 
-        const result = await notifier.sendLog(logDataWithSlice, minimalDetails);
+        const result = await notifier.sendLog(logDataWithSlice, nat(minimalDetails));
 
         expect(result[0].ok).toBe(true);
         expect(vi.mocked(axios.post)).toHaveBeenCalledTimes(2);
@@ -118,7 +122,7 @@ describe('map slice send failure never blocks the report', () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'w1', kind: 'webhook', url: 'https://discord.example.com/webhook' }]);
 
-        const result = await notifier.sendLog(logDataWithSlice, minimalDetails);
+        const result = await notifier.sendLog(logDataWithSlice, nat(minimalDetails));
 
         expect(result[0].ok).toBe(true);
         // Exactly one post: no plain-payload fallback, no duplicate report.
