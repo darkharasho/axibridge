@@ -1,5 +1,24 @@
 # Release Notes
 
+Version v3.30.0 — December 4, 2026
+
+## Fixes to fight stats
+- All Damage, Spike Damage and the per-target skill breakdowns count only hits on enemy players again. Since v3.0.0 they had also counted hits on guards, siege and other NPCs.
+- A WvW fight with no enemy players in it (a short scrap with guards or siege) no longer counts NPC hits as player damage.
+- Allies outside your squad that WvW shows only by their rank title are no longer merged into one person, so ally counts are right again.
+- Special buffs are no longer credited to squad members who were never active in the fight.
+- The APM "no auto" and "no procs" columns now really leave out auto-attacks. Raw APM is unchanged.
+- Incoming strip time under the "duration" and "tiered" disruption methods was read in the wrong unit and is fixed. The default "count" method was not affected.
+
+## Faster reopening
+- Reopening fights you've already imported uses their saved stats again. A bulk import was saving only a few of them, so reopening 184 fights took about 17 seconds; it now takes under 3.
+
+## Smaller changes
+- Defense, support, healing, rotation and skill stats are now read from axilog's own output instead of the Elite Insights format. Numbers match EI's across 184 real fights, apart from the fixes above.
+- Heal effectiveness now shows skill icons. A few same-name skills may show a different icon than before, and a skill with no icon of its own shows the generic one.
+- An axidps log in arcdps's folder is paired with its `.axlog` in axidps's folder.
+- Fights cached by an earlier version are parsed again once, so the fixes above apply to them.
+
 Version v3.29.0 — December 4, 2026
 
 ## One fight, many recorders
