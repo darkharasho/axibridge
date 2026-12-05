@@ -2225,6 +2225,46 @@ catalogs (harmless when absent); pruning, `shareReplayStrip` and the aggregation
 `players`/`targets` when present. None of these needs a change for axilog to stop emitting the
 copy.
 
+### Follow-up 25 — AxiBridge requests native output only (2026-12-05)
+
+`parseDetailsWithNative` asks axilog's `parse` for `outputs: ['native']` and returns the carry set
+alone as the details (`{ native }`). The parser shim then projects the header facts
+(`applyNativeHeaderFacts`, follow-up 24). axilog itself is unchanged: its EI writer stays, and
+AxiBridge no longer calls it.
+
+- **Fallbacks.** If `parse` throws or returns no native report, `parseFile` runs. A binding without
+  `parse` uses `parseFile` alone. Only if the native parse fails both ways does `parseFileEi` run.
+  That log is then read like an imported EI JSON file, through the EI fallbacks. A log neither can
+  read fails, as before.
+- **Staleness checks.** Main's cached-replay check (`combatReplayMetaData`) and the renderer's
+  hydration check (`damageModMap`) both test EI fields that a native parse lacks, so they now apply
+  only to details without `native`. Otherwise every native cache hit would look stale.
+- **Legacy logs.** `.zevtc` (arcdps and axidps) and paired `.axlog` are read exactly as before.
+  Cached details from earlier versions (EI plus native) still read the same: every reader prefers
+  `native`. Imported EI JSON and dps.report details keep the EI fallbacks. A saved log with no
+  native report is still healed by the coverage banner's Re-parse and the Settings history
+  re-parse. An automatic re-parse on upgrade was not added: those two already cover it, and a
+  forced whole-history parse at startup would cost every user CPU time for logs most of them never
+  reopen.
+- **Corpus oracle.** The app's parse no longer returns the EI document, so the oracle now runs
+  axilog's EI writer on the same input and joins it to the app's native details. Every check
+  compares what it did before. New `stepN.aggregate` runs the whole stats aggregation
+  (`computeStatsSync`, after main's condition metrics and pruning) on today's combined details and
+  on native alone, and compares every top-level section by digest. A control run against the
+  EI-only details matched only 76 of 198 sections, so the check is sensitive.
+
+**Corpus (184 fights), native-only parse.** Every check is unchanged. The only non-allowlisted
+mismatches are still `conditions.outgoing.raw` and `conditions.incoming.raw`. `stepN.aggregate`
+18216/18216, `stepN.dashboardSummary` 1288/1288, `stepN.manifest` 1840/1840, `stepN.gates` 920/920.
+All 184 fights parsed. Parse time over the corpus went from 62.6 s to 37.2 s (median 81 ms to
+43 ms per fight). That is two oracle runs on one machine, so it is indicative, not a benchmark.
+
+**Tests.** `axilogDetailsParse.test.ts` pins the native-only request and the fallback order.
+`axilogParser.test.ts`'s real-parse block now asserts native-only details with the header facts
+projected. Its tests of the EI document's content (player rows, maps, the per-target split, icon
+backfill) were removed: AxiBridge no longer reads that document, and axilog's tests cover its
+writer. `stepNPlumbing.test.ts` takes its EI side from `parseFileEi` directly.
+
 ## 6. Test evidence
 
 `src/main/__tests__/axilogParser.test.ts` — **36 tests**:

@@ -23,10 +23,13 @@ import { recorderIdentities } from '../access';
 const FIXTURE = path.resolve(__dirname, '../../../test-fixtures/axilog/wvw-small.anon.zevtc');
 
 const parsed = () => {
-    const { details } = parseDetailsWithNative(axilog as any, FIXTURE, mapParserSettingsToAxilogOptions(DEFAULT_PARSER_SETTINGS));
-    applyEiCompatShims(details, FIXTURE);
-    const { native, ...eiOnly } = details;
-    return { eiOnly, nativeOnly: applyNativeHeaderFacts({ native }) };
+    const options = mapParserSettingsToAxilogOptions(DEFAULT_PARSER_SETTINGS);
+    // The parse returns native alone now; the EI side comes from axilog's EI
+    // writer directly, shimmed the way an EI-shaped parse used to be.
+    const { details: nativeOnly } = parseDetailsWithNative(axilog as any, FIXTURE, options);
+    applyEiCompatShims(nativeOnly, FIXTURE);
+    const eiOnly = applyEiCompatShims((axilog as any).parseFileEi(FIXTURE, options), FIXTURE);
+    return { eiOnly, nativeOnly };
 };
 
 describe('Step N plumbing on the fixture: native alone matches the EI copy', () => {
@@ -45,11 +48,17 @@ describe('Step N plumbing on the fixture: native alone matches the EI copy', () 
     });
 
     it('manifest entry', () => {
+        // The EI document has no fight times of its own (the shim used to
+        // project them from the native report riding alongside), so times are
+        // asserted on the native side only.
         const pick = (e: any) => {
-            const { id: _id, ...rest } = e;
+            const { id: _id, timeStart: _t, timeStartStd: _s, uploadTime: _u, ...rest } = e;
             return rest;
         };
-        expect(pick(buildManifestEntry(nativeOnly, 'f', 0))).toEqual(pick(buildManifestEntry(eiOnly, 'f', 0)));
+        const native = buildManifestEntry(nativeOnly, 'f', 0);
+        expect(pick(native)).toEqual(pick(buildManifestEntry(eiOnly, 'f', 0)));
+        expect(native.timeStart).toBeGreaterThan(0);
+        expect(native.uploadTime).toBe(native.timeStart);
     });
 
     it('usable gate, player count and recorder', () => {

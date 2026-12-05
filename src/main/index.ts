@@ -853,6 +853,9 @@ const runLogFile = async (filePath: string, fileId: string, options?: ProcessLog
     const eiInstalled = isLocalParserAvailable();
     const cachedDetailsLackReplay = eiInstalled
         && cached?.jsonDetails
+        // A native parse has no EI `combatReplayMetaData`; its replay lives in
+        // `native.blocks.replay` (Step N), so only an EI-shaped copy can lack it.
+        && !cached.jsonDetails.native
         && !cached.jsonDetails.combatReplayMetaData;
     const cachedHasUsableDetails = Boolean(
         cached?.entry?.result

@@ -2,9 +2,11 @@
  * Corpus oracle: the unit oracles (src/test/__tests__/*.oracle.test.ts), run
  * over every real fight in a local folder instead of one anonymized fixture.
  *
- * For each log it parses ONCE the way the app does (AxilogManager.parseLog:
- * axilog `parse` -> EI-shaped details + `details.native` carry set, then
- * applyEiCompatShims), runs every check in ./checks, and compares each row's
+ * For each log it parses the way the app does (AxilogManager.parseLog: axilog
+ * `parse` -> the native carry set as `details.native`, then
+ * applyEiCompatShims), adds axilog's EI document for the same input as the EI
+ * side (the app no longer requests it; Step N), runs every check in ./checks,
+ * and compares each row's
  * EI value against the native value the app now reads. Output is aggregate:
  * per check matched/total rows and fights with any mismatch, then the worst
  * mismatches. Fights are identified ONLY by corpus index (#1..#N, filename
@@ -29,7 +31,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { AxilogManager } from '../../src/main/axilogParser';
+import { AxilogManager, applyEiCompatShims, mapParserSettingsToAxilogOptions } from '../../src/main/axilogParser';
+import { pairedAxlogPath } from '../../src/main/axlogPair';
 import { resetSkillNameCache } from '../../src/main/skillNameCache';
 import { CHECKS } from './checks';
 import type { Check, FightContext, Join, Row, RowValue, Tolerance } from './types';
@@ -160,7 +163,8 @@ const buildJoins = (details: any): Join[] => {
 
 const fightLog: Array<{ fight: number; parseMs: number; checkMs: number; status: string; squad?: number; parseNotes?: string[] }> = [];
 const started = Date.now();
-const manager = new AxilogManager(require('@axiapps/axilog'));
+const axilogBinding = require('@axiapps/axilog');
+const manager = new AxilogManager(axilogBinding);
 manager.setSettings({});
 let parseNotes: string[] = [];
 manager.setParseProgressCallback((line) => {
@@ -194,6 +198,20 @@ const run = async () => {
         if (!details?.native) {
             fightLog.push({ fight: index, parseMs, checkMs: 0, status: 'no native carry set', parseNotes });
             console.log(`#${index}: no native carry set, skipped`);
+            continue;
+        }
+        // Step N: the app's parse returns the native report alone. The EI side
+        // every check compares against is axilog's EI writer, run on the same
+        // input the app parsed and shimmed as an EI-shaped parse was, then
+        // joined to the app's native details so `ctx.details` keeps the
+        // combined shape the checks were written against.
+        try {
+            const logPath = path.join(CORPUS, name);
+            const eiDoc = axilogBinding.parseFileEi(pairedAxlogPath(logPath) ?? logPath, mapParserSettingsToAxilogOptions({}));
+            details = applyEiCompatShims({ ...eiDoc, native: details.native }, logPath);
+        } catch (err) {
+            fightLog.push({ fight: index, parseMs, checkMs: 0, status: `EI parse failed: ${scrub(String((err as Error)?.message ?? err))}` });
+            console.log(`#${index}: EI parse failed, skipped`);
             continue;
         }
         const { native: _n, ...eiOnly } = details;

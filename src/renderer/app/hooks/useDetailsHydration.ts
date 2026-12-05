@@ -171,7 +171,10 @@ export function useDetailsHydration({
                     const targetsLackBuffs = Array.isArray(cachedDetails?.targets) &&
                         cachedDetails.targets.length > 1 &&
                         !cachedDetails.targets.some((t: any) => Array.isArray(t?.buffs) && t.buffs.length > 0);
-                    const hasStaleDetails = cachedDetails && (!cachedDetails.damageModMap || !cachedDetails.conditionMetrics || targetsLackBuffs);
+                    // `damageModMap` is an EI field; a native parse carries its
+                    // modifier tables in `details.native` instead (Step N).
+                    const lacksModMap = !cachedDetails?.native && !cachedDetails?.damageModMap;
+                    const hasStaleDetails = cachedDetails && (lacksModMap || !cachedDetails.conditionMetrics || targetsLackBuffs);
                     if (hasStaleDetails) return Boolean(shareIdentity(log));
                     // A cache hit whose durable write was rejected is readable
                     // right now and gone after the next eviction. Keeping it a

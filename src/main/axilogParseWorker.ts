@@ -1,7 +1,7 @@
 /**
  * Worker-thread host for axilog's native parse.
  *
- * The parse (`parse`, or `parseFileEi` + `parseFile` on an axilog without it;
+ * The parse (`parse`, or `parseFile` on an axilog without it;
  * see `axilogDetailsParse.ts`) is synchronous N-API calls that occupy the
  * calling thread for the whole parse (measured 0.6-1.3s per WvW log with the
  * two calls). Called from the Electron **browser**

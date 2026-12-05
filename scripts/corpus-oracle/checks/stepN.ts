@@ -10,10 +10,12 @@
  *
  * PRIVACY: recorder identities and squad guilds are `redact: true`.
  */
+import { createHash } from 'node:crypto';
 import { applyNativeHeaderFacts } from '../../../src/main/axilogParser';
+import { computeStatsSync } from '../../../src/renderer/stats/incrementalAggregation';
 import {
-    buildDashboardSummaryFromDetails, buildManifestEntry, extractSquadGuilds,
-    getDetailsPlayerCount, hasUsableFightDetails,
+    attachConditionMetrics, buildDashboardSummaryFromDetails, buildManifestEntry, extractSquadGuilds,
+    getDetailsPlayerCount, hasUsableFightDetails, pruneDetailsForStats,
 } from '../../../src/main/detailsProcessing';
 import { recorderIdentities } from '../../../src/main/access';
 import { isFrameEligibleLog } from '../../../src/renderer/stats/frameCache/frameKey';
@@ -75,3 +77,36 @@ export const stepNChecks: Check[] = [
         },
     },
 ];
+
+/**
+ * The whole stats pipeline (`computeStatsSync`) on the details as the app holds
+ * them today vs on native alone — the gate for axilog no longer emitting the EI
+ * copy. Both sides go through main's `attachConditionMetrics` and
+ * `pruneDetailsForStats` first, as a real parse does. One row per top-level
+ * section of the result, compared by digest; section names are code
+ * identifiers, and the digests carry no player data.
+ */
+const digest = (value: unknown) => createHash('sha1').update(JSON.stringify(value) ?? 'undefined').digest('hex').slice(0, 12);
+const aggregate = (details: any) => {
+    const prepared = pruneDetailsForStats(attachConditionMetrics({ ...details }), { keepReplayPositions: true });
+    const log = { id: 'f', filePath: 'f', status: 'success', uploadTime: 1, details: prepared };
+    return computeStatsSync({ logs: [log] });
+};
+stepNChecks.push({
+    name: 'stepN.aggregate',
+    unit: 'N',
+    description: 'every top-level section of the stats aggregation, today\'s details vs native alone (digests)',
+    run: (ctx) => {
+        const today = aggregate(ctx.details);
+        const nat = aggregate(nativeOnly(ctx));
+        const rows: Row[] = [];
+        for (const part of ['stats', 'skillUsageData'] as const) {
+            const a: any = today[part] ?? {};
+            const b: any = nat[part] ?? {};
+            for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+                rows.push({ key: part, field: key, ei: digest(a[key]), native: digest(b[key]) });
+            }
+        }
+        return rows;
+    },
+});
