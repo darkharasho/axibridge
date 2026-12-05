@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computeStatsSync } from '../incrementalAggregation';
 import { DEFAULT_MVP_WEIGHT_PROFILES, DEFAULT_STATS_VIEW_SETTINGS } from '../../global.d';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 function player(account: string, over: any = {}) {
   return {
@@ -12,7 +13,7 @@ function player(account: string, over: any = {}) {
   };
 }
 function makeLog(players: any[]) {
-  return { status: 'success', filePath: 'l1', details: { durationMS: 60_000, players, targets: [], skillMap: {}, buffMap: {} } };
+  return { status: 'success', filePath: 'l1', details: withPlayerStatsNative({ durationMS: 60_000, players, targets: [], skillMap: {}, buffMap: {} }) };
 }
 
 describe('MVP profiles scoring', () => {

@@ -206,7 +206,9 @@ describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables input
     });
 
     it('everything else the aggregator produces is untouched', () => {
-        const strip = ({ playerSkillBreakdownMap: _a, healingBreakdownMap: _b, specialBuffAgg: _c, specialBuffMeta: _d, ...rest }: any) => rest;
+        // playerStats moved to native in unit 8a and is pinned field by field,
+        // with its own allowlist, by unit8aPlayerAggregation.oracle.test.ts.
+        const strip = ({ playerSkillBreakdownMap: _a, healingBreakdownMap: _b, specialBuffAgg: _c, specialBuffMeta: _d, playerStats: _e, ...rest }: any) => rest;
         expect(strip(next)).toEqual(strip(prev));
     });
 

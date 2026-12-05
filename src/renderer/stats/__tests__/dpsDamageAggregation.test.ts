@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { computeStatsSync } from '../incrementalAggregation';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 // Mignon feedback (Discord): "Total DPS" summed each fight's DPS rate (meaningless,
 // ~22x a real number), and the per-second Damage/DPS top-stat CARDS showed 0 / "No
@@ -25,7 +26,7 @@ const makePlayer = (overrides: any) => ({
 const makeLog = (id: number, durationMS: number, player: any) => ({
     id: `log-${id}`,
     filePath: `test-${id}.zevtc`,
-    details: {
+    details: withPlayerStatsNative({
         durationMS,
         timeStart: `2026-06-23T00:0${id}:00Z`,
         success: true,
@@ -34,7 +35,7 @@ const makeLog = (id: number, durationMS: number, player: any) => ({
         phases: [{ start: 0, end: durationMS, name: 'All' }],
         buffMap: {},
         skillMap: {},
-    },
+    }),
 });
 
 describe('DPS / Damage aggregation (Mignon feedback)', () => {

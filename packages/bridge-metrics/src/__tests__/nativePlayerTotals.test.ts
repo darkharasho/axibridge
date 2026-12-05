@@ -11,7 +11,7 @@ import { parseFile, parseFileEi } from '@axiapps/axilog';
 import {
     getEntityDefenseTotals, getEntitySupportTotals, getEntityTargetStats, getEntityMinionDamageTaken,
     computeEntityCleansesArcdps, computeEntityStrips, getEntityVindicatorDodgeCasts, getEntityTargetSkillHits,
-    normalizeMinionName,
+    normalizeMinionName, getEntityOutgoingDamage,
 } from '../nativePlayerTotals';
 import { getEntityAllyRows } from '../nativeHealing';
 import { getPlayerCleansesArcdps, getPlayerStrips } from '../dashboardMetrics';
@@ -83,6 +83,17 @@ describe('nativePlayerTotals oracle', () => {
             }
             expect(targets).toBeLessThanOrEqual(32);
         }
+    });
+
+    it('outgoing damage equals EI dpsAll; dps is unrounded (|delta| < 0.5)', () => {
+        for (const [p, e] of pairs) {
+            const row = getEntityOutgoingDamage(details, e.id)!;
+            expect(row.damage).toBe(p.dpsAll[0].damage);
+            expect(row.breakbarDamage).toBe(p.dpsAll[0].breakbarDamage);
+            expect(Math.round(row.dps)).toBe(p.dpsAll[0].dps);
+            expect(Math.abs(row.dps - p.dpsAll[0].dps)).toBeLessThan(0.5);
+        }
+        expect(getEntityOutgoingDamage(without('damage'), 17)).toBeNull();
     });
 
     it('carries the per-target Critical Rate denominator EI never did', () => {
@@ -203,6 +214,15 @@ describe('nativePlayerTotals sentinels', () => {
         expect(getEntityTargetStats(details, absentId)).toMatchObject({ targets: 0, totals: { killed: 0 } });
         expect(getEntityMinionDamageTaken(details, absentId)).toEqual({});
         expect(getEntityAllyRows(details, absentId)).toEqual([]);
+    });
+
+    it('keeps an older axilog support row without the arcdps family free of those keys', () => {
+        const old = { native: { blocks: { support: { by_entity: { 5: { cleanses: 3, cleanses_self: 1, strips: 2, strips_duration_ms: 4000, resurrects: 0 } } } } } };
+        const row = getEntitySupportTotals(old, 5)!;
+        expect('condiCleanseArcdps' in row).toBe(false);
+        expect('condiCleanseMinions' in row).toBe(false);
+        expect(row).toMatchObject({ condiCleanse: 3, condiCleanseSelf: 1, boonStrips: 2, boonStripsTime: 4 });
+        expect(computeEntityCleansesArcdps(old, 5)).toBe(4);
     });
 
     it('a healing row without detail is "not measured", not "healed nobody"', () => {

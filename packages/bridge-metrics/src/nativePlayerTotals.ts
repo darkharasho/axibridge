@@ -96,6 +96,13 @@ const SUPPORT_FIELDS: Record<string, string> = {
     resurrects: 'resurrects',
 };
 
+/** Support fields whose absence means "this axilog did not measure it". */
+const OPTIONAL_SUPPORT_FIELDS = new Set([
+    'cleanses_minions',
+    'cleanses_arcdps', 'cleanses_arcdps_by_minion', 'cleanses_arcdps_on_minion',
+    'strips_arcdps', 'strips_arcdps_by_minion', 'strips_arcdps_on_minion',
+]);
+
 /**
  * Outgoing support under `support[0]` names: `blocks.support`, with the stun
  * fields from `blocks.cc` (EI v3.24 moved them to `defenses[0]`; natively they
@@ -106,7 +113,13 @@ export const getEntitySupportTotals = (details: any, entityId: number): Record<s
     const row = rowOf(details, 'support', entityId);
     if (row === undefined) return null;
     const out: Record<string, number> = {};
-    for (const [field, nativeField] of Object.entries(SUPPORT_FIELDS)) out[field] = num(row?.[nativeField]);
+    for (const [field, nativeField] of Object.entries(SUPPORT_FIELDS)) {
+        // The arcdps-parity extras arrived in later axilog versions, and their
+        // PRESENCE is what the cleanse-scope availability counters test. A
+        // carried row from an axilog that predates them must not grow them.
+        if (row && OPTIONAL_SUPPORT_FIELDS.has(nativeField) && !(nativeField in row)) continue;
+        out[field] = num(row?.[nativeField]);
+    }
     out.boonStripsTime = num(row?.strips_duration_ms) / 1000;
     const cc = rowOf(details, 'cc', entityId);
     out.stunBreak = num(cc?.stun_breaks);
@@ -115,6 +128,19 @@ export const getEntitySupportTotals = (details: any, entityId: number): Record<s
     out.boonStripDownContribution = num(contribution?.strips);
     out.boonStripDownContributionTime = num(contribution?.strips_duration_ms) / 1000;
     return out;
+};
+
+/**
+ * Outgoing damage scalars under `dpsAll[0]` names. `dps` is native's own
+ * `total / duration` — unrounded, where EI emitted an integer. `null` when
+ * `blocks.damage` is absent.
+ */
+export const getEntityOutgoingDamage = (
+    details: any, entityId: number,
+): { damage: number; dps: number; breakbarDamage: number } | null => {
+    const row = rowOf(details, 'damage', entityId);
+    if (row === undefined) return null;
+    return { damage: num(row?.total), dps: num(row?.dps), breakbarDamage: num(row?.breakbar_damage_dealt) };
 };
 
 /** `statsTargets[t][0]` field -> `per_target[t].detail` field. */
@@ -217,13 +243,17 @@ export const getEntityMinionDamageTaken = (details: any, entityId: number): Reco
 
 /**
  * The in-game arcdps meter's cleanse count — native twin of
- * `getPlayerCleansesArcdps`. Native always carries the arcdps-methodology
- * family, so this is always that function's first tier (both "npcs" toggles
- * on). `0` when `blocks.support` is absent.
+ * `getPlayerCleansesArcdps`, with the same tiers: the arcdps-methodology
+ * family when the row carries it (both "npcs" toggles on), else EI parity
+ * plus `cleanses_minions`. `0` when `blocks.support` is absent.
  */
 export const computeEntityCleansesArcdps = (details: any, entityId: number): number => {
     const row = rowOf(details, 'support', entityId);
-    return num(row?.cleanses_arcdps) + num(row?.cleanses_arcdps_on_minion) + num(row?.cleanses_arcdps_by_minion);
+    if (row && 'cleanses_arcdps' in row) {
+        return num(row.cleanses_arcdps) + num(row.cleanses_arcdps_on_minion) + num(row.cleanses_arcdps_by_minion);
+    }
+    // An axilog that predates the arcdps family: EI parity plus the minion extra.
+    return num(row?.cleanses) + num(row?.cleanses_self) + num(row?.cleanses_minions);
 };
 
 /**

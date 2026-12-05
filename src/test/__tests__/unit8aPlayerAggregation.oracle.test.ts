@@ -1,0 +1,159 @@
+/**
+ * Unit 8a oracle. `computePlayerAggregation` (per-player totals now read from
+ * native) vs the frozen pre-migration copy over SHIMMED EI, on the committed
+ * fixture parsed both ways at one axilog version.
+ */
+import { describe, expect, it } from 'vitest';
+import { type DivergenceAllowlist } from '../axilogOracle';
+import { shimmedOracleFixture } from '../shimmedOracle';
+import { computePlayerAggregation } from '@axiapps/bridge-metrics';
+import { computePlayerAggregation as computePlayerAggregationEi } from '../legacy/computePlayerAggregationEi';
+
+const ALLOWLIST: DivergenceAllowlist = {
+    'playerStats.stab': {
+        reason: 'Native is right; same entry as unit 6. EI rounds boon generation to 3 dp and stability is an '
+            + 'intensity buff, so the rounding is multiplied by duration x squad size: max |delta| 0.886 s '
+            + 'on the fixture (9/37 exact). Bounded at exactly that, not an open tolerance.',
+    },
+    'playerStats.dps': {
+        reason: 'Native is right. EI emits dpsAll[0].dps as an integer; native damage.dps is total / duration '
+            + 'unrounded. Math.round(native) equals EI 37/37; |delta| < 0.5 per player per log.',
+    },
+    'strips.durationUnits': {
+        reason: 'Native is right (cutover-report follow-up 8). getPlayerStrips passed EI support[0].boonStripsTime '
+            + '(seconds) to resolveDisruptionValue as ms, so the duration method read strips 1000x low and tiered '
+            + 'put every strip in the short tier. Native feeds strips_duration_ms. The default count method is '
+            + 'unchanged; under duration, strips / supportTotals.boonStrips / offenseTotals.boonStrips are EI x 1000.',
+    },
+};
+
+const STAB_BOUND = 0.886;
+
+const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayersByClass: false };
+
+/** playerStats keyed, Sets as sorted arrays, with the allowlisted scalars held out. */
+const comparable = (stats: Map<string, any>, drop: string[] = []) => Object.fromEntries([...stats].map(([k, v]) => [k, Object.fromEntries(
+    Object.entries(v)
+        .filter(([f]) => !['stab', 'dps', ...drop].includes(f))
+        .map(([f, x]) => [f, x instanceof Set ? [...x].sort() : x]),
+)]));
+
+/** `revivesCompleted` is written by the revive derivation (Task 9), not the support row. */
+const supportKeys = (s: any) => Object.keys(s.supportTotals).filter((k) => k !== 'revivesCompleted');
+
+const run = (details: any, method = 'count') => computePlayerAggregation({ validLogs: [{ details }], ...opts, method: method as any });
+const runEi = (details: any, method = 'count') => computePlayerAggregationEi({ validLogs: [{ details }], ...opts, method: method as any });
+
+describe('unit 8a oracle — per-player totals', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const next = run({ ...ei, native });
+    const prev = runEi(ei);
+
+    it('aggregates the same 37 players', () => {
+        expect([...next.playerStats.keys()].sort()).toEqual([...prev.playerStats.keys()].sort());
+        expect(next.playerStats.size).toBe(37);
+    });
+
+    it('matches EI on every playerStats field except the allowlisted scalars', () => {
+        expect(comparable(next.playerStats)).toEqual(comparable(prev.playerStats));
+    });
+
+    it('is not vacuous: the moved totals are populated', () => {
+        const all = [...next.playerStats.values()];
+        expect(all.reduce((s, p) => s + p.damage, 0)).toBeGreaterThan(0);
+        expect(all.reduce((s, p) => s + p.cleanses, 0)).toBeGreaterThan(0);
+        expect(all.reduce((s, p) => s + p.dodges, 0)).toBeGreaterThan(0);
+        expect(all.reduce((s, p) => s + p.kills, 0)).toBe(6);
+        expect(all.reduce((s, p) => s + p.downs, 0)).toBe(13);
+        expect(all.reduce((s, p) => s + Object.keys(p.defenseMinionDamageTaken).length, 0)).toBeGreaterThan(0);
+        expect(all.every((p) => Object.keys(p.defenseTotals).length > 0 && Object.keys(p.supportTotals).length > 0)).toBe(true);
+    });
+
+    it('stab differs from EI only by the bounded 3-dp rounding (allowlisted)', () => {
+        expect(ALLOWLIST['playerStats.stab']).toBeDefined();
+        let maxDelta = 0;
+        next.playerStats.forEach((s, k) => { maxDelta = Math.max(maxDelta, Math.abs(s.stab - prev.playerStats.get(k)!.stab)); });
+        expect(maxDelta).toBeGreaterThan(0);
+        expect(maxDelta).toBeLessThanOrEqual(STAB_BOUND);
+    });
+
+    it('dps is unrounded: within 0.5 of EI per player, equal after rounding (allowlisted)', () => {
+        expect(ALLOWLIST['playerStats.dps']).toBeDefined();
+        next.playerStats.forEach((s, k) => {
+            const e = prev.playerStats.get(k)!.dps;
+            expect(Math.abs(s.dps - e)).toBeLessThan(0.5);
+            expect(Math.round(s.dps)).toBe(e);
+        });
+    });
+
+    it('under the duration method, strips are EI x 1000 and nothing else moves (allowlisted)', () => {
+        expect(ALLOWLIST['strips.durationUnits']).toBeDefined();
+        const n = run({ ...ei, native }, 'duration');
+        const p = runEi(ei, 'duration');
+        let nonZero = 0;
+        n.playerStats.forEach((s, k) => {
+            const e = p.playerStats.get(k)!;
+            expect(s.strips).toBeCloseTo(e.strips * 1000, 6);
+            expect(s.supportTotals.boonStrips).toBeCloseTo(e.supportTotals.boonStrips * 1000, 6);
+            expect(s.offenseTotals.boonStrips).toBeCloseTo(e.offenseTotals.boonStrips * 1000, 6);
+            if (s.strips > 0) nonZero += 1;
+        });
+        expect(nonZero).toBeGreaterThan(0);
+        const stripless = (stats: Map<string, any>) => {
+            const c = comparable(stats, ['strips']);
+            for (const v of Object.values<any>(c)) {
+                v.supportTotals = { ...v.supportTotals, boonStrips: undefined };
+                v.offenseTotals = { ...v.offenseTotals, boonStrips: undefined };
+            }
+            return c;
+        };
+        expect(stripless(n.playerStats)).toEqual(stripless(p.playerStats));
+    });
+});
+
+describe('unit 8a sentinels — per-player totals', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const withoutBlock = (block: string) => {
+        const { [block]: _omitted, ...blocks } = native.blocks;
+        return { ...ei, native: { ...native, blocks } };
+    };
+
+    it('no defense totals and no defensive counts when blocks.defenses is absent, though EI defenses[0] is still there', () => {
+        expect(ei.players.every((p: any) => p.notInSquad || p.defenses?.[0])).toBe(true);
+        const r = run(withoutBlock('defenses'));
+        r.playerStats.forEach((s) => {
+            expect(s.defenseTotals).toEqual({});
+            expect([s.dodges, s.downs, s.deaths, s.blocks, s.evades, s.misses, s.invulns]).toEqual([0, 0, 0, 0, 0, 0, 0]);
+        });
+        // Damage taken is blocks.damage's, not the defenses row's.
+        expect([...r.playerStats.values()].some((s) => s.damageTaken > 0)).toBe(true);
+    });
+
+    it('no support totals, cleanses, strips or revives when blocks.support is absent', () => {
+        const r = run(withoutBlock('support'));
+        r.playerStats.forEach((s) => {
+            expect(supportKeys(s)).toEqual([]);
+            expect([s.cleanses, s.strips, s.revives]).toEqual([0, 0, 0]);
+        });
+    });
+
+    it('minion damage taken is absent (not zero) when blocks.minions was not carried', () => {
+        const r = run(withoutBlock('minions'));
+        r.playerStats.forEach((s) => {
+            expect(s.defenseMinionDamageTaken).toEqual({});
+            expect(s.defenseTotals.minionDamageTaken).toBe(0);
+        });
+    });
+
+    it('a squad player with no native entity contributes no native-derived totals', () => {
+        const victim = ei.players.find((p: any) => !p.notInSquad && p.dpsAll?.[0]?.damage > 0);
+        const entities = native.entities.filter((e: any) => e.instid !== victim.instanceID);
+        const r = run({ ...ei, native: { ...native, entities } });
+        const key = [...r.playerStats.keys()].find((k) => k === victim.account)!;
+        const s = r.playerStats.get(key)!;
+        expect(s.logsJoined).toBe(1);
+        expect([s.damage, s.dps, s.cleanses, s.dodges, s.squadActiveMs, s.healing]).toEqual([0, 0, 0, 0, 0, 0]);
+        expect(s.defenseTotals).toEqual({});
+        expect(supportKeys(s)).toEqual([]);
+    });
+});

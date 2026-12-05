@@ -1,6 +1,6 @@
 
-import { getPlayerCleansesArcdps, getPlayerStrips, getPlayerOutgoingInterrupts, getPlayerDamageTaken, getPlayerBreakbarDamage, getPlayerBlocked, getPlayerEvaded, getPlayerMissed, getPlayerInvulned, getTargetStatTotal, createDistanceToTagResolver, getVindicatorDodgeCasts } from './dashboardMetrics';
-import { applySquadStabilityGeneration as applyStabilityGeneration, computeDownContribution as getPlayerDownContribution, computeSquadHealing as getPlayerSquadHealing, computeSquadBarrier as getPlayerSquadBarrier, computeOutgoingCrowdControl as getPlayerOutgoingCrowdControl } from './combatMetrics';
+import { createDistanceToTagResolver } from './dashboardMetrics';
+import { computeDownContribution as getPlayerDownContribution, computeEntityDownContribution, computeEntitySquadHealing, computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeSquadStabilityGenerationNative } from './combatMetrics';
 import { Player } from './dpsReportTypes';
 import { DisruptionMethod } from './metricsSettings';
 import { buildConditionIconMap, computeOutgoingConditions, getDefaultConditionIcon, normalizeConditionLabel, resolveBuffMetaById } from './conditionsMetrics';
@@ -15,6 +15,18 @@ import { normalizeAccountName, partitionSquadPlayers } from './playerIdentity';
 import { getEntityProfession, squadEntities } from './nativeRoster';
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
 import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
+import { getEncounterDurationMs } from './nativeEncounter';
+import { getEntityDamageTakenTotal } from './nativeDamage';
+import {
+    getEntityDefenseTotals,
+    getEntitySupportTotals,
+    getEntityTargetStats,
+    getEntityMinionDamageTaken,
+    getEntityOutgoingDamage,
+    computeEntityCleansesArcdps,
+    computeEntityStrips,
+    getEntityVindicatorDodgeCasts,
+} from './nativePlayerTotals';
 import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
 import { GENERIC_SKILL_ICON } from './nativeSkills';
 import { deriveReviveLogSummary } from './reviveDerivation';
@@ -220,12 +232,6 @@ export const resolveEnemyClassLabel = (target?: any): string => {
 // --- Module-level constants and helper functions (moved from closure) ---
 
 const supportTimeSanityFields = new Set(['boonStripsTime', 'condiCleanseTime', 'condiCleanseTimeSelf']);
-
-// EI v3.24 moved these from each player's `support[0]` to `defenses[0]` (breaking
-// a stun is a defensive event). Older EI versions / dps.report still emit them on
-// `support[0]`. We read from `defenses[0]` when it carries the field, falling back
-// to `support[0]` so both old and new logs aggregate correctly.
-const supportFieldsMovedToDefenses = new Set(['stunBreak', 'removedStunDuration']);
 
 /**
  * Which bucket a buff falls in, asked of whichever backend parsed the log.
@@ -719,7 +725,10 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     acc.totalSquadSizeAccum += partitionSquadPlayers(players).squadPrimaries.length;
     acc.totalEnemiesAccum += targets.filter((t: any) => !t.isFake).length;
 
-    applyStabilityGeneration(players, { durationMS: details.durationMS, buffMap: details.buffMap });
+    // Unit 8a: per-player totals read native. Stability generation is the
+    // unit-6 native twin, keyed by entity id; EI players are no longer mutated.
+    const stabByEntity = computeSquadStabilityGenerationNative(details);
+    const encounterDurationMs = getEncounterDurationMs(details) ?? 0;
 
     const { squadDownsDeaths, enemyDownsDeaths, squadDeaths, enemyDeaths } = getFightDownsDeaths(details);
     acc.totalSquadDeaths += squadDeaths;
@@ -774,26 +783,38 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
         const s = acc.playerStats.get(key)!;
+        // The joined native entity. With none, this player contributes no
+        // native-derived value (unit 7's rule): no fabricated zeros-as-data.
+        const nativeEntity = nativeEntityByInstid.get(Number((p as any).instanceID));
+        const entityId: number | null = nativeEntity ? Number(nativeEntity.id) : null;
         if (p.hasCommanderTag) s.isCommander = true;
         if (name && name !== 'Unknown') s.characterNames.add(String(name));
-        if (p.profession && p.profession !== 'Unknown') {
-            s.profession = p.profession;
-            s.professions.add(p.profession);
-            const activeMs = Array.isArray(p.activeTimes) && typeof p.activeTimes[0] === 'number' ? p.activeTimes[0] : details.durationMS || 0;
-            s.professionTimeMs[p.profession] = (s.professionTimeMs[p.profession] || 0) + activeMs;
+        const activeMs = entityId !== null ? getEntityActiveMs(details, entityId, encounterDurationMs) : 0;
+        const entityProfession = nativeEntity ? getEntityProfession(nativeEntity) : 'Unknown';
+        if (entityProfession !== 'Unknown') {
+            s.profession = entityProfession;
+            s.professions.add(entityProfession);
+            s.professionTimeMs[entityProfession] = (s.professionTimeMs[entityProfession] || 0) + activeMs;
         }
         if (!joinedIdentityKeys.has(key)) {
             joinedIdentityKeys.add(key);
             s.logsJoined++;
         }
-        s.downContrib += getPlayerDownContribution(p);
-        s.cleanses += getPlayerCleansesArcdps(p);
-        s.strips += getPlayerStrips(p, method);
-        s.healing += getPlayerSquadHealing(p);
-        s.barrier += getPlayerSquadBarrier(p);
-        s.cc += getPlayerOutgoingCrowdControl(p, method);
-        s.interrupts += getPlayerOutgoingInterrupts(p);
-        s.stab += p.stabGeneration || 0;
+        const targetStats = entityId !== null ? getEntityTargetStats(details, entityId) : null;
+        const defense = entityId !== null ? getEntityDefenseTotals(details, entityId) : null;
+        const supportRow = entityId !== null ? getEntitySupportTotals(details, entityId) : null;
+        const outgoing = entityId !== null ? getEntityOutgoingDamage(details, entityId) : null;
+        if (entityId !== null) {
+            s.downContrib += computeEntityDownContribution(details, entityId);
+            s.cleanses += computeEntityCleansesArcdps(details, entityId);
+            s.strips += computeEntityStrips(details, entityId, method);
+            s.healing += computeEntitySquadHealing(details, entityId);
+            s.barrier += computeEntitySquadBarrier(details, entityId);
+            s.cc += computeEntityOutgoingCrowdControl(details, entityId, method);
+            s.stab += stabByEntity.get(entityId) ?? 0;
+            s.damageTaken += getEntityDamageTakenTotal(details, entityId);
+        }
+        s.interrupts += targetStats?.totals.interrupts ?? 0;
 
         const dist = getDistanceToTag(p);
         if (dist <= RUN_BACK_RANGE) {
@@ -804,21 +825,19 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             stackedIdentityKeys.add(key);
             s.stackedLogCount++;
         }
-        if (p.defenses?.[0]) {
-            s.dodges += (p.defenses[0].dodgeCount || 0) + getVindicatorDodgeCasts(p);
-            s.downs += p.defenses[0].downCount || 0;
-            s.deaths += p.defenses[0].deadCount || 0;
+        if (defense) {
+            s.dodges += defense.dodgeCount + getEntityVindicatorDodgeCasts(details, entityId!);
+            s.downs += defense.downCount;
+            s.deaths += defense.deadCount;
+            s.blocks += defense.blockedCount;
+            s.evades += defense.evadedCount;
+            s.misses += defense.missedCount;
+            s.invulns += defense.invulnedCount;
         }
-        s.damageTaken += getPlayerDamageTaken(p);
-        s.breakbar += getPlayerBreakbarDamage(p);
-        s.blocks += getPlayerBlocked(p);
-        s.evades += getPlayerEvaded(p);
-        s.misses += getPlayerMissed(p);
-        s.invulns += getPlayerInvulned(p);
-        s.kills += getTargetStatTotal(p, 'killed');
-        s.enemyDowns += getTargetStatTotal(p, 'downed');
-        if (details.durationMS) s.totalFightMs += details.durationMS;
-        const activeMs = Array.isArray(p.activeTimes) && typeof p.activeTimes[0] === 'number' ? p.activeTimes[0] : details.durationMS || 0;
+        s.breakbar += outgoing?.breakbarDamage ?? 0;
+        s.kills += targetStats?.totals.killed ?? 0;
+        s.enemyDowns += targetStats?.totals.downed ?? 0;
+        if (encounterDurationMs) s.totalFightMs += encounterDurationMs;
         s.squadActiveMs += activeMs;
         const fightTs = resolveFightTimestamp(details, log);
         const fightDurationMs = Number(details?.durationMS || 0);
@@ -836,8 +855,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         s.defenseActiveMs += activeMs;
         s.supportActiveMs += activeMs;
         s.healingActiveMs += activeMs;
-
-        const nativeEntity = nativeEntityByInstid.get(Number((p as any).instanceID));
 
         // Special buffs, received half -- from blocks.squad_buffs (unit 7).
         // Same math the EI loop below used: `stacking ? presence : uptime` is
@@ -998,76 +1015,49 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
 
-        if (p.defenses?.[0]) {
-            const normalizeMinionName = (rawName: any) => {
-                let minionName = String(rawName || 'Unknown').replace(/^Juvenile\s+/i, '') || 'Unknown';
-                if (minionName.toUpperCase().includes('UNKNOWN')) minionName = 'Unknown';
-                return minionName;
-            };
-            const getMinionDamageTaken = () => {
-                const minions = Array.isArray((p as any)?.minions) ? (p as any).minions : [];
-                if (minions.length === 0) return { total: 0, byMinion: {} as Record<string, number> };
-                let total = 0;
-                const byMinion: Record<string, number> = {};
-                minions.forEach((minion: any) => {
-                    const dist = Array.isArray(minion?.totalDamageTakenDist) ? minion.totalDamageTakenDist : [];
-                    const entries = Array.isArray(dist[0]) ? dist[0] : [];
-                    const minionName = normalizeMinionName(minion?.name);
-                    entries.forEach((entry: any) => {
-                        const damage = Number(entry?.totalDamage ?? entry?.damageTaken ?? 0);
-                        if (Number.isFinite(damage)) {
-                            total += damage;
-                            byMinion[minionName] = (byMinion[minionName] || 0) + damage;
-                        }
-                    });
-                });
-                return { total, byMinion };
-            };
-            const minionDamage = getMinionDamageTaken();
-            if (minionDamage.byMinion && typeof minionDamage.byMinion === 'object') {
-                Object.entries(minionDamage.byMinion).forEach(([minionName, damage]) => {
-                    const numeric = Number(damage || 0);
-                    if (!Number.isFinite(numeric) || numeric <= 0) return;
-                    s.defenseMinionDamageTaken[minionName] = (s.defenseMinionDamageTaken[minionName] || 0) + numeric;
-                });
-            }
+        // Defense totals -- blocks.defenses (+ damage.taken, minions). An absent
+        // block writes nothing: no zero keys standing in for "not measured".
+        if (defense) {
+            const minionDamage = getEntityMinionDamageTaken(details, entityId!) ?? {};
+            let minionDamageTotal = 0;
+            Object.entries(minionDamage).forEach(([minionName, damage]) => {
+                const numeric = Number(damage || 0);
+                if (!Number.isFinite(numeric)) return;
+                minionDamageTotal += numeric;
+                if (numeric <= 0) return;
+                s.defenseMinionDamageTaken[minionName] = (s.defenseMinionDamageTaken[minionName] || 0) + numeric;
+            });
             DEFENSE_METRICS.forEach(m => {
                 const val = m.id === 'minionDamageTaken'
-                    ? minionDamage.total
-                    : Number((p.defenses![0] as any)[m.field!] ?? 0);
+                    ? minionDamageTotal
+                    : Number(defense[m.field!] ?? 0);
                 if (Number.isFinite(val)) s.defenseTotals[m.id] = (s.defenseTotals[m.id] || 0) + val;
             });
         }
-        if (p.support?.[0]) {
+        // Support totals -- blocks.support (+ cc stun fields, contribution
+        // strip down-contribution). Times are published in seconds.
+        if (supportRow) {
             SUPPORT_METRICS.forEach(m => {
                 if (m.id === 'boonStrips') return; // handled below with disruption method
-                const defense = p.defenses?.[0] as any;
-                const source = supportFieldsMovedToDefenses.has(m.field!) && defense && m.field! in defense
-                    ? defense
-                    : (p.support![0] as any);
-                let val = Number(source[m.field!] ?? 0);
+                let val = Number(supportRow[m.field!] ?? 0);
                 if (Number.isFinite(val)) {
                     if (supportTimeSanityFields.has(m.field!) && val > 999999) val = 0;
                     s.supportTotals[m.id] = (s.supportTotals[m.id] || 0) + val;
                 }
             });
-            // Availability counter for the arcdps-parity cleanse scope. The
-            // SUPPORT_METRICS loop above reads a MISSING `condiCleanseMinions`
-            // as 0, which is indistinguishable from a genuine zero — but the
-            // field only exists on logs parsed locally by axilog, not on
-            // Elite-Insights-parsed or dps.report-hydrated ones. Counting the
-            // logs that actually carried it lets the UI tell "no minion
-            // cleanses happened" from "this log can't answer the question",
-            // and lets it flag a mixed-backend aggregation as partial rather
-            // than quietly under-reporting.
-            if ('condiCleanseMinions' in (p.support[0] as any)) {
+            // Availability counters for the arcdps-parity cleanse scope: they
+            // count the logs whose support row CARRIED the field, so the UI can
+            // tell "no minion cleanses" from "this log cannot answer". A
+            // native support row always carries both families, so every log
+            // with one counts -- as axilog's EI output did. Logs without native
+            // data never reach here, which is what flags a mixed aggregation
+            // as partial.
+            if ('condiCleanseMinions' in supportRow) {
                 s.supportTotals.condiCleanseMinionsLogs = (s.supportTotals.condiCleanseMinionsLogs || 0) + 1;
             }
             // axilog's arcdps-methodology counters. Summed explicitly rather
             // than through SUPPORT_METRICS so they stay a backing store for the
-            // cleanse-scope toggle instead of appearing as their own metric
-            // rows. Same availability problem as above, same counter shape.
-            const supportRow = p.support[0] as any;
+            // cleanse-scope toggle instead of appearing as their own metric rows.
             if ('condiCleanseArcdps' in supportRow) {
                 s.supportTotals.condiCleanseArcdpsLogs = (s.supportTotals.condiCleanseArcdpsLogs || 0) + 1;
                 for (const field of [
@@ -1083,7 +1073,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                 }
             }
             // Apply disruption method to support boonStrips for consistency
-            s.supportTotals.boonStrips = (s.supportTotals.boonStrips || 0) + getPlayerStrips(p, method);
+            s.supportTotals.boonStrips = (s.supportTotals.boonStrips || 0) + computeEntityStrips(details, entityId!, method);
         }
 
         // Healing
@@ -1215,7 +1205,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         s.offenseTotals.downContribution = (s.offenseTotals.downContribution || 0) + getPlayerDownContribution(p);
         // Use getPlayerStrips for offenseTotals.boonStrips so the Offense Detailed
         // table applies the disruption method consistently with the sidebar total.
-        s.offenseTotals.boonStrips = (s.offenseTotals.boonStrips || 0) + getPlayerStrips(p, method);
+        s.offenseTotals.boonStrips = (s.offenseTotals.boonStrips || 0) + (entityId !== null ? computeEntityStrips(details, entityId, method) : 0);
         if (p.targetDamageDist && Number.isFinite(battleStandardSkillId)) {
             const connectedHits = p.targetDamageDist
                 .flatMap((group: any) => group || [])
@@ -1235,7 +1225,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             s.offenseTotals.battleStandardHits = (s.offenseTotals.battleStandardHits || 0) + connectedHits;
         }
 
-        s.revives += p.support?.[0]?.resurrects || 0;
+        s.revives += supportRow?.resurrects ?? 0;
 
         // Completed revives: null, never 0, when the log cannot support the
         // derivation (no rotation/replay data). Self-revives are excluded --
@@ -1250,9 +1240,9 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                 s.supportTotals.revivesCompleted = (s.supportTotals.revivesCompleted || 0) + totalRevives;
             }
         }
-        if (dpsAll) {
-            s.damage += dpsAll.damage || 0;
-            s.dps += dpsAll.dps || 0;
+        if (outgoing) {
+            s.damage += outgoing.damage;
+            s.dps += outgoing.dps;
         }
 
         // Skill Damage (Global + Player Breakdown)
