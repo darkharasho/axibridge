@@ -1,49 +1,57 @@
-import { normalizeConditionLabel, resolveBuffMetaById } from '../../shared/conditionsMetrics';
+import { normalizeConditionLabel } from '../../shared/conditionsMetrics';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { formatDurationMs } from './utils/dashboardUtils';
-import { resolveProfessionLabel, getFightDownsDeaths, getFightOutcome } from './computePlayerAggregation';
-import { partitionSquadPlayers } from '../../shared/playerIdentity';
+import {
+    resolveProfessionLabel,
+    getFightDownsDeaths,
+    getFightOutcome,
+    getFightSquadCount,
+    getFightEnemyCount,
+} from './computePlayerAggregation';
 import { buildNativeMovement } from '../../shared/movementData';
-import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
-import { getBuffMeta } from '@axiapps/bridge-metrics/nativeBoons';
+import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
+import { getBuffMeta, getEntityActiveMs, getEntityBuffStatesPerSource } from '@axiapps/bridge-metrics/nativeBoons';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
+import { curatedTargetEntities, getEntityIncomingSkillRows, getEntityDamageTakenSeries } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEntityDefenseTotals } from '@axiapps/bridge-metrics/nativePlayerTotals';
+import { getSkillInfo, toSignedSkillId } from '@axiapps/bridge-metrics/nativeSkills';
+import { getPositionTracks } from '@axiapps/bridge-metrics/nativePositioning';
 import { applyLabel, type FrameFightLabels } from './slice/frameLabels';
 
 /**
- * Is this buff a boon, asked of whichever backend parsed the log.
- *
- * EI says so in a `classification` string. axilog never emits that field and
- * states `kind` in `catalogs.buffs` instead, so the old default-to-true test
- * answered "boon" for every condition and effect the commander carried --
- * padding `boonEntries` and diluting the boon-uptime average with things that
- * are not boons. Ask the catalog first, fall back to `classification`.
+ * The commander's boon rows from `blocks.boons` (unit 8b). EI's `buffUptimes`
+ * reported `presence` for intensity boons and `uptime` for duration boons and
+ * this module read `stacking ? presence : uptime`; both are native's
+ * `uptime_pct`. Only `kind === 'boon'` rows count (the catalog decides, as the
+ * EI path's `makeIsBoon` already asked it to).
  */
-const makeIsBoon = (details: any) => {
-    const hasCatalog = Boolean(details?.native?.catalogs?.buffs);
-    return (buffId: number | string, meta?: { classification?: string }) => {
-        if (hasCatalog) {
-            const kind = getBuffMeta(details, buffId)?.kind;
-            if (kind) return kind === 'boon';
-        }
-        if (!meta?.classification) return true;
-        return meta.classification === 'Boon';
-    };
+type CommanderBoonRow = { buffId: number; name: string; icon?: string; stacking: boolean; uptimePct: number; perSource: Record<string, Array<[number, number]>> };
+const readCommanderBoonRows = (details: any, entityId: number): CommanderBoonRow[] => {
+    const rows = details?.native?.blocks?.boons?.by_entity?.[String(entityId)];
+    if (!rows || typeof rows !== 'object') return [];
+    const out: CommanderBoonRow[] = [];
+    for (const [key, row] of Object.entries<any>(rows)) {
+        const buffId = Number(key);
+        const meta = getBuffMeta(details, buffId);
+        if (!Number.isFinite(buffId) || meta?.kind !== 'boon') continue;
+        out.push({
+            buffId,
+            name: meta.name,
+            icon: details?.native?.catalogs?.buffs?.[key]?.icon || undefined,
+            stacking: meta.stacking,
+            uptimePct: Number(row?.uptime_pct ?? 0),
+            perSource: Object.fromEntries(getEntityBuffStatesPerSource(details, entityId, buffId)),
+        });
+    }
+    return out;
 };
 
-type IsBoon = ReturnType<typeof makeIsBoon>;
-
-const parseCommanderBoonUptime = (player: any, buffMap: Record<string, any>, isBoon: IsBoon) => {
-    const uptimes = Array.isArray(player?.buffUptimes) ? player.buffUptimes : [];
+const parseCommanderBoonUptime = (rows: CommanderBoonRow[]) => {
     let weightedPercent = 0;
     let boonCount = 0;
-    uptimes.forEach((buff: any) => {
-        if (typeof buff?.id !== 'number') return;
-        const meta = buffMap?.[`b${buff.id}`] || buffMap?.[String(buff.id)];
-        if (!isBoon(buff.id, meta)) return;
-        const stacking = Boolean(meta?.stacking);
-        const uptime = Number(buff?.buffData?.[0]?.uptime ?? 0);
-        const presence = Number(buff?.buffData?.[0]?.presence ?? 0);
-        const raw = stacking ? presence : uptime;
+    rows.forEach((row) => {
+        const raw = row.uptimePct;
         if (!Number.isFinite(raw) || raw <= 0) return;
         weightedPercent += Math.min(Math.max(raw, 0), 100);
         boonCount += 1;
@@ -58,38 +66,21 @@ const asRatePerMinute = (value: number, durationMs: number) => {
     const minutes = Math.max(1 / 60, Number(durationMs || 0) / 60000);
     return value / minutes;
 };
-const resolveSkillMeta = (entry: any, skillMap: Record<string, any>, buffMap: Record<string, any>) => {
-    let name = `Skill ${entry?.id}`;
-    const mapped = skillMap?.[`s${entry?.id}`] || skillMap?.[`${entry?.id}`];
-    let icon = mapped?.icon;
-    if (mapped?.name) name = mapped.name;
-    if (name.startsWith('Skill ')) {
-        // By buff id only. `resolveConditionNameFromEntry` also falls back to
-        // tokenizing the skill NAME, which reads `Burning Speed` -- an
-        // Elementalist strike skill -- as the condition Burning. That fallback
-        // was unreachable here (the name is always the literal `Skill <id>` at
-        // this point, which tokenizes to nothing), but calling a
-        // name-tokenizing helper for an id lookup invites it to become
-        // reachable the moment the guard above changes.
-        const conditionName = normalizeConditionLabel(resolveBuffMetaById(buffMap, entry?.id)?.name);
-        if (conditionName) {
-            name = conditionName;
-            icon = buffMap?.[`b${entry?.id}`]?.icon || icon;
-        }
+/**
+ * Name and icon for an incoming skill id. The labelled catalog name
+ * (`getSkillInfo`, what the shimmed `skillMap` showed); when the catalog has
+ * no skill of that id, the condition the id names in `catalogs.buffs` — by id
+ * only, never by tokenizing a skill name (`Burning Speed` is a strike skill).
+ */
+const resolveIncomingSkillMeta = (details: any, skillId: number) => {
+    const info = getSkillInfo(details, skillId);
+    if (info.known) return { name: info.name, icon: info.icon };
+    const buff = getBuffMeta(details, skillId);
+    const conditionName = normalizeConditionLabel(buff?.name);
+    if (conditionName) {
+        return { name: conditionName, icon: details?.native?.catalogs?.buffs?.[String(skillId)]?.icon || info.icon };
     }
-    return { name, icon };
-};
-const flattenDamageTakenRows = (totalDamageTaken: any) => {
-    if (!Array.isArray(totalDamageTaken)) return [] as any[];
-    const rows: any[] = [];
-    totalDamageTaken.forEach((group: any) => {
-        if (!Array.isArray(group)) return;
-        group.forEach((entry: any) => {
-            if (!entry || typeof entry !== 'object') return;
-            rows.push(entry);
-        });
-    });
-    return rows;
+    return { name: info.name, icon: info.icon };
 };
 const normalizeStatePairs = (states: any): Array<[number, number]> => {
     if (!Array.isArray(states)) return [];
@@ -142,16 +133,6 @@ const sampleBoonStatesTo5s = (
         return (clipped / Math.max(1, stackCap)) * 100;
     });
 };
-const extractCumulativeSeries = (input: any): number[] => {
-    if (!Array.isArray(input) || input.length === 0) return [];
-    if (typeof input[0] === 'number') {
-        return input.map((value: any) => Number(value || 0));
-    }
-    if (Array.isArray(input[0]) && typeof input[0][0] === 'number') {
-        return input[0].map((value: any) => Number(value || 0));
-    }
-    return [];
-};
 const toPerSecond = (cumulative: number[]) => {
     if (!Array.isArray(cumulative) || cumulative.length === 0) return [] as number[];
     const deltas: number[] = [];
@@ -172,19 +153,16 @@ const bucket5s = (perSecond: number[], bucketCount: number) => {
         return sum;
     });
 };
-const collectIncomingSkillRows = (
-    totalDamageTaken: any,
-    skillMap: Record<string, any>,
-    buffMap: Record<string, any>
-) => {
+const collectIncomingSkillRows = (details: any, entityId: number) => {
     const rowsMap = new Map<string, { id: string; name: string; icon?: string; damage: number; hits: number }>();
-    flattenDamageTakenRows(totalDamageTaken).forEach((entry: any) => {
-        if (!entry?.id) return;
-        const { name, icon } = resolveSkillMeta(entry, skillMap, buffMap);
-        const key = `s${entry.id}`;
+    getEntityIncomingSkillRows(details, entityId).forEach((entry) => {
+        const skillId = toSignedSkillId(entry.skillId);
+        if (!skillId) return;
+        const { name, icon } = resolveIncomingSkillMeta(details, skillId);
+        const key = `s${skillId}`;
         const row = rowsMap.get(key) || { id: key, name, icon, damage: 0, hits: 0 };
-        row.damage += Math.max(0, Number(entry?.totalDamage || 0));
-        row.hits += Math.max(0, Number(entry?.hits || entry?.connectedHits || 0));
+        row.damage += Math.max(0, Number(entry.total || 0));
+        row.hits += Math.max(0, Number(entry.hits || 0));
         if (row.name.startsWith('Skill ') && !name.startsWith('Skill ')) row.name = name;
         if (!row.icon && icon) row.icon = icon;
         rowsMap.set(key, row);
@@ -192,55 +170,29 @@ const collectIncomingSkillRows = (
     return Array.from(rowsMap.values())
         .sort((a, b) => b.damage - a.damage || b.hits - a.hits || a.name.localeCompare(b.name));
 };
-const collectIncomingBoonRows = (player: any, buffMap: Record<string, any>, durationMs: number, isBoon: IsBoon) => {
-    const rowsMap = new Map<string, {
-        id: string;
-        name: string;
-        icon?: string;
-        stacking: boolean;
-        uptimePct: number;
-        uptimeMs: number;
-        buckets5s: number[];
-    }>();
-    const buffUptimes = Array.isArray(player?.buffUptimes) ? player.buffUptimes : [];
-    buffUptimes.forEach((buff: any) => {
-        const boonIdNum = Number(buff?.id);
-        if (!Number.isFinite(boonIdNum)) return;
-        const boonId = `b${boonIdNum}`;
-        const meta = buffMap?.[boonId] || buffMap?.[String(boonIdNum)] || {};
-        if (!isBoon(boonIdNum, meta)) return;
-        const stacking = Boolean(meta?.stacking);
-        const uptime = Number(buff?.buffData?.[0]?.uptime ?? 0);
-        const presence = Number(buff?.buffData?.[0]?.presence ?? 0);
-        const rawPct = Math.min(100, Math.max(0, stacking ? presence : uptime));
-        if (!Number.isFinite(rawPct) || rawPct <= 0) return;
-        const row = rowsMap.get(boonId) || {
-            id: boonId,
-            name: String(meta?.name || boonId),
-            icon: meta?.icon,
-            stacking,
-            uptimePct: 0,
-            uptimeMs: 0,
-            buckets5s: []
-        };
-        row.uptimePct = Math.max(row.uptimePct, rawPct);
-        row.uptimeMs += (rawPct / 100) * Math.max(0, Number(durationMs || 0));
-        const statesPerSource = (buff?.statesPerSource && typeof buff.statesPerSource === 'object')
-            ? buff.statesPerSource as Record<string, any>
-            : null;
-        if (statesPerSource) {
-            row.buckets5s = sampleBoonStatesTo5s(
-                statesPerSource,
-                Math.max(1, Math.ceil(Math.max(1, Number(durationMs || 0)) / 5000)),
-                Boolean(meta?.stacking),
-                String(meta?.name || '')
-            );
-        }
-        if (!row.icon && meta?.icon) row.icon = meta.icon;
-        rowsMap.set(boonId, row);
+const collectIncomingBoonRows = (rows: CommanderBoonRow[], durationMs: number) => {
+    const out = rows.flatMap((boon) => {
+        const rawPct = Math.min(100, Math.max(0, boon.uptimePct));
+        if (!Number.isFinite(rawPct) || rawPct <= 0) return [];
+        const hasStates = Object.keys(boon.perSource).length > 0;
+        return [{
+            id: `b${boon.buffId}`,
+            name: String(boon.name || `b${boon.buffId}`),
+            icon: boon.icon,
+            stacking: boon.stacking,
+            uptimePct: rawPct,
+            uptimeMs: (rawPct / 100) * Math.max(0, Number(durationMs || 0)),
+            buckets5s: hasStates
+                ? sampleBoonStatesTo5s(
+                    boon.perSource,
+                    Math.max(1, Math.ceil(Math.max(1, Number(durationMs || 0)) / 5000)),
+                    boon.stacking,
+                    boon.name,
+                )
+                : [] as number[],
+        }];
     });
-    return Array.from(rowsMap.values())
-        .sort((a, b) => b.uptimePct - a.uptimePct || b.uptimeMs - a.uptimeMs || a.name.localeCompare(b.name));
+    return out.sort((a, b) => b.uptimePct - a.uptimePct || b.uptimeMs - a.uptimeMs || a.name.localeCompare(b.name));
 };
 
 export type CommanderEntry = {
@@ -322,22 +274,23 @@ export type CommanderEntry = {
 
 const EARLY_PUSH_WINDOW_MS = 15_000;
 const STALLED_PUSH_WINDOW_MS = 15_000;
-const toReplayPairs = (value: any): Array<[number, number]> => {
-    if (!Array.isArray(value)) return [];
-    return value
-        .map((entry: any) => (Array.isArray(entry) ? [Number(entry[0]), Number(entry[1])] as [number, number] : null))
-        .filter((entry: [number, number] | null): entry is [number, number] => !!entry && Number.isFinite(entry[0]));
-};
-const getReplayTimes = (entity: any, key: 'down' | 'dead') => {
-    const replay = entity?.combatReplayData;
-    const segments = Array.isArray(replay) ? replay : (replay ? [replay] : []);
-    return segments
-        .flatMap((segment: any) => toReplayPairs(segment?.[key]).map(([time]) => Number(time || 0)))
+/**
+ * Start times of an entity's down or dead intervals. Squad members read
+ * `replay.by_entity[id]` (always computed); enemies have no row there and read
+ * their position track (`replay.tracks`, which needs `{ replay: true }`).
+ * Both carry the same `[start, end]` intervals EI's `combatReplayData` did.
+ */
+const getReplayTimes = (details: any, entityId: number, key: 'down' | 'dead', tracks: Map<number, any>) => {
+    const row = details?.native?.blocks?.replay?.by_entity?.[String(entityId)];
+    const intervals: unknown = Array.isArray(row?.[key]) ? row[key] : tracks.get(entityId)?.[key];
+    if (!Array.isArray(intervals)) return [] as number[];
+    return intervals
+        .map((pair: any) => Number(Array.isArray(pair) ? pair[0] : NaN))
         .filter((value: number) => Number.isFinite(value) && value >= 0);
 };
-const getFirstReplayTime = (entities: any[], key: 'down' | 'dead') => {
-    if (!Array.isArray(entities) || entities.length === 0) return null;
-    const times = entities.flatMap((entity: any) => getReplayTimes(entity, key));
+const getFirstReplayTime = (details: any, entityIds: number[], key: 'down' | 'dead', tracks: Map<number, any>) => {
+    if (entityIds.length === 0) return null;
+    const times = entityIds.flatMap((id) => getReplayTimes(details, id, key, tracks));
     if (times.length === 0) return null;
     return Math.min(...times);
 };
@@ -437,61 +390,49 @@ const computeMovementMetrics = (positions: Array<[number, number]>, durationMs: 
 export function ingestLogCommanderStats(log: any, idx: number, commanders: Map<string, CommanderEntry>): void {
     const details = log?.details;
     if (!details) return;
-    const players = Array.isArray(details?.players) ? details.players : [];
-    const squadPlayers = players.filter((p: any) => !p?.notInSquad);
-    if (squadPlayers.length === 0) return;
-
-    const commanderCandidates = squadPlayers.filter((p: any) => Boolean(p?.hasCommanderTag));
-    if (commanderCandidates.length === 0) return;
-    const commander = [...commanderCandidates].sort((a: any, b: any) => {
-        const aActive = Array.isArray(a?.activeTimes) ? Number(a.activeTimes[0] || 0) : 0;
-        const bActive = Array.isArray(b?.activeTimes) ? Number(b.activeTimes[0] || 0) : 0;
-        if (bActive !== aActive) return bActive - aActive;
-        return String(a?.account || a?.name || '').localeCompare(String(b?.account || b?.name || ''));
-    })[0];
+    // Unit 8b: the commander, the squad and every per-fight figure come from
+    // native. The commander is the tagged squad entity (`commander.segments`)
+    // with the longest active time, ties broken by account.
+    const squad = squadEntities(details?.native ?? {});
+    if (squad.length === 0) return;
+    const activeOf = (entity: any) => getEntityActiveMs(details, entity.id, 0);
+    const commander = squad
+        .filter((entity: any) => hasEntityCommanderTag(entity))
+        .sort((a: any, b: any) => {
+            const delta = activeOf(b) - activeOf(a);
+            if (delta !== 0) return delta;
+            return String(a?.account || a?.character || '').localeCompare(String(b?.account || b?.character || ''));
+        })[0];
     if (!commander) return;
 
-    const account = String(commander?.account || commander?.name || `Commander ${idx + 1}`);
-    const characterName = String(commander?.name || '');
-    const profession = resolveProfessionLabel(commander?.profession || commander?.name || 'Unknown');
-    const durationMs = Math.max(0, Number(details?.durationMS || 0));
+    const account = String(commander?.account || commander?.character || `Commander ${idx + 1}`);
+    const characterName = String(commander?.character || '');
+    const profession = resolveProfessionLabel(getEntityProfession(commander));
+    const durationMs = Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
     // The commander's own world-inch track, joined by account. Nothing here
     // reads `combatReplayMetaData` any more.
     const commanderPositions = nativeTrackPositions(details, commander?.account);
     const timestamp = resolveFightTimestamp(details, log);
     const mapName = resolveMapName(details, log);
-    const squadCount = partitionSquadPlayers(players).squadPrimaries.length;
-    const enemyCount = Array.isArray(details?.targets)
-        ? details.targets.filter((target: any) => !target?.isFake).length
-        : 0;
-    const commanderDef = commander?.defenses?.[0] || {};
+    const squadCount = getFightSquadCount(details);
+    const enemyCount = getFightEnemyCount(details);
+    const commanderDef = getEntityDefenseTotals(details, commander.id) ?? {} as Record<string, number>;
     const commanderDowns = Math.max(0, Number(commanderDef?.downCount || 0));
     const commanderDeaths = Math.max(0, Number(commanderDef?.deadCount || 0));
     const damageTaken = Math.max(0, Number(commanderDef?.damageTaken || 0));
     const incomingBarrierAbsorbed = Math.max(0, Number(commanderDef?.damageBarrier || 0));
     const incomingStrips = Math.max(0, Number(commanderDef?.boonStrips || 0));
     const incomingCC = Math.max(0, Number(commanderDef?.receivedCrowdControl || 0));
-    const summary = log?.dashboardSummary && typeof log.dashboardSummary === 'object'
-        ? log.dashboardSummary
-        : null;
-    const enemyTargets = Array.isArray(details?.targets)
-        ? details.targets.filter((target: any) => !target?.isFake)
-        : [];
-    const enemyTargetsPresent = Array.isArray(details?.targets)
-        ? details.targets.some((target: any) => !target?.isFake)
-        : false;
+    const enemyIds = curatedTargetEntities(details).map((entity: any) => Number(entity.id));
+    const tracks = getPositionTracks(details);
     const { enemyDeaths, enemyDownsDeaths } = getFightDownsDeaths(details);
-    const kills = enemyTargetsPresent || squadPlayers.length > 0
-        ? enemyDeaths
-        : Math.max(0, Number(summary?.enemyDeaths || 0));
-    const downs = enemyTargetsPresent || squadPlayers.length > 0
-        ? Math.max(0, enemyDownsDeaths - enemyDeaths)
-        : Math.max(0, Number(summary?.enemyDowns || 0));
-    const timeToFirstEnemyDownMs = getFirstReplayTime(enemyTargets, 'down');
-    const timeToFirstEnemyDeathMs = getFirstReplayTime(enemyTargets, 'dead');
-    const commanderDiedAtMs = getFirstReplayTime([commander], 'dead');
-    const squadDeathTimes = squadPlayers.flatMap((player: any) => getReplayTimes(player, 'dead'));
-    const enemyDeathTimes = enemyTargets.flatMap((target: any) => getReplayTimes(target, 'dead'));
+    const kills = enemyDeaths;
+    const downs = Math.max(0, enemyDownsDeaths - enemyDeaths);
+    const timeToFirstEnemyDownMs = getFirstReplayTime(details, enemyIds, 'down', tracks);
+    const timeToFirstEnemyDeathMs = getFirstReplayTime(details, enemyIds, 'dead', tracks);
+    const commanderDiedAtMs = getFirstReplayTime(details, [commander.id], 'dead', tracks);
+    const squadDeathTimes = squad.flatMap((entity: any) => getReplayTimes(details, entity.id, 'dead', tracks));
+    const enemyDeathTimes = enemyIds.flatMap((id: number) => getReplayTimes(details, id, 'dead', tracks));
     const squadDeathsAfterTagDeath = commanderDiedAtMs !== null
         ? squadDeathTimes.filter((time: number) => time > commanderDiedAtMs).length
         : null;
@@ -532,17 +473,20 @@ export function ingestLogCommanderStats(log: any, idx: number, commanders: Map<s
             : null
         )
         : null;
-    const alliesDown = squadPlayers.reduce((sum: number, p: any) => sum + Math.max(0, Number(p?.defenses?.[0]?.downCount || 0)), 0);
-    const alliesDead = squadPlayers.reduce((sum: number, p: any) => sum + Math.max(0, Number(p?.defenses?.[0]?.deadCount || 0)), 0);
-    const buffMap = details?.buffMap && typeof details?.buffMap === 'object' ? details.buffMap : {};
-    const skillMap = details?.skillMap && typeof details?.skillMap === 'object' ? details.skillMap : {};
-    const isBoon = makeIsBoon(details);
-    const { boonCount, boonUptimePct } = parseCommanderBoonUptime(commander, buffMap, isBoon);
-    const incomingDamageBySkill = collectIncomingSkillRows(commander?.totalDamageTaken, skillMap, buffMap);
-    const incomingBoonUptimes = collectIncomingBoonRows(commander, buffMap, durationMs, isBoon);
+    let alliesDown = 0;
+    let alliesDead = 0;
+    squad.forEach((entity: any) => {
+        const defense = getEntityDefenseTotals(details, entity.id);
+        alliesDown += Math.max(0, Number(defense?.downCount || 0));
+        alliesDead += Math.max(0, Number(defense?.deadCount || 0));
+    });
+    const boonRows = readCommanderBoonRows(details, commander.id);
+    const { boonCount, boonUptimePct } = parseCommanderBoonUptime(boonRows);
+    const incomingDamageBySkill = collectIncomingSkillRows(details, commander.id);
+    const incomingBoonUptimes = collectIncomingBoonRows(boonRows, durationMs);
     const movementMetrics = computeMovementMetrics(commanderPositions, durationMs);
     const bucketCount = Math.max(1, Math.ceil(Math.max(1, durationMs) / 5000));
-    const incomingDamageCumulative = extractCumulativeSeries(commander?.powerDamageTaken1S);
+    const incomingDamageCumulative = getEntityDamageTakenSeries(details, commander.id, { power: true });
     const incomingDamagePerSecond = toPerSecond(incomingDamageCumulative);
     const incomingDamageBuckets5s = bucket5s(incomingDamagePerSecond, bucketCount);
     const incomingBoonBuckets5s = (() => {
@@ -593,9 +537,7 @@ export function ingestLogCommanderStats(log: any, idx: number, commanders: Map<s
     }
     const row = commanders.get(key)!;
     if (characterName) row.characterNames.add(characterName);
-    const activeMs = Array.isArray(commander?.activeTimes) && typeof commander.activeTimes[0] === 'number'
-        ? Math.max(0, Number(commander.activeTimes[0] || 0))
-        : durationMs;
+    const activeMs = Math.max(0, getEntityActiveMs(details, commander.id, durationMs));
     row.professionTimeMs[profession] = (row.professionTimeMs[profession] || 0) + activeMs;
     row.fights += 1;
     row.wins += isWin ? 1 : 0;

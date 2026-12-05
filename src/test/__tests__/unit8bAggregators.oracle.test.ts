@@ -24,6 +24,7 @@ import {
 } from '../legacy/computePlayerAggregationEi';
 import { IncrementalAggregator } from '../../renderer/stats/incrementalAggregation';
 import { ingestLogCommanderStats } from '../../renderer/stats/computeCommanderStats';
+import { ingestLogCommanderStats as ingestLogCommanderStatsEi } from '../legacy/computeCommanderStatsEi';
 
 const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayersByClass: false };
 const FIGHT_FIELDS = ['wins', 'losses', 'totalSquadSizeAccum', 'totalEnemiesAccum', 'totalSquadDeaths', 'totalSquadKills',
@@ -135,4 +136,62 @@ describe('unit 8b sentinels — fight-level results', () => {
     });
 
     function details() { return { ...ei, native }; }
+});
+
+const commanderRow = (details: any, ingest = ingestLogCommanderStats) => {
+    const map = new Map<string, any>();
+    ingest({ filePath: 'anon.zevtc', status: 'success', details }, 0, map);
+    return [...map.values()][0];
+};
+
+describe('unit 8b oracle — commander stats', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const next = commanderRow({ ...ei, native });
+    const prev = commanderRow(ei, ingestLogCommanderStatsEi as any);
+
+    it('matches the frozen EI commander entry on every field, fight row included', () => {
+        expect(next).toEqual(prev);
+    });
+
+    it('is not vacuous', () => {
+        expect(next.account).toBe(prev.account);
+        expect(next.fights).toBe(1);
+        expect(next.incomingSkillMap.size).toBeGreaterThan(10);
+        expect(next.incomingBoonMap.size).toBeGreaterThan(5);
+        expect(next.boonEntriesSeen).toBeGreaterThan(5);
+        const fight = next.fightRows[0];
+        expect(fight.incomingDamageBuckets5s.some((v: number) => v > 0)).toBe(true);
+        expect(fight.incomingBoonUptimes.some((r: any) => r.buckets5s.length > 0)).toBe(true);
+        expect(fight.timeToFirstEnemyDownMs).not.toBeNull();
+        expect([fight.squadCount, fight.enemyCount, fight.kills, fight.downs]).toEqual([37, 32, 6, 9]);
+    });
+});
+
+describe('unit 8b sentinels — commander stats', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const withBlocks = (blocks: any) => ({ ...ei, native: { ...native, blocks } });
+
+    it('no position tracks: enemy down/death timing is unknown (null), not zero', () => {
+        const { tracks: _t, ...replay } = native.blocks.replay;
+        const row = commanderRow(withBlocks({ ...native.blocks, replay }));
+        const fight = row.fightRows[0];
+        expect([fight.timeToFirstEnemyDownMs, fight.timeToFirstEnemyDeathMs, fight.hadEarlyDown, fight.wasStalledPush]).toEqual([null, null, null, null]);
+        expect(fight.kills).toBe(6);
+    });
+
+    it('no boons block: no boon entries and a flat zero boon line, though EI buffUptimes is still there', () => {
+        const { boons: _b, ...blocks } = native.blocks;
+        const row = commanderRow(withBlocks(blocks));
+        expect([row.boonEntriesSeen, row.incomingBoonMap.size]).toEqual([0, 0]);
+        expect(row.fightRows[0].incomingBoonBuckets5s.every((v: number) => v === 0)).toBe(true);
+    });
+
+    it('no tagged squad entity: no commander row, even if EI still flags hasCommanderTag', () => {
+        const entities = native.entities.map((e: any) => {
+            const { commander: _c, ...rest } = e;
+            return rest;
+        });
+        expect(ei.players.some((p: any) => p.hasCommanderTag)).toBe(true);
+        expect(commanderRow({ ...ei, native: { ...native, entities } })).toBeUndefined();
+    });
 });

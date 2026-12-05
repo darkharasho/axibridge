@@ -146,6 +146,13 @@ export const getEntityProfession = (entity: NativeEntityLike | null | undefined)
 };
 
 /**
+ * Native commander-tag evidence: the entity carried a tag for at least one
+ * segment (`commander.segments`). EI's `players[].hasCommanderTag`.
+ */
+export const hasEntityCommanderTag = (entity: NativeEntityLike | null | undefined): boolean =>
+    Array.isArray((entity as any)?.commander?.segments) && (entity as any).commander.segments.length > 0;
+
+/**
  * Entities keyed by native id — the join key that replaces EI's positional
  * `statsTargets[i]` ↔ `targets[i]` alignment.
  */
