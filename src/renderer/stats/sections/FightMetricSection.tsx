@@ -7,6 +7,7 @@ import { PillToggleGroup } from '../ui/PillToggleGroup';
 import { useStatsSharedContext } from '../StatsViewContext';
 import type { StatsTocIcon } from '../hooks/useStatsNavigation';
 import { ChartTooltipBox } from '../ui/ChartTooltip';
+import { sanitizeWvwLabel } from '../utils/labelUtils';
 
 export type FightMetricPlayer = {
     key: string;
@@ -135,12 +136,6 @@ export const FightMetricSection = ({
 }: FightMetricSectionProps) => {
     const { expandedSection, openExpandedSection, closeExpandedSection, renderProfessionIcon } = useStatsSharedContext();
     const isExpanded = expandedSection === sectionId;
-
-    const sanitizeWvwLabel = (value: string) => String(value || '')
-        .replace(/^Detailed\s*WvW\s*-\s*/i, '')
-        .replace(/^World\s*vs\s*World\s*-\s*/i, '')
-        .replace(/^WvW\s*-\s*/i, '')
-        .trim();
 
     const playerColor = selectedPlayer ? getProfessionColor(selectedPlayer.profession) : '#818cf8';
 

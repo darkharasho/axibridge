@@ -8,6 +8,7 @@ import { parseTimestamp } from '../utils/timestampUtils';
 import { useStatsSharedContext } from '../StatsViewContext';
 import { getWvwTeamColor, WVW_TEAM_COLOR_META, WVW_TEAM_COLOR_ORDER, type WvwTeamColor } from '../../../shared/wvwTeams';
 import { expandedPaneProps } from './expandedPane';
+import { sanitizeWvwLabel } from '../utils/labelUtils';
 
 const rowToColor = (row: any): WvwTeamColor => row?.color ?? getWvwTeamColor(Number(row?.teamId));
 
@@ -71,11 +72,7 @@ export const FightBreakdownSection = ({
                 minute: '2-digit'
             })
             : '--';
-        const mapLabel = fight?.fullLabel || String(fight?.mapName || fight?.map || 'Unknown Map')
-            .replace(/^Detailed\s*WvW\s*-\s*/i, '')
-            .replace(/^World\s*vs\s*World\s*-\s*/i, '')
-            .replace(/^WvW\s*-\s*/i, '')
-            .trim();
+        const mapLabel = fight?.fullLabel || sanitizeWvwLabel(fight?.mapName || fight?.map || 'Unknown Map');
         return `${dateLabel} • ${mapLabel}`;
     };
 
