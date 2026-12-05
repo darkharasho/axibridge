@@ -33,6 +33,8 @@ import {
     getEntityTargetStats,
     getEntityDamageModTotals,
     getEntitySelfEffectRows,
+    getDamageModCatalog,
+    getPersonalDamageMods,
 } from '@axiapps/bridge-metrics/nativePlayerTotals';
 
 const report = () => ({
@@ -54,13 +56,13 @@ describe('buildNativeCarrySet', () => {
     });
 
     it('never carries a catalog no migrated reader needs', () => {
-        // `catalogs.skills` (unit 4), `catalogs.buffs` (unit 5a) and
-        // `catalogs.minions` (unit 8a) are whitelisted narrowly —
-        // `catalogs.damage_mods` has no reader yet and must stay absent even
-        // though the report carries it.
-        const out = buildNativeCarrySet({ ...report(), catalogs: { ...report().catalogs, damage_mods: { 4: 'w' } } }) as any;
-        expect(Object.keys(out.catalogs).sort()).toEqual(['buffs', 'minions', 'skills']);
-        expect(out.catalogs.damage_mods).toBeUndefined();
+        // `catalogs.skills` (unit 4), `catalogs.buffs` (unit 5a),
+        // `catalogs.minions` (unit 8a) and `catalogs.damage_mods` (unit 8b)
+        // are whitelisted narrowly — any other catalog a future axilog adds
+        // stays absent until a reader needs it.
+        const out = buildNativeCarrySet({ ...report(), catalogs: { ...report().catalogs, damage_mods: { 4: 'w' }, future: { 5: 'v' } } }) as any;
+        expect(Object.keys(out.catalogs).sort()).toEqual(['buffs', 'damage_mods', 'minions', 'skills']);
+        expect(out.catalogs.future).toBeUndefined();
     });
 
     it('returns null for a non-report so the seam can attach nothing', () => {
@@ -228,15 +230,17 @@ describe('carry-set — unit 8a (player aggregation)', () => {
         expect(CARRIED_PATHS).toContain('blocks.damage_mods.by_entity');
         expect(CARRIED_PATHS).toContain('blocks.self_effects');
         expect(CARRIED_PATHS).not.toContain('blocks.damage_mods');
+        expect(CARRIED_PATHS).toContain('blocks.damage_mods.personal');
+        expect(CARRIED_PATHS).toContain('catalogs.damage_mods');
         expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
     });
 
-    it('carries damage_mods.by_entity and leaves damage_mods.personal behind', () => {
+    it('carries damage_mods.by_entity and (unit 8b) damage_mods.personal', () => {
         const out = buildNativeCarrySet({
             axilog: { schema: '1.0' }, entities: [], coverage: {},
             blocks: { damage_mods: { by_entity: { 0: { overall: { 10: { hit_count: 1 } } } }, personal: { Firebrand: [10] } } },
         }) as any;
-        expect(out.blocks.damage_mods).toEqual({ by_entity: { 0: { overall: { 10: { hit_count: 1 } } } } });
+        expect(out.blocks.damage_mods).toEqual({ by_entity: { 0: { overall: { 10: { hit_count: 1 } } } }, personal: { Firebrand: [10] } });
     });
 
     it('omits blocks.minions when axilog omitted it, rather than inventing one', () => {
@@ -438,6 +442,12 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
             }
             expect(squad.some((e: any) => Object.keys(getEntityDamageModTotals(details, e.id)?.outgoing ?? {}).length > 0)).toBe(true);
             expect(squad.some((e: any) => (getEntitySelfEffectRows(details, e.id)?.length ?? 0) > 0)).toBe(true);
+
+            // Unit 8b — catalogs.damage_mods + damage_mods.personal.
+            expect(getDamageModCatalog(details)).toEqual(getDamageModCatalog(full));
+            expect(Object.keys(getDamageModCatalog(details)).length).toBeGreaterThan(0);
+            expect(getPersonalDamageMods(details)).toEqual(getPersonalDamageMods(full));
+            expect(getPersonalDamageMods(details)).not.toBeNull();
             const minionNames = squad.flatMap((e: any) => Object.keys(getEntityMinionDamageTaken(details, e.id) ?? {}));
             expect(minionNames.length).toBeGreaterThan(0);
             expect(minionNames.every((n: string) => n !== 'Unknown')).toBe(true);

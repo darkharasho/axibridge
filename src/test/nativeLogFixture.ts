@@ -195,6 +195,7 @@ export const buildNativeLog = (
         native: {
             axilog: { schema: '1.0', version: 'test' },
             encounter: {
+                duration_ms: options.durationMs ?? 60_000,
                 markers: options.markers ?? [],
                 ground_markers: options.groundMarkers ?? [],
                 log_start_ms: options.logStartMs ?? 0,

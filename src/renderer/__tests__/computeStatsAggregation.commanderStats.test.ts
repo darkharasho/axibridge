@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 /**
  * The commander's native position track, in WORLD INCHES.
@@ -37,6 +38,9 @@ const nativeTrack = (account: string, points: Array<[number, number]>) => ({
     },
 });
 
+// Kills and downs are native since unit 8b (curated per_target detail, which
+// has no phases): each player's per-target downed/killed are restated as one
+// phase-0 row carrying the same totals EI summed across phases.
 describe('computeStatsAggregation (commander stats)', () => {
     it('aggregates commander-led fights into commanderStats with per-fight trends', () => {
         const commanderAccount = 'tag.1234';
@@ -44,7 +48,7 @@ describe('computeStatsAggregation (commander stats)', () => {
             {
                 status: 'success',
                 filePath: 'commander-1',
-                details: {
+                details: withPlayerStatsNative({
                     timeStartStd: '2026-02-10T01:00:00Z',
                     durationMS: 60_000,
                     native: nativeTrack('tag.1234', [[0, 0], [100, 0], [100, 0], [200, 0], [200, 0]]),
@@ -65,7 +69,7 @@ describe('computeStatsAggregation (commander stats)', () => {
                             },
                             defenses: [{ downCount: 1, deadCount: 1, damageTaken: 12_000 }],
                             dpsAll: [{ damage: 40_000 }],
-                            statsTargets: [[{ downed: 3, killed: 2 }, { downed: 2, killed: 1 }]],
+                            statsTargets: [[{ downed: 5, killed: 3 }]],
                             buffUptimes: [{ id: 1, buffData: [{ uptime: 50, presence: 50 }] }],
                             support: [{ boonStrips: 12, condiCleanse: 6 }]
                         },
@@ -79,7 +83,7 @@ describe('computeStatsAggregation (commander stats)', () => {
                             },
                             defenses: [{ downCount: 2, deadCount: 2, damageTaken: 8_000 }],
                             dpsAll: [{ damage: 15_000 }],
-                            statsTargets: [[{ downed: 2, killed: 1 }, { downed: 1, killed: 0 }]],
+                            statsTargets: [[{ downed: 3, killed: 1 }]],
                             support: [{}]
                         }
                     ],
@@ -91,12 +95,12 @@ describe('computeStatsAggregation (commander stats)', () => {
                             dead: [[18_000, 0], [28_000, 0]]
                         }
                     }]
-                }
+                })
             },
             {
                 status: 'success',
                 filePath: 'commander-2',
-                details: {
+                details: withPlayerStatsNative({
                     timeStartStd: '2026-02-10T01:05:00Z',
                     durationMS: 120_000,
                     native: nativeTrack('tag.1234', [[0, 0], [0, 0], [50, 0], [100, 0], [100, 0]]),
@@ -114,7 +118,7 @@ describe('computeStatsAggregation (commander stats)', () => {
                             activeTimes: [120_000],
                             defenses: [{ downCount: 0, deadCount: 0, damageTaken: 6_000 }],
                             dpsAll: [{ damage: 30_000 }],
-                            statsTargets: [[{ downed: 1, killed: 1 }, { downed: 1, killed: 0 }]],
+                            statsTargets: [[{ downed: 2, killed: 1 }]],
                             buffUptimes: [{ id: 1, buffData: [{ uptime: 100, presence: 100 }] }],
                             support: [{ boonStrips: 3, condiCleanse: 4 }]
                         },
@@ -125,7 +129,7 @@ describe('computeStatsAggregation (commander stats)', () => {
                             notInSquad: false,
                             defenses: [{ downCount: 1, deadCount: 1, damageTaken: 7_000 }],
                             dpsAll: [{ damage: 12_000 }],
-                            statsTargets: [[{ downed: 1, killed: 2 }, { downed: 0, killed: 1 }]],
+                            statsTargets: [[{ downed: 1, killed: 3 }]],
                             support: [{}]
                         }
                     ],
@@ -137,7 +141,7 @@ describe('computeStatsAggregation (commander stats)', () => {
                             dead: [[21_000, 0], [40_000, 0]]
                         }
                     }]
-                }
+                })
             }
         ];
 

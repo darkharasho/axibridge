@@ -220,15 +220,23 @@ describe('aggregator frame export/merge', () => {
     });
 
     it('unions personalDamageModKeys and first-wins damageModMap across frames', () => {
-        // No native fixture carries personalDamageMods, so inject them onto a
-        // shallow details copy (the players array stays shared by reference).
-        const withMods = (log: any, mods: Record<string, number[]>, modMap: Record<string, any>) => ({
+        // No native fixture carries the modifier catalog or the personal
+        // classification (both native since unit 8b), so inject them onto a
+        // shallow copy of details.native (players stay shared by reference).
+        const withMods = (log: any, mods: Record<string, number[]>, catalog: Record<string, any>) => ({
             ...log,
-            details: { ...log.details, personalDamageMods: mods, damageModMap: modMap },
+            details: {
+                ...log.details,
+                native: {
+                    ...log.details.native,
+                    catalogs: { ...log.details.native.catalogs, damage_mods: catalog },
+                    blocks: { ...log.details.native.blocks, damage_mods: { ...(log.details.native.blocks?.damage_mods ?? {}), personal: mods } },
+                },
+            },
         });
         const logs = [
-            withMods(LOGS[0], { Guardian: [111, 222] }, { d111: { name: 'first', icon: 'a', description: '', incoming: false } }),
-            withMods(LOGS[1], { Necromancer: [222, 333] }, { d111: { name: 'second', icon: 'b', description: '', incoming: true } }),
+            withMods(LOGS[0], { Guardian: [111, 222] }, { 111: { name: 'first', icon: 'a', description: '' } }),
+            withMods(LOGS[1], { Necromancer: [222, 333] }, { 111: { name: 'second', icon: 'b', description: '' } }),
         ];
 
         const frame = framesFor([logs[0]])[0];

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { IncrementalAggregator, computeStatsSync } from '../incrementalAggregation';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 /**
  * Read at runtime rather than `import`ed: a static import of these fixtures
  * gives `tsc --noEmit` a multi-megabyte structural literal to infer, and
@@ -21,7 +22,9 @@ const makeLogs = (...fixtures: any[]) =>
     fixtures.map((f, i) => ({
         id: `log-${i}`,
         filePath: `test-${i}.zevtc`,
-        details: f,
+        // EI fixtures restated as native rows: the detailed-roster gate and
+        // the per-player totals read native since units 8a/8b.
+        details: f?.native ? f : withPlayerStatsNative({ ...f }),
     }));
 
 const ARENA = {
@@ -204,6 +207,9 @@ describe('squadCompByFight — commander from squad roles', () => {
             p.name = `Player ${i}`;
             p.hasCommanderTag = tagged && i === 0;
         });
+        // Squad composition reads native entities (unit 8b); this EI fixture
+        // has none, so restate its roster (and the tag) as native rows.
+        withPlayerStatsNative(details);
         if (squad) details.native = { ...(details.native ?? {}), squad };
         return details;
     };

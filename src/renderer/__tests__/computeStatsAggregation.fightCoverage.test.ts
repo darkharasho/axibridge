@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 describe('computeStatsAggregation (fight coverage)', () => {
     it('keeps non-detailed uploads visible in timeline and fight breakdown', () => {
@@ -8,7 +9,7 @@ describe('computeStatsAggregation (fight coverage)', () => {
                 status: 'success',
                 filePath: 'log-1',
                 uploadTime: 1700000000000,
-                details: {
+                details: withPlayerStatsNative({
                     uploadTime: 1700000000000,
                     durationMS: 60000,
                     success: true,
@@ -28,7 +29,7 @@ describe('computeStatsAggregation (fight coverage)', () => {
                     targets: [{ profession: 'Necromancer', isFake: false }],
                     skillMap: {},
                     buffMap: {}
-                }
+                })
             },
             {
                 status: 'success',

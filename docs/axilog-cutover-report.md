@@ -1398,6 +1398,98 @@ minion rows); and the roster iteration itself (identity, commander tag, the dist
 `characterNames`, fight timestamps, the revive-summary key). The special-buff `statesPerSource`
 output half still has no native source (follow-up 12).
 
+
+### Unit 8b — fight-level results, commander stats, incremental aggregation (2026-12-04)
+
+Fight-level results now have ONE implementation, on native, in
+`packages/bridge-metrics/src/computePlayerAggregation.ts`: `getFightDownsDeaths` (squad from
+`blocks.defenses`, enemy from curated `per_target.detail`), `getFightOutcome`, `getFightSquadCount`,
+`getFightFriendlyCount`, `getFightEnemyCount`, `getFightEnemyClassLabels` and `hasNativeSquad`, over
+a new `curatedTargetEntities` beside `curatedTargetPredicate` (`nativeDamage.ts`). The private EI
+copies in `computeCommanderStats.ts` and `incrementalAggregation.resolveFightOutcomeForDisplay` are
+deleted and call the shared helpers, as do `computePlayerAggregation`'s own wins/losses, squad size,
+enemy count and enemy professions and the incremental timeline entry and enemy-class fallback.
+`computeCommanderStats` reads the commander's fight entirely from native, and `incrementalAggregation`
+moved its own EI reads slice by slice. Oracles: `src/test/__tests__/unit8bAggregators.oracle.test.ts`
+(26 tests) against frozen copies `src/test/legacy/computeCommanderStatsEi.ts`,
+`src/test/legacy/incrementalAggregationEi.ts` (the four slices, verbatim) and the existing
+`computePlayerAggregationEi.ts`; corpus checks `scripts/corpus-oracle/checks/unit8b.ts`. No axilog
+or schema change. Plan: `docs/superpowers/plans/2026-12-04-axilog-native-unit8b-aggregators.md`.
+
+**Field map** (fixture: 37 squad, 4 friendly, 32 enemy players):
+
+| EI read | Native source | Result |
+|---|---|---|
+| squad `defenses[0].{downCount,deadCount}` summed | `defenses…{downs_taken,deaths}` over squad entities | 13 / 0 both |
+| `statsTargets[t][].{downed,killed}` summed | curated `per_target[t].detail.{downed,killed}` | 15 / 6 both |
+| `partitionSquadPlayers(players)` squad / pug primaries | distinct account keys of active squad / `friendly_player` entities | 37 / 4 both |
+| `targets.filter(!isFake)` count and `profession` | `curatedTargetEntities` (enemy players), `elite_spec` | 32, 15 classes equal |
+| commander `hasCommanderTag` + `activeTimes[0]` | `entity.commander.segments` + `replay.by_entity[id].active_ms` | same entity |
+| commander `defenses[0]` (downs, deaths, damage taken, barrier, strips, CC) | `getEntityDefenseTotals` (unit 8a) | equal |
+| commander boon `buffUptimes` (`stacking ? presence : uptime`) and `statesPerSource` | `boons…uptime_pct` and `per_source.by_source` | equal, 5 s buckets included |
+| commander `totalDamageTaken` + `skillMap`/`buffMap` names | `getEntityIncomingSkillRows` + `getSkillInfo` (buff-catalog condition fallback by id) | equal, names and icons |
+| commander `powerDamageTaken1S` | `series…power_damage_taken` | 37/37 players equal |
+| squad/target `combatReplayData.{down,dead}` | `replay.by_entity[id].{down,dead}` (squad) / `replay.tracks.by_entity[id].{down,dead}_intervals` (enemies) | 37/37 and 32/32 identical |
+| `damageTaken1S` / `defenses[0].damageTaken` (incoming per second) | `series…damage_taken` / `damage…taken` | 37/37 equal |
+| `damage1S[0]` (replay DPS samples, damage spikes) | `series…damage` | 37/37 equal |
+| `players[]` group / profession / tag (squad composition) | `subgroup` / `elite_spec` / `commander` | equal |
+| `damageModMap` / `personalDamageMods` | `catalogs.damage_mods` (incoming = negative id) / `damage_mods.personal` | 59/59 mods, every personal key |
+| `details.durationMS` (replay payload, squad comp) | `encounter.duration_ms` | equal |
+
+The whole frozen-EI `CommanderEntry` for the fixture's commander is deep-equal (fight row included).
+Corpus-check measurement on the fixture: `unit8b.fight` 8/8, `enemyClasses` 15/15, `aggregatorFight`
+4/4, `commander` 240/240, `incomingDamage` 14/14, `squadComp` 51/51, `replayDamage` 3/3,
+`damageMods` 155/155, and the excluded `spikeOrder` twin 7/7.
+
+**Allowlist — one reviewed entry.** Same-second damage spikes were listed in roster order, which is
+EI `players[]` order on one side and native entity order on the other. Native now tie-breaks on the
+member key, as target-focus samples already did. Neither side is wrong; compared ordered by
+(time, key), and the time order is asserted.
+
+**What users will see.**
+- **EI-only logs are now timeline placeholders.** `logHasDetailedRoster` asks for a native squad
+  roster. A log with EI `players` but no `details.native` (an old cache entry, or EI JSON hydrated
+  from dps.report) used to count as a detailed fight and, since units 4-8a, contributed zero rows
+  everywhere. It now shows in the timeline and fight breakdown as a summary-only fight, like any
+  other upload without a roster, instead of diluting averages with fabricated zeros.
+- **Phase sums.** EI's fight-level downs/kills summed every `statsTargets` phase; native has no
+  phases. On axilog's single-phase EI output the numbers are identical.
+- Otherwise no displayed number moves on the fixture.
+
+**Traps.**
+- `combat_participant` is always true for squad members, so squad size cannot use it to drop
+  inactive members. A squad entity counts as inactive only when its damage, defenses, support, cc and
+  healing rows are all zero and it generated no boon. Native already folds relogs into one entity.
+- Enemy down/dead times live on the position tracks (`{ replay: true }`); squad ones on
+  `replay.by_entity`, which is always computed. Absent tracks read as unknown (`null`), as absent
+  `combatReplayData` did.
+- The non-WvW enemy count (`curatedTargetEntities`' combat-participant NPC branch) is unmeasured:
+  no PvE fixture exists.
+
+**Carry set.** Added `catalogs.damage_mods` (18.3 KB on the fixture) and
+`blocks.damage_mods.personal`. The boon-table frame projection stopped copying EI
+`players[].{selfBuffs,groupBuffs,squadBuffs}` and `buffMap`, which `buildBoonTables` has not read
+since unit 5a, so every persisted frame shrinks.
+
+**Tests restated.** `withPlayerStatsNative` (`src/test/nativePlayerStubs.ts`) gained enemy targets
+(`elite_spec`, fake targets as NPCs), `combatReplayData` down/dead (replay rows and tracks) and
+`buffUptimes` (boons, with `buffMap` as `catalogs.buffs`). Hand-built EI fixtures that now need native
+rows pass through it with every expected value kept; the commander test restates multi-phase
+`statsTargets` as one phase-0 row with the same totals. `nativeLogFixture` writes
+`encounter.duration_ms`.
+
+**`attendance.ts` needs no change.** It reads only the published rollup payload
+(`payload.stats.attendanceData`), never log details. That payload is built in
+`incrementalAggregation` from `playerStats` (`professionTimeMs`, `squadActiveMs`, `totalFightMs` —
+native since unit 8a — plus `characterNames` and the first/last-seen fight timestamps, which stay
+with 8a's remaining identity slice).
+
+**What remains.** In `incrementalAggregation`: `fightName` (the zone label, via the unit-2 shim) and
+the `durationMS` fallback in the boon-table projection. The private fight-outcome copies in
+`computeFightDiffMode.ts` and `computeTimelineAndMapData.ts` were outside this unit's scope and still
+read EI. Unit 8a's remaining slices (skill damage maps, mitigation, roster iteration/identity) are
+unchanged (follow-up 16).
+
 ---
 
 ## 6. Test evidence
@@ -1536,3 +1628,6 @@ Gates:
     skill damage maps, mitigation, the roster iteration and identity); see "What remains of unit 8a"
     under §5, Unit 8a. The `test-fixtures/native` regeneration (11/15) should also carry
     `blocks.minions`, `damage_mods.by_entity` and `self_effects`.
+17. **Finish the fight-outcome consolidation** — `computeFightDiffMode.ts` and
+    `computeTimelineAndMapData.ts` still keep private EI `getFightDownsDeaths`/`getFightOutcome`
+    copies; point them at the shared native helpers (unit 8b).

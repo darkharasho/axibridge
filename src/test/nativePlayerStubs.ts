@@ -12,7 +12,8 @@
  *   `withBreakdownNative` does. Entities already in `details.native` are kept
  *   and joined by `instid`, else by account;
  * - every EI target index `t` becomes an `enemy_player` entity `900 + t` (900
- *   is the id unit-4/7 stubs already use for "the enemy");
+ *   is the id unit-4/7 stubs already use for "the enemy"; `elite_spec` from the
+ *   target's `profession`; an `isFake` target becomes an `npc`);
  * - `activeTimes[0]` -> `replay.by_entity[id].active_ms`; `durationMS` ->
  *   `encounter.duration_ms`;
  * - `defenses[0]` -> `blocks.defenses` (+ `damage.taken`);
@@ -27,7 +28,12 @@
  * - `minions[]` -> `blocks.minions` + `catalogs.minions`;
  * - `damageModifiers` / `incomingDamageModifiers` (phase 0; EI incoming ids are
  *   already negative) -> `damage_mods.by_entity[id].overall`;
- * - `rotation` -> `blocks.rotation` casts (unless a stub already has them).
+ * - `rotation` -> `blocks.rotation` casts (unless a stub already has them);
+ * - `combatReplayData.{down,dead}` -> `replay.by_entity[id].{down,dead}` for
+ *   players and `replay.tracks.by_entity[900+t].{down,dead}_intervals` for
+ *   targets;
+ * - `buffUptimes` -> `blocks.boons` (`uptime_pct` = presence for intensity,
+ *   uptime for duration), with `buffMap` restated as `catalogs.buffs`.
  */
 const U32 = 2 ** 32;
 const unsigned = (id: number) => (id < 0 ? id + U32 : id);
@@ -114,7 +120,11 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
         Array.isArray(d.targets) ? d.targets.length : 0);
     for (let t = 0; t < maxTargets; t++) {
         if (!entities.some((e) => e.id === 900 + t)) {
-            entities.push({ id: 900 + t, role: 'enemy_player', profession: d.targets?.[t]?.profession });
+            const target = d.targets?.[t];
+            // EI target `profession` is the elite spec; a fake target is an NPC, not a curated enemy.
+            entities.push(target?.isFake
+                ? { id: 900 + t, role: 'npc', name: target?.name, combat_participant: true }
+                : { id: 900 + t, role: 'enemy_player', elite_spec: target?.profession, name: target?.name, combat_participant: true });
         }
     }
 
@@ -241,6 +251,52 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
                 };
             }
             mods[ids[i]] = { ...(mods[ids[i]] ?? {}), overall };
+        });
+    }
+    if (any((p) => p?.combatReplayData) || (d.targets ?? []).some((t: any) => t?.combatReplayData)) {
+        const replay = byEntity('replay');
+        const pairs = (v: any) => (Array.isArray(v) ? v.filter(Array.isArray).map((x: any) => [n(x[0]), n(x[1])]) : []);
+        players.forEach((p, i) => {
+            if (!p?.combatReplayData) return;
+            replay[ids[i]] = { ...(replay[ids[i]] ?? {}), down: pairs(p.combatReplayData.down), dead: pairs(p.combatReplayData.dead) };
+        });
+        const tracks = { ...(blocks.replay.tracks ?? {}), by_entity: { ...(blocks.replay.tracks?.by_entity ?? {}) } };
+        (d.targets ?? []).forEach((t: any, ti: number) => {
+            if (!t?.combatReplayData) return;
+            tracks.by_entity[900 + ti] = {
+                samples: [], dc_intervals: [], ...(tracks.by_entity[900 + ti] ?? {}),
+                down_intervals: pairs(t.combatReplayData.down), dead_intervals: pairs(t.combatReplayData.dead),
+            };
+        });
+        blocks.replay.tracks = tracks;
+    }
+    if (any((p) => Array.isArray(p?.buffUptimes))) {
+        const boons = byEntity('boons');
+        const buffs: Record<string, any> = { ...(catalogs.buffs ?? {}) };
+        for (const [k, v] of Object.entries<any>(d.buffMap ?? {})) {
+            const id = String(k).replace(/^b/, '');
+            if (buffs[id]) continue;
+            buffs[id] = {
+                name: v?.name,
+                kind: v?.classification === 'Boon' ? 'boon' : v?.classification === 'Condition' ? 'condition' : 'effect',
+                stacking: v?.stacking ? 'intensity' : 'duration',
+                ...(v?.icon ? { icon: v.icon } : {}),
+            };
+        }
+        catalogs.buffs = buffs;
+        players.forEach((p, i) => {
+            if (!Array.isArray(p?.buffUptimes)) return;
+            const rows: Record<string, any> = { ...(boons[ids[i]] ?? {}) };
+            for (const b of p.buffUptimes) {
+                const stacking = buffs[String(b?.id)]?.stacking === 'intensity';
+                const data = b?.buffData?.[0] ?? {};
+                rows[String(b?.id)] = {
+                    uptime_pct: n(stacking ? data.presence : data.uptime),
+                    ...(stacking ? { avg_stacks: n(data.uptime) } : {}),
+                    generation: {},
+                };
+            }
+            boons[ids[i]] = rows;
         });
     }
     if (any((p) => Array.isArray(p?.rotation))) {

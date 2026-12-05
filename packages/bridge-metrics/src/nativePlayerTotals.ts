@@ -325,3 +325,38 @@ export const getEntitySelfEffectRows = (details: any, entityId: number): NativeS
         ...(typeof v?.avg_stacks === 'number' ? { avgStacks: v.avg_stacks } : {}),
     }));
 };
+
+export interface NativeDamageModMeta { name: string; icon: string; description: string; incoming: boolean }
+
+/**
+ * `catalogs.damage_mods` under EI's `damageModMap` spelling: keyed
+ * `d<signed id>`, `incoming` from the sign of the id (native has no flag —
+ * the sign IS the direction, as in `blocks.damage_mods`). `{}` when the
+ * catalog is absent.
+ */
+export const getDamageModCatalog = (details: any): Record<string, NativeDamageModMeta> => {
+    const catalog = details?.native?.catalogs?.damage_mods;
+    const out: Record<string, NativeDamageModMeta> = {};
+    if (!catalog || typeof catalog !== 'object') return out;
+    for (const [id, entry] of Object.entries<any>(catalog)) {
+        const signed = Number(id);
+        if (!Number.isFinite(signed)) continue;
+        out[`d${signed}`] = {
+            name: String(entry?.name ?? ''),
+            icon: String(entry?.icon ?? ''),
+            description: String(entry?.description ?? ''),
+            incoming: signed < 0,
+        };
+    }
+    return out;
+};
+
+/**
+ * `blocks.damage_mods.personal` (spec -> signed modifier ids), EI's
+ * `personalDamageMods`. `null` when absent: UNCLASSIFIED, never "nothing is
+ * personal".
+ */
+export const getPersonalDamageMods = (details: any): Record<string, number[]> | null => {
+    const personal = details?.native?.blocks?.damage_mods?.personal;
+    return personal && typeof personal === 'object' ? personal : null;
+};

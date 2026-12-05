@@ -58,7 +58,7 @@ describe('MVP profiles scoring', () => {
     const reviver = (account: string, over: any) => ({ ...player(account, over), ...over.extra });
     const coveredLog = {
       status: 'success', filePath: 'covered.zevtc',
-      details: { durationMS: 60_000, skillMap: {}, buffMap: {}, targets: [], players: [
+      details: withPlayerStatsNative({ durationMS: 60_000, skillMap: {}, buffMap: {}, targets: [], players: [
         reviver('cover.1', { revives: 1, extra: {
           combatReplayData: { down: [], dead: [] },
           rotation: [{ id: 1066, skills: [{ castTime: 3000, duration: 3000 }] }],
@@ -66,12 +66,12 @@ describe('MVP profiles scoring', () => {
         reviver('downed.3', { extra: {
           combatReplayData: { down: [[1000, 5000]], dead: [] }, rotation: [],
         } }),
-      ] },
+      ] }),
     };
     const uncoveredLog = {
       status: 'success', filePath: 'uncovered.zevtc',
-      details: { durationMS: 60_000, skillMap: {}, buffMap: {}, targets: [],
-        players: [player('nocover.2', { revives: 12 })] },
+      details: withPlayerStatsNative({ durationMS: 60_000, skillMap: {}, buffMap: {}, targets: [],
+        players: [player('nocover.2', { revives: 12 })] }),
     };
 
     const { stats } = computeStatsSync({

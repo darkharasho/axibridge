@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
 import { DEFAULT_ENABLED_TOP_STATS } from '../stats/topStatsCatalog';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 const settings = {
     showTopStats: true,
@@ -24,7 +25,7 @@ function makeLog(rows: any[]) {
     return {
         status: 'success',
         filePath: 'log-1',
-        details: {
+        details: withPlayerStatsNative({
             durationMS: 60_000,
             players: [{
                 account: 'taker.1',
@@ -42,7 +43,7 @@ function makeLog(rows: any[]) {
             targets: [],
             skillMap: Object.fromEntries(rows.map((r: any) => [`s${r.id}`, { name: `Skill-${r.id}`, icon: `${r.id}.png` }])),
             buffMap: {},
-        },
+        }),
     };
 }
 

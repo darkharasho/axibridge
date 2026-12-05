@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 const squadEntry = (account: string, name: string, profession: string, over: any = {}) => ({
     account, name, profession, notInSquad: false,
@@ -44,7 +45,7 @@ describe('computeStatsAggregation (duplicate player entries)', () => {
         status: 'success',
         filePath: 'dup-log-21',
         uploadTime: 1700000000000,
-        details: {
+        details: withPlayerStatsNative({
             uploadTime: 1700000000000,
             durationMS: 411000,
             success: false,
@@ -52,7 +53,7 @@ describe('computeStatsAggregation (duplicate player entries)', () => {
             targets: [{ profession: 'Necromancer', isFake: false }],
             skillMap: {},
             buffMap: {}
-        }
+        })
     }];
 
     it('counts 43 (+4) distinct people, matching the real squad', () => {

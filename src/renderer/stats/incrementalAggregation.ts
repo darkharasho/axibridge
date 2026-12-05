@@ -7,7 +7,6 @@ import { getProfessionColor } from '../../shared/professionUtils';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName } from './utils/labelUtils';
 import { buildBoonTables, buildBoonLeaderboards } from '../../shared/boonGeneration';
-import { partitionSquadPlayers } from '../../shared/playerIdentity';
 import { shareIdentity } from '../../shared/shareIdentity';
 
 import {
@@ -20,6 +19,12 @@ import {
     PlayerStats,
     DamageMitigationRow,
     DamageMitigationTotals,
+    getFightOutcome,
+    getFightSquadCount,
+    getFightFriendlyCount,
+    getFightEnemyCount,
+    getFightEnemyClassLabels,
+    hasNativeSquad,
 } from './computePlayerAggregation';
 import type { PlayerAggregationAccumulators, PlayerAggregationOptions } from './computePlayerAggregation';
 
@@ -62,7 +67,10 @@ import {
     decodeSeries, type NativeSeries,
     hasCcTakenEvents, readCcTakenEvents,
 } from '@axiapps/bridge-metrics/nativeSeries';
-import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityDamageSeries, getEntityDamageTakenSeries, getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage';
+import { getDamageModCatalog, getPersonalDamageMods } from '@axiapps/bridge-metrics/nativePlayerTotals';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import { collectBoonSourceSkills } from '@axiapps/bridge-metrics/nativeBoons';
 import { resolveMapFromDetails, computeFightAvgPosition, buildFightLabelV2 } from '../../shared/mapUtils';
 import { findNearestLandmark } from '../../shared/wvwLandmarks';
@@ -70,8 +78,16 @@ import { TRACKED_REPLAY_STATE_IDS } from '../../shared/replayBuffs';
 import { resolveSquadRoleCommanderAccount } from './utils/squadRoleCommander';
 import type { ReplayFightPayload, ReplayDpsSample, ReplayKillEvent, DamageSpikeEvent, RallyEvent, TargetFocusSample, CcTakenEvent, ReplayTickRate } from './map/replayTypes';
 
-function memberKey(p: any): string {
-    return String(p?.account || p?.name || '');
+/**
+ * Fight duration from native `encounter.duration_ms` (unit 8b). EI's
+ * `durationMS` has been the parse shim's projection of the same field since
+ * unit 2.
+ */
+const fightDurationMs = (details: any): number => Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
+
+/** Replay member key: account, else character — EI's `account || name`. */
+function memberKey(entity: any): string {
+    return String(entity?.account || entity?.character || '');
 }
 
 /**
@@ -107,11 +123,14 @@ function rollingMedian(arr: number[], windowEnd: number, windowSize: number): nu
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/**
+ * Per-member damage spikes from the native cumulative `series.damage` lane
+ * (unit 8b; EI's `damage1S[0]`, equal 37/37 on the fixture).
+ */
 function computeDamageSpikeEvents(details: any): DamageSpikeEvent[] {
     const events: DamageSpikeEvent[] = [];
-    for (const p of details?.players ?? []) {
-        if (p?.isFake || p?.notInSquad) continue;
-        const cumulative: number[] = p?.damage1S?.[0] ?? [];
+    for (const p of squadEntities(details?.native ?? {})) {
+        const cumulative: number[] = getEntityDamageSeries(details, p.id);
         if (cumulative.length < 2) continue;
         const perSecond: number[] = [];
         for (let i = 1; i < cumulative.length; i++) {
@@ -127,7 +146,10 @@ function computeDamageSpikeEvents(details: any): DamageSpikeEvent[] {
             }
         }
     }
-    events.sort((a, b) => a.timeMs - b.timeMs);
+    // Same-second spikes tie-break on the member key, as target-focus samples
+    // do: roster order is not an order (EI's players[] and native's entities
+    // list members differently).
+    events.sort((a, b) => a.timeMs - b.timeMs || a.memberKey.localeCompare(b.memberKey));
     return events;
 }
 
@@ -184,10 +206,9 @@ function computeTargetFocusSamples(details: any, enemies: SquadMemberMovement[])
     return samples;
 }
 
-/** True when the log's details carry a player roster. */
+/** True when the log's details carry a native squad roster. */
 export function logHasDetailedRoster(log: any): boolean {
-    const players = Array.isArray(log?.details?.players) ? log.details.players : [];
-    return players.length > 0;
+    return hasNativeSquad(log?.details);
 }
 
 export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { precisePositions?: boolean }): ReplayFightPayload | null {
@@ -216,7 +237,7 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
     const fightId = String(log?.id || log?.filePath || `fight-${fightIndex}`);
     const label = buildFightLabelV2({
         zone: String(zone),
-        durationMs: Number(details?.durationMS) || 0,
+        durationMs: fightDurationMs(details),
         avgPosition,
     });
 
@@ -251,7 +272,7 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
         // share near-identical upload times, which picked the wrong "newest".
         timestampMs: resolveFightTimestamp(details, log)
             || Number(log?.uploadTime ? log.uploadTime * 1000 : log?.timestampMs ?? 0),
-        durationMs: Number(details?.durationMS) || 0,
+        durationMs: fightDurationMs(details),
         mapKey,
         mapImageUrl: arena?.image_url ?? null,
         mapSize: arena ? replayCanvas(arena) : null,
@@ -302,18 +323,18 @@ function readTickRate(nativeReport: any): ReplayTickRate | null {
     return { avg, min, perSecond };
 }
 
+/** Squad DPS per second from the native cumulative `series.damage` lanes (EI `damage1S[0]`). */
 function computeSquadDpsSamples(details: any): ReplayDpsSample[] {
-    const squad = Array.isArray(details?.players) ? details.players.filter((p: any) => !p?.notInSquad && !p?.isFake) : [];
+    const squad = squadEntities(details?.native ?? {}).map((e) => getEntityDamageSeries(details, e.id));
     if (!squad.length) return [];
-    const seriesLen = Math.max(...squad.map((p: any) => p?.damage1S?.[0]?.length ?? 0));
+    const seriesLen = Math.max(...squad.map((arr) => arr.length));
     if (seriesLen === 0) return [];
 
     const samples: ReplayDpsSample[] = [];
     for (let t = 1; t < seriesLen; t++) {
         let total = 0;
-        for (const p of squad) {
-            const arr = p?.damage1S?.[0];
-            if (!arr || arr.length <= t) continue;
+        for (const arr of squad) {
+            if (arr.length <= t) continue;
             total += (arr[t] - arr[t - 1]);
         }
         samples.push({ timeMs: t * 1000, squadDps: total });
@@ -520,16 +541,6 @@ interface StoredBoonTableLog {
 
 // ---- Helpers for incomingDamagePerSecond ----
 
-const normalizeCumulative = (value: any): number[] => {
-    if (!Array.isArray(value) || value.length === 0) return [];
-    const first = value[0];
-    if (typeof first === 'number') return value.map((e: any) => Number(e || 0));
-    if (Array.isArray(first) && first.length > 0 && typeof first[0] === 'number') {
-        return first.map((e: any) => Number(e || 0));
-    }
-    return [];
-};
-
 const toDeltas = (series: number[]) => {
     const out: number[] = [];
     for (let i = 0; i < series.length; i += 1) {
@@ -548,34 +559,13 @@ const toBuckets = (deltas: number[], size: number) => {
     return out;
 };
 
+/**
+ * Win/loss for the timeline. A log with a native squad roster answers from the
+ * shared native `getFightOutcome` (unit 8b deleted the inline EI copy that
+ * lived here); otherwise `success`, then the dashboard summary, else unknown.
+ */
 const resolveFightOutcomeForDisplay = (details: any, log: any): boolean | null => {
-    const players = Array.isArray(details?.players) ? details.players : [];
-    if (players.length > 0) {
-        // inline getFightOutcome
-        const squadPlayers = players.filter((p: any) => !p.notInSquad);
-        let squadDownsDeaths = 0;
-        let enemyDownsDeaths = 0;
-        squadPlayers.forEach((p: any) => {
-            const defenses = p.defenses?.[0];
-            if (!defenses) return;
-            squadDownsDeaths += Number(defenses.downCount || 0) + Number(defenses.deadCount || 0);
-        });
-        squadPlayers.forEach((p: any) => {
-            if (!p.statsTargets || p.statsTargets.length === 0) return;
-            p.statsTargets.forEach((targetStats: any) => {
-                if (!Array.isArray(targetStats)) return;
-                targetStats.forEach((phaseStats: any) => {
-                    if (!phaseStats) return;
-                    enemyDownsDeaths += Number(phaseStats.downed || 0) + Number(phaseStats.killed || 0);
-                });
-            });
-        });
-        if (squadDownsDeaths > 0 || enemyDownsDeaths > 0) {
-            return enemyDownsDeaths > squadDownsDeaths;
-        }
-        if (typeof details?.success === 'boolean') return details.success;
-        return false;
-    }
+    if (hasNativeSquad(details)) return getFightOutcome(details);
     if (typeof details?.success === 'boolean') return details.success;
     const summary = log?.dashboardSummary;
     if (summary && typeof summary === 'object') {
@@ -837,18 +827,17 @@ export class IncrementalAggregator {
 
         // Timeline entry (all logs)
         const details = log?.details;
-        const players = Array.isArray(details?.players) ? details.players : [];
-        const targets = Array.isArray(details?.targets) ? details.targets : [];
         const summary = log?.dashboardSummary && typeof log.dashboardSummary === 'object'
             ? log.dashboardSummary
             : null;
-        const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
-        const enemyTargets = targets.filter((t: any) => !t.isFake);
+        // Native roster counts (unit 8b): the shared fight-level helpers.
+        const nativeSquadCount = getFightSquadCount(details);
+        const nativeEnemyCount = getFightEnemyCount(details);
         const summarySquadCount = Math.max(0, Number(summary?.squadCount || 0));
         const summaryEnemyCount = Math.max(0, Number(summary?.enemyCount || 0));
-        const squadCount = squadPrimaries.length > 0 ? squadPrimaries.length : summarySquadCount;
-        const enemies = enemyTargets.length > 0 ? enemyTargets.length : summaryEnemyCount;
-        const friendlyCount = players.length > 0 ? squadPrimaries.length + pugPrimaries.length : squadCount;
+        const squadCount = nativeSquadCount > 0 ? nativeSquadCount : summarySquadCount;
+        const enemies = nativeEnemyCount > 0 ? nativeEnemyCount : summaryEnemyCount;
+        const friendlyCount = hasNativeSquad(details) ? nativeSquadCount + getFightFriendlyCount(details) : squadCount;
 
         const timestamp = resolveFightTimestamp(details, log);
 
@@ -880,23 +869,13 @@ export class IncrementalAggregator {
         // From here on, log is a "valid" log (has detailed roster)
         this.validLogCount++;
 
-        // 1. Merge damageModMap
-        const modMap = details?.damageModMap;
-        if (modMap && typeof modMap === 'object') {
-            for (const [key, value] of Object.entries(modMap)) {
-                if (!this.mergedDamageModMap[key] && value && typeof value === 'object') {
-                    const v = value as any;
-                    this.mergedDamageModMap[key] = {
-                        name: v.name ?? '',
-                        icon: v.icon ?? '',
-                        description: v.description ?? '',
-                        incoming: v.incoming ?? false,
-                    };
-                }
-            }
+        // 1. Merge the damage-modifier catalog and the personal classification
+        // (unit 8b: `catalogs.damage_mods`, `blocks.damage_mods.personal`).
+        for (const [key, value] of Object.entries(getDamageModCatalog(details))) {
+            if (!this.mergedDamageModMap[key]) this.mergedDamageModMap[key] = { ...value };
         }
-        const personalMods = details?.personalDamageMods;
-        if (personalMods && typeof personalMods === 'object') {
+        const personalMods = getPersonalDamageMods(details);
+        if (personalMods) {
             for (const ids of Object.values(personalMods)) {
                 if (Array.isArray(ids)) {
                     for (const id of ids) this.personalDamageModKeys.add(`d${id}`);
@@ -972,14 +951,9 @@ export class IncrementalAggregator {
         this.processSquadComp(log, idx);
 
         // 8. Enemy class fallback
-        if (details?.targets) {
-            details.targets.forEach((t: any) => {
-                if (t.isFake) return;
-                const rawName = (t.profession && t.profession !== 'Unknown') ? t.profession : (t.name || t.id || 'Unknown');
-                const name = resolveProfessionLabel(rawName);
-                this.enemyNameCounts[name] = (this.enemyNameCounts[name] || 0) + 1;
-            });
-        }
+        getFightEnemyClassLabels(details).forEach((name) => {
+            this.enemyNameCounts[name] = (this.enemyNameCounts[name] || 0) + 1;
+        });
 
         // Map counts
         const mapName = resolveMapName(details, log);
@@ -1015,25 +989,17 @@ export class IncrementalAggregator {
             }
             : undefined;
         this.boonTableLogs.push({
+            // Unit 8b dropped the EI `players` (selfBuffs/groupBuffs/squadBuffs)
+            // and `buffMap` this projection still copied: `buildBoonTables`
+            // has read only the native slices since unit 5a, so they were
+            // dead weight in every frame. `durationMS` stays only as the
+            // fallback `buildBoonTables` takes when `encounter` is missing.
             details: details ? {
                 durationMS: details.durationMS,
-                buffMap: details.buffMap,
                 native: nativeForBoons,
                 // `skillMap`/`catalogs.skills` aren't carried, so the
                 // per-skill boon split's names are resolved here.
                 boonSourceSkills: details.native ? collectBoonSourceSkills(details) : undefined,
-                players: (details.players || []).map((p: any) => ({
-                    account: p.account,
-                    name: p.name,
-                    character_name: p.character_name,
-                    profession: p.profession,
-                    group: p.group,
-                    activeTimes: p.activeTimes ? [p.activeTimes[0]] : [],
-                    notInSquad: p.notInSquad,
-                    selfBuffs: p.selfBuffs,
-                    groupBuffs: p.groupBuffs,
-                    squadBuffs: p.squadBuffs,
-                })),
             } : undefined,
         });
 
@@ -2119,20 +2085,21 @@ export class IncrementalAggregator {
         return logHasDetailedRoster(log);
     }
 
+    /**
+     * Squad incoming damage per second (unit 8b): the native cumulative
+     * `series.damage_taken` lanes (EI `damageTaken1S`) scaled to the squad's
+     * `damage.taken` total (EI `defenses[0].damageTaken`). Equal 37/37.
+     */
     private processIncomingDamagePerSecond(log: any, idx: number): void {
         const details = log?.details;
         if (!details) return;
-        const players = Array.isArray(details.players) ? details.players : [];
-        const squadPlayers = players.filter((p: any) => !p?.notInSquad);
-        const series = squadPlayers.map((p: any) => toDeltas(normalizeCumulative(p?.damageTaken1S)));
+        const squad = squadEntities(details?.native ?? {});
+        const series = squad.map((e) => toDeltas(getEntityDamageTakenSeries(details, e.id)));
         const maxLen = series.reduce((best: number, s: number[]) => Math.max(best, s.length), 0);
         const summed = new Array<number>(maxLen).fill(0);
         series.forEach((s: number[]) => { for (let i = 0; i < s.length; i += 1) summed[i] += Number(s[i] || 0); });
         const buckets5s = toBuckets(summed, 5);
-        const total = squadPlayers.reduce((sum: number, p: any) => {
-            const def = Array.isArray(p?.defenses) ? p.defenses[0] : p?.defenses;
-            return sum + Math.max(0, Number(def?.damageTaken || 0));
-        }, 0);
+        const total = squad.reduce((sum: number, e) => sum + Math.max(0, getEntityDamageTakenTotal(details, e.id)), 0);
         // Scale buckets to match the authoritative total
         const bucketSum = buckets5s.reduce((s, v) => s + v, 0);
         if (total > 0 && bucketSum > 0) {
@@ -2154,26 +2121,30 @@ export class IncrementalAggregator {
         });
     }
 
+    /**
+     * Squad composition by party (unit 8b): squad entities, party = `subgroup`,
+     * class = `elite_spec` (EI `profession`), tag = `commander.segments`.
+     */
     private processSquadComp(log: any, idx: number): void {
         const details = log?.details;
         if (!details) return;
-        const players = Array.isArray(details.players) ? details.players.filter((player: any) => !player?.notInSquad) : [];
+        const squad = squadEntities(details?.native ?? {});
         const parties = new Map<number, {
             party: number;
             players: Array<{ account: string; characterName: string; profession: string; isCommander?: boolean }>;
             classCounts: Record<string, number>;
             seenAccounts: Set<string>;
         }>();
-        players.forEach((player: any) => {
-            const partyRaw = Number(player?.group);
+        squad.forEach((entity: any) => {
+            const partyRaw = Number(entity?.subgroup);
             const party = Number.isFinite(partyRaw) && partyRaw > 0 ? partyRaw : 0;
             if (!parties.has(party)) {
                 parties.set(party, { party, players: [], classCounts: {}, seenAccounts: new Set() });
             }
-            const profession = resolveProfessionLabel(player?.profession || player?.name || 'Unknown');
-            const account = String(player?.account || 'Unknown');
-            const characterName = String(player?.name || player?.character_name || '');
-            const isCommander = Boolean(player?.hasCommanderTag);
+            const profession = resolveProfessionLabel(getEntityProfession(entity));
+            const account = String(entity?.account || 'Unknown');
+            const characterName = String(entity?.character || '');
+            const isCommander = hasEntityCommanderTag(entity);
             const row = parties.get(party)!;
             if (row.seenAccounts.has(account)) return;
             row.seenAccounts.add(account);
@@ -2182,7 +2153,7 @@ export class IncrementalAggregator {
         });
         // Nobody tagged: let the squad roster name who led (see
         // `resolveFightCommander`). Logs without `native.squad` get nothing.
-        const roleCommanderAccount = players.some((player: any) => player?.hasCommanderTag)
+        const roleCommanderAccount = squad.some((entity: any) => hasEntityCommanderTag(entity))
             ? null
             : resolveSquadRoleCommanderAccount(details?.native?.squad);
         const partyRows = Array.from(parties.values())
@@ -2208,7 +2179,7 @@ export class IncrementalAggregator {
                 label: `F${idx + 1}`,
                 timestamp: resolveFightTimestamp(details, log),
                 mapName: resolveMapName(details, log),
-                duration: formatDurationMs(Number(details?.durationMS || 0)),
+                duration: formatDurationMs(fightDurationMs(details)),
                 parties: partyRows,
                 ...(roleCommanderAccount ? { roleCommanderAccount } : {}),
             }

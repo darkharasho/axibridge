@@ -4,6 +4,7 @@ import {
     extractReviveDetailFrame, mergeReviveDetailFrame,
 } from '../computeReviveDetail';
 import { computeStatsSync } from '../incrementalAggregation';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 const player = (over: any) => ({
     account: over.account, profession: over.profession || 'Guardian',
@@ -319,7 +320,7 @@ describe('computeReviveDetail', () => {
  */
 const handReviveAggregatorLog = () => ({
     filePath: 'revive-1.zevtc',
-    details: {
+    details: withPlayerStatsNative({
         durationMS: 10000,
         fightName: 'Skirmish',
         skillMap: {},
@@ -338,7 +339,7 @@ const handReviveAggregatorLog = () => ({
             },
         ],
         targets: [],
-    },
+    }),
 });
 
 describe('reviveDetail on the aggregator', () => {

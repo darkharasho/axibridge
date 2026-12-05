@@ -1,6 +1,6 @@
 import { decodeSeries, type NativeSeries } from './nativeSeries';
 import { withVariantLabel } from './skillCanonicalId';
-import { enemyPlayerEntities } from './nativeRoster';
+import { enemyPlayerEntities, combatParticipantEnemies } from './nativeRoster';
 
 export interface NativeSkillRow {
     skillId: number;
@@ -58,6 +58,21 @@ export const curatedTargetPredicate = (details: any): ((targetId: string | numbe
         return isWvw ? () => false : () => true;
     }
     return (targetId) => enemyIds.has(String(targetId));
+};
+
+/**
+ * The entities EI's curated `targets[]` listed, by the same rules as
+ * {@link curatedTargetPredicate}: enemy players when the report has any; none
+ * on a WvW log without them; otherwise every combat-participant non-squad
+ * entity (the PvE case, where EI's targets were the bosses — unmeasured: no
+ * PvE fixture exists).
+ */
+export const curatedTargetEntities = (details: any): any[] => {
+    const native = nativeOf(details);
+    const enemies = enemyPlayerEntities(native ?? {});
+    if (enemies.length > 0) return enemies;
+    if (native?.encounter?.kind === 'wvw') return [];
+    return combatParticipantEnemies(native ?? {}).filter((e: any) => e?.role !== 'friendly_player');
 };
 
 export const resolveSkillMeta = (details: any, skillId: number | string): { name: string; icon?: string } => {
