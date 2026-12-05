@@ -25,6 +25,8 @@
  * - the EI down-contribution chain -> `contribution.downs_contribution.damage`;
  * - `outgoingHealingAllies`/`outgoingBarrierAllies` -> `healing.detail.by_ally`;
  * - `minions[]` -> `blocks.minions` + `catalogs.minions`;
+ * - `damageModifiers` / `incomingDamageModifiers` (phase 0; EI incoming ids are
+ *   already negative) -> `damage_mods.by_entity[id].overall`;
  * - `rotation` -> `blocks.rotation` casts (unless a stub already has them).
  */
 const U32 = 2 ** 32;
@@ -225,6 +227,21 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
             });
         });
         catalogs.minions = catalog;
+    }
+    if (any((p) => Array.isArray(p?.damageModifiers) || Array.isArray(p?.incomingDamageModifiers))) {
+        const mods = byEntity('damage_mods');
+        players.forEach((p, i) => {
+            const overall: Record<string, any> = { ...(mods[ids[i]]?.overall ?? {}) };
+            for (const m of [...(p?.damageModifiers ?? []), ...(p?.incomingDamageModifiers ?? [])]) {
+                const ph = m?.damageModifiers?.[0];
+                if (!ph) continue;
+                overall[String(m.id)] = {
+                    damage_gain: n(ph.damageGain), hit_count: n(ph.hitCount),
+                    total_hit_count: n(ph.totalHitCount), total_damage: n(ph.totalDamage),
+                };
+            }
+            mods[ids[i]] = { ...(mods[ids[i]] ?? {}), overall };
+        });
     }
     if (any((p) => Array.isArray(p?.rotation))) {
         const rotation = byEntity('rotation');

@@ -276,3 +276,32 @@ export const computeEntityStrips = (
  */
 export const getEntityVindicatorDodgeCasts = (details: any, entityId: number): number =>
     (getEntityCasts(details, entityId) ?? []).filter((c) => c.skillId === VINDICATOR_DODGE_SKILL_ID).length;
+
+export interface NativeDamageModTotals { damageGain: number; hitCount: number; totalHitCount: number; totalDamage: number }
+
+/**
+ * Whole-fight damage modifiers from `blocks.damage_mods.by_entity[id].overall`,
+ * split by the SIGN of the modifier id (negative = incoming) and keyed
+ * `d<signed id>` — the keys EI's `damageModifiers` / `incomingDamageModifiers`
+ * produced (EI already spelled incoming ids negative). `null` when the block is
+ * absent; empty maps when present and this entity has no row.
+ */
+export const getEntityDamageModTotals = (
+    details: any, entityId: number,
+): { outgoing: Record<string, NativeDamageModTotals>; incoming: Record<string, NativeDamageModTotals> } | null => {
+    const row = rowOf(details, 'damage_mods', entityId);
+    if (row === undefined) return null;
+    const outgoing: Record<string, NativeDamageModTotals> = {};
+    const incoming: Record<string, NativeDamageModTotals> = {};
+    for (const [id, mod] of Object.entries<any>(row?.overall ?? {})) {
+        const signed = Number(id);
+        if (!Number.isFinite(signed)) continue;
+        (signed < 0 ? incoming : outgoing)[`d${signed}`] = {
+            damageGain: num(mod?.damage_gain),
+            hitCount: num(mod?.hit_count),
+            totalHitCount: num(mod?.total_hit_count),
+            totalDamage: num(mod?.total_damage),
+        };
+    }
+    return { outgoing, incoming };
+};

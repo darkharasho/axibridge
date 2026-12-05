@@ -91,8 +91,11 @@
  * Unit 8a (player aggregation) adds `blocks.minions` (61.7 KB on
  * `wvw-small.anon.zevtc`) and `catalogs.minions` (1.0 KB) for the Minion
  * Damage Taken defense column: rows are keyed by `minion_id`, which only the
- * catalog can name. Everything else unit 8a's per-player totals read was
- * already carried. `blocks.hit_stats` and `blocks.damage_mods` are not.
+ * catalog can name. It also adds `blocks.damage_mods.by_entity` (61.9 KB) for
+ * the per-player damage-modifier totals — narrowly: `damage_mods.personal`
+ * (the spec -> modifier classification) has no native reader yet. Everything
+ * else unit 8a's per-player totals read was already carried.
+ * `blocks.hit_stats` is not.
  *
  * When a unit migrates, add its path and re-measure.
  */
@@ -119,6 +122,7 @@ export const CARRIED_PATHS = [
     'blocks.squad_buffs',
     'blocks.minions',
     'catalogs.minions',
+    'blocks.damage_mods.by_entity',
     'squad',
     'revives',
 ] as const;

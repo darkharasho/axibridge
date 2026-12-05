@@ -11,7 +11,7 @@ import { parseFile, parseFileEi } from '@axiapps/axilog';
 import {
     getEntityDefenseTotals, getEntitySupportTotals, getEntityTargetStats, getEntityMinionDamageTaken,
     computeEntityCleansesArcdps, computeEntityStrips, getEntityVindicatorDodgeCasts, getEntityTargetSkillHits,
-    normalizeMinionName, getEntityOutgoingDamage,
+    normalizeMinionName, getEntityOutgoingDamage, getEntityDamageModTotals,
 } from '../nativePlayerTotals';
 import { getEntityAllyRows } from '../nativeHealing';
 import { getPlayerCleansesArcdps, getPlayerStrips } from '../dashboardMetrics';
@@ -94,6 +94,23 @@ describe('nativePlayerTotals oracle', () => {
             expect(Math.abs(row.dps - p.dpsAll[0].dps)).toBeLessThan(0.5);
         }
         expect(getEntityOutgoingDamage(without('damage'), 17)).toBeNull();
+    });
+
+    it('damage modifiers equal EI damageModifiers / incomingDamageModifiers phase 0 (728 rows)', () => {
+        let rows = 0;
+        for (const [p, e] of pairs) {
+            const { outgoing, incoming } = getEntityDamageModTotals(details, e.id)!;
+            const asEi = (list: any[]) => Object.fromEntries((list ?? []).map((m: any) => [`d${m.id}`, {
+                damageGain: m.damageModifiers[0].damageGain, hitCount: m.damageModifiers[0].hitCount,
+                totalHitCount: m.damageModifiers[0].totalHitCount, totalDamage: m.damageModifiers[0].totalDamage,
+            }]));
+            expect(outgoing).toEqual(asEi(p.damageModifiers));
+            expect(incoming).toEqual(asEi(p.incomingDamageModifiers));
+            rows += Object.keys(outgoing).length + Object.keys(incoming).length;
+        }
+        expect(rows).toBe(728);
+        expect(getEntityDamageModTotals(without('damage_mods'), 17)).toBeNull();
+        expect(getEntityDamageModTotals(details, 999_999)).toEqual({ outgoing: {}, incoming: {} });
     });
 
     it('carries the per-target Critical Rate denominator EI never did', () => {

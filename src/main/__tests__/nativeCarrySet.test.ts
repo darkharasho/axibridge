@@ -31,6 +31,7 @@ import {
     getEntityDefenseTotals,
     getEntitySupportTotals,
     getEntityTargetStats,
+    getEntityDamageModTotals,
 } from '@axiapps/bridge-metrics/nativePlayerTotals';
 
 const report = () => ({
@@ -221,11 +222,20 @@ describe('carry-set — unit 7 (rotation & skills)', () => {
 });
 
 describe('carry-set — unit 8a (player aggregation)', () => {
-    it('declares blocks.minions and catalogs.minions, and not hit_stats or damage_mods', () => {
+    it('declares blocks.minions, catalogs.minions and damage_mods.by_entity, and not hit_stats', () => {
         expect(CARRIED_PATHS).toContain('blocks.minions');
         expect(CARRIED_PATHS).toContain('catalogs.minions');
-        expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
+        expect(CARRIED_PATHS).toContain('blocks.damage_mods.by_entity');
         expect(CARRIED_PATHS).not.toContain('blocks.damage_mods');
+        expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
+    });
+
+    it('carries damage_mods.by_entity and leaves damage_mods.personal behind', () => {
+        const out = buildNativeCarrySet({
+            axilog: { schema: '1.0' }, entities: [], coverage: {},
+            blocks: { damage_mods: { by_entity: { 0: { overall: { 10: { hit_count: 1 } } } }, personal: { Firebrand: [10] } } },
+        }) as any;
+        expect(out.blocks.damage_mods).toEqual({ by_entity: { 0: { overall: { 10: { hit_count: 1 } } } } });
     });
 
     it('omits blocks.minions when axilog omitted it, rather than inventing one', () => {
@@ -422,7 +432,9 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
                 expect(getEntitySupportTotals(details, e.id)).toEqual(getEntitySupportTotals(full, e.id));
                 expect(getEntityTargetStats(details, e.id)).toEqual(getEntityTargetStats(full, e.id));
                 expect(getEntityAllyRows(details, e.id)).toEqual(getEntityAllyRows(full, e.id));
+                expect(getEntityDamageModTotals(details, e.id)).toEqual(getEntityDamageModTotals(full, e.id));
             }
+            expect(squad.some((e: any) => Object.keys(getEntityDamageModTotals(details, e.id)?.outgoing ?? {}).length > 0)).toBe(true);
             const minionNames = squad.flatMap((e: any) => Object.keys(getEntityMinionDamageTaken(details, e.id) ?? {}));
             expect(minionNames.length).toBeGreaterThan(0);
             expect(minionNames.every((n: string) => n !== 'Unknown')).toBe(true);

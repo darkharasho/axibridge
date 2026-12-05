@@ -27,6 +27,7 @@ import {
     computeEntityStrips,
     getEntityVindicatorDodgeCasts,
     getEntityTargetSkillHits,
+    getEntityDamageModTotals,
 } from './nativePlayerTotals';
 import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
 import { GENERIC_SKILL_ICON, getEntityCasts, getSkillInfo, toSignedSkillId } from './nativeSkills';
@@ -1417,50 +1418,25 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
 
-        // Aggregate outgoing damage modifiers
-        if (p.damageModifiers) {
-            for (const entry of p.damageModifiers) {
-                const phase0 = entry.damageModifiers?.[0];
-                if (!phase0) continue;
-                const key = `d${entry.id}`;
-                const existing = s.damageModTotals[key];
+        // Damage modifiers -- blocks.damage_mods overall rows, split by the
+        // sign of the modifier id (negative = incoming), keyed `d<signed id>`.
+        const damageMods = entityId !== null ? getEntityDamageModTotals(details, entityId) : null;
+        const foldDamageMods = (from: Record<string, any>, into: PlayerStats['damageModTotals']) => {
+            for (const [modKey, mod] of Object.entries(from)) {
+                const existing = into[modKey];
                 if (existing) {
-                    existing.damageGain += phase0.damageGain;
-                    existing.hitCount += phase0.hitCount;
-                    existing.totalHitCount += phase0.totalHitCount;
-                    existing.totalDamage += phase0.totalDamage;
+                    existing.damageGain += mod.damageGain;
+                    existing.hitCount += mod.hitCount;
+                    existing.totalHitCount += mod.totalHitCount;
+                    existing.totalDamage += mod.totalDamage;
                 } else {
-                    s.damageModTotals[key] = {
-                        damageGain: phase0.damageGain,
-                        hitCount: phase0.hitCount,
-                        totalHitCount: phase0.totalHitCount,
-                        totalDamage: phase0.totalDamage,
-                    };
+                    into[modKey] = { ...mod };
                 }
             }
-        }
-
-        // Aggregate incoming damage modifiers
-        if (p.incomingDamageModifiers) {
-            for (const entry of p.incomingDamageModifiers) {
-                const phase0 = entry.damageModifiers?.[0];
-                if (!phase0) continue;
-                const key = `d${entry.id}`;
-                const existing = s.incomingDamageModTotals[key];
-                if (existing) {
-                    existing.damageGain += phase0.damageGain;
-                    existing.hitCount += phase0.hitCount;
-                    existing.totalHitCount += phase0.totalHitCount;
-                    existing.totalDamage += phase0.totalDamage;
-                } else {
-                    s.incomingDamageModTotals[key] = {
-                        damageGain: phase0.damageGain,
-                        hitCount: phase0.hitCount,
-                        totalHitCount: phase0.totalHitCount,
-                        totalDamage: phase0.totalDamage,
-                    };
-                }
-            }
+        };
+        if (damageMods) {
+            foldDamageMods(damageMods.outgoing, s.damageModTotals);
+            foldDamageMods(damageMods.incoming, s.incomingDamageModTotals);
         }
     });
 

@@ -74,6 +74,7 @@ describe('unit 8a oracle — per-player totals', () => {
         expect(all.reduce((s, p) => s + p.kills, 0)).toBe(6);
         expect(all.reduce((s, p) => s + p.downs, 0)).toBe(13);
         expect(all.reduce((s, p) => s + Object.keys(p.defenseMinionDamageTaken).length, 0)).toBeGreaterThan(0);
+        expect(all.reduce((s, p) => s + Object.keys(p.damageModTotals).length + Object.keys(p.incomingDamageModTotals).length, 0)).toBe(728);
         expect(all.every((p) => Object.keys(p.defenseTotals).length > 0 && Object.keys(p.supportTotals).length > 0)).toBe(true);
     });
 
@@ -206,6 +207,15 @@ describe('unit 8a sentinels — per-player totals', () => {
             expect(Object.keys(s.offenseTotals).sort()).toEqual(['boonStrips', 'downContribution']);
             expect(s.offenseRateWeights).toEqual({});
             expect(s.damage).toBe(0);
+        });
+    });
+
+    it('no damage-modifier totals when blocks.damage_mods was not carried, though EI damageModifiers are present', () => {
+        expect(ei.players.some((p: any) => !p.notInSquad && p.damageModifiers?.length)).toBe(true);
+        const r = run(withoutBlock('damage_mods'));
+        r.playerStats.forEach((s) => {
+            expect(s.damageModTotals).toEqual({});
+            expect(s.incomingDamageModTotals).toEqual({});
         });
     });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computePlayerAggregation } from '../computePlayerAggregation';
+import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
 
 const makePlayer = (overrides: any = {}) => ({
     account: 'TestPlayer.1234',
@@ -21,7 +22,7 @@ const makePlayer = (overrides: any = {}) => ({
 const makeLog = (overrides: any = {}) => ({
     status: 'success',
     filePath: 'test-log',
-    details: {
+    details: withPlayerStatsNative({
         durationMS: 60000,
         fightName: 'Test Fight',
         success: true,
@@ -30,7 +31,7 @@ const makeLog = (overrides: any = {}) => ({
         skillMap: {},
         buffMap: {},
         ...overrides,
-    },
+    }),
 });
 
 const defaultArgs = {
