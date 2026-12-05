@@ -1412,7 +1412,9 @@ Gates:
 13. **Unit 4 per-target NPC rows** (unit 7 F4): `getEntitySkillRows({ perTarget: true })` sums `npc`
     targets as well as `enemy_player` ones, while EI `targetDamageDist` covered enemy players only
     (383/383 filtered vs 165/383 unfiltered), so `computeAllDamageData`'s per-skill strike rows may
-    include NPC-target damage. Being fixed separately, on its own branch; unit 7 did not touch it.
+    include NPC-target damage. **Fixed in #90** (`curatedTargetPredicate`: enemy players only, every
+    target when a log has none). Unit 7's breakdown reader keeps its own equivalent filter
+    (`isEnemyPlayer` + `logHasEnemyTargetRows`); folding it onto the shared predicate is optional cleanup.
 14. **`src/shared/movementData.ts` still reads EI `rotation`/`skillIcons`** for replay cast marks — not
     in the spec's unit table; migrate with the replay surfaces.
 15. **Regenerate `test-fixtures/native/*.json`** (extends 11) so the frame tests also carry
