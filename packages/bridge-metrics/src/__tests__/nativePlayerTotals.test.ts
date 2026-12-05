@@ -131,6 +131,14 @@ describe('nativePlayerTotals oracle', () => {
         expect(getEntitySelfEffectRows(details, 999_999)).toEqual([]);
     });
 
+    it('reads breakbar dealt in points: native counts tenths (EI == native / 10)', () => {
+        // The committed fixture deals no breakbar damage; on the 184-fight
+        // corpus EI's dpsAll[0].breakbarDamage was native / 10 for every player.
+        expect(pairs.every(([p]) => p.dpsAll[0].breakbarDamage === 0)).toBe(true);
+        const stub = { native: { blocks: { damage: { by_entity: { 3: { total: 1, dps: 1, taken: 0, breakbar_damage_dealt: 31941 } } } } } };
+        expect(getEntityOutgoingDamage(stub, 3)!.breakbarDamage).toBeCloseTo(3194.1, 9);
+    });
+
     it('carries the per-target Critical Rate denominator EI never did', () => {
         const [p, e] = pairs[0];
         expect(p.statsTargets.some((t: any) => t?.[0] && 'critableDirectDamageCount' in t[0])).toBe(false);

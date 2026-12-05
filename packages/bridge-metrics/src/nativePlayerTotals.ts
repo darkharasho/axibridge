@@ -140,7 +140,11 @@ export const getEntityOutgoingDamage = (
 ): { damage: number; dps: number; breakbarDamage: number } | null => {
     const row = rowOf(details, 'damage', entityId);
     if (row === undefined) return null;
-    return { damage: num(row?.total), dps: num(row?.dps), breakbarDamage: num(row?.breakbar_damage_dealt) };
+    // `breakbar_damage_dealt` is in arcdps's raw TENTHS of a breakbar point; EI's
+    // `breakbarDamage` (and every display) is points: EI == native / 10 on every
+    // player of the 184-fight corpus. The committed fixture deals no breakbar
+    // damage, which is how unit 8a's oracle missed it.
+    return { damage: num(row?.total), dps: num(row?.dps), breakbarDamage: num(row?.breakbar_damage_dealt) / 10 };
 };
 
 /** `statsTargets[t][0]` field -> `per_target[t].detail` field. */

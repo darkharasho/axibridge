@@ -219,7 +219,8 @@ export const withPlayerStatsNative = <T extends Record<string, any>>(details: T)
                 ...prev,
                 total: prev.total ?? n(p?.dpsAll?.[0]?.damage),
                 dps: prev.dps ?? n(p?.dpsAll?.[0]?.dps),
-                breakbar_damage_dealt: prev.breakbar_damage_dealt ?? n(p?.dpsAll?.[0]?.breakbarDamage),
+                // Native counts breakbar in tenths of a point (EI = native / 10).
+                breakbar_damage_dealt: prev.breakbar_damage_dealt ?? Math.round(n(p?.dpsAll?.[0]?.breakbarDamage) * 10),
                 taken: prev.taken ?? n(p?.defenses?.[0]?.damageTaken),
                 per_target: perTarget,
                 ...(Array.isArray(p?.totalDamageTaken) && !prev.by_skill_taken ? { by_skill_taken: takenRows(p.totalDamageTaken) } : {}),
