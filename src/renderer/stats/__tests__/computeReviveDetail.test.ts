@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
-    createReviveDetailAccumulator, ingestLogReviveDetail, finalizeReviveDetail,
+    createReviveDetailAccumulator, ingestLogReviveDetail as ingestNative, finalizeReviveDetail,
     extractReviveDetailFrame, mergeReviveDetailFrame,
 } from '../computeReviveDetail';
 import { computeStatsSync } from '../incrementalAggregation';
 import { withPlayerStatsNative } from '../../../test/nativePlayerStubs';
+
+// Unit 11a: the accumulator reads native. These tests keep their EI-shaped
+// logs and restate each one natively on the way in.
+const ingestLogReviveDetail = (log: any, acc: Parameters<typeof ingestNative>[1]) =>
+    ingestNative({ ...log, details: withPlayerStatsNative(structuredClone(log.details)) }, acc);
 
 const player = (over: any) => ({
     account: over.account, profession: over.profession || 'Guardian',
@@ -301,6 +306,17 @@ describe('computeReviveDetail', () => {
         expect(downed.activeMs).toBe(40000);
     });
 
+    it('breaks equal-total ties on the player key, not on roster order (unit 11a)', () => {
+        const acc = createReviveDetailAccumulator();
+        ingestLogReviveDetail({ details: { skillMap: {}, players: [
+            player({ account: 'Zed', rotation: [{ id: 1066, skills: [{ castTime: 3000, duration: 3000 }] }] }),
+            player({ account: 'Amy', rotation: [{ id: 1066, skills: [{ castTime: 13000, duration: 3000 }] }] }),
+            player({ account: 'Downed', down: [[1000, 5000], [11000, 15000]] }),
+        ] } }, acc);
+        const rows = finalizeReviveDetail(acc)!.players.filter((p) => p.totalRevives > 0);
+        expect(rows.map((p) => p.account)).toEqual(['Amy', 'Zed']);
+    });
+
     it('excludes uncovered logs from the active-time denominator, as it does from the counts', () => {
         const acc = createReviveDetailAccumulator();
         ingestLogReviveDetail({ details: { skillMap: {}, durationMS: 30000, players: [
@@ -318,7 +334,7 @@ describe('computeReviveDetail', () => {
  * `details.durationMS` and EI-shaped player rows in addition to the
  * revive-specific `combatReplayData`/`rotation` fields.
  */
-const handReviveAggregatorLog = () => ({
+const handReviveAggregatorLog = (reviver: Record<string, any> = {}) => ({
     filePath: 'revive-1.zevtc',
     details: withPlayerStatsNative({
         durationMS: 10000,
@@ -330,6 +346,7 @@ const handReviveAggregatorLog = () => ({
                 dpsAll: [{ damage: 0 }], defenses: [{}], statsAll: [{}],
                 combatReplayData: { down: [], dead: [] },
                 rotation: [{ id: 1066, skills: [{ castTime: 3000, duration: 3000 }] }],
+                ...reviver,
             },
             {
                 account: 'Downed.2222', name: 'Downed', profession: 'Necromancer', notInSquad: false,
@@ -352,15 +369,10 @@ describe('reviveDetail on the aggregator', () => {
         // Borrowing the denominator from defensePlayers therefore missed, and the
         // miss silently floored the divisor at 1 second. The revive rows now carry
         // their own active time, accumulated under their own key.
-        const logA: any = handReviveAggregatorLog();
-        logA.details.players[0].account = ':Reviver.1111';
-        logA.details.players[0].profession = 'Firebrand';
-        logA.details.players[0].activeTimes = [180000];
-        const logB: any = handReviveAggregatorLog();
+        // (Set before the native restatement, which reads them.)
+        const logA: any = handReviveAggregatorLog({ account: ':Reviver.1111', profession: 'Firebrand', activeTimes: [180000] });
+        const logB: any = handReviveAggregatorLog({ account: ':Reviver.1111', profession: 'Willbender', activeTimes: [60000] });
         logB.filePath = 'revive-2.zevtc';
-        logB.details.players[0].account = ':Reviver.1111';
-        logB.details.players[0].profession = 'Willbender';
-        logB.details.players[0].activeTimes = [60000];
 
         const stats: any = computeStatsSync({ logs: [logA, logB] }).stats;
 

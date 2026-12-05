@@ -31,7 +31,7 @@ import {
     computeOutgoingCrowdControl as getPlayerOutgoingCrowdControl,
     computeIncomingDisruptions as getIncomingDisruptions,
 } from '../../shared/combatMetrics';
-import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
+import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from './reviveDerivationEi';
 import { DEFAULT_DISRUPTION_METHOD, DisruptionMethod } from '../../shared/metricsSettings';
 import { getProfessionAbbrev, getProfessionBase, getProfessionEmoji } from '../../shared/professionUtils';
 import { getProfessionEmojiToken } from '@axiapps/bridge-metrics/professionUtils';

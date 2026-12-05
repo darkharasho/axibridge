@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deriveReviveLogSummary } from '../reviveDerivation';
+import { withPlayerStatsNative } from '../../../../src/test/nativePlayerStubs';
 
 /**
  * Every other revive assertion in this suite runs on a synthetic roster built by
@@ -17,11 +18,17 @@ import { deriveReviveLogSummary } from '../reviveDerivation';
  *
  * Read with readFileSync, never a static `import`: a 5MB fixture pulled in as a
  * module OOMs `tsc --noEmit`.
+ *
+ * Unit 11a: the derivation reads native. This snapshot's native carry predates
+ * `blocks.rotation`, so its EI rotation (and down/dead intervals) are restated
+ * natively by `withPlayerStatsNative`; the entities and the skill catalog are
+ * the snapshot's own. The real-parse pin is the unit
+ * 11a oracle (src/test/__tests__/unit11aRevives.oracle.test.ts).
  */
 const FIXTURE = resolve(__dirname, '../../../../test-fixtures/native/20260117-180458.json');
 
 describe('deriveReviveLogSummary on a real parsed log', () => {
-    const details = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+    const details = withPlayerStatsNative(JSON.parse(readFileSync(FIXTURE, 'utf8')));
     const summary = deriveReviveLogSummary(details);
 
     it('reads the real log shape rather than silently finding nothing', () => {

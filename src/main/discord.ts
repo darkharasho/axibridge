@@ -8,7 +8,7 @@ import {
     computeEntityOutgoingCrowdControl,
     computeSquadStabilityGenerationNative,
 } from '@axiapps/bridge-metrics/combatMetrics';
-import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
+import { deriveReviveLogSummary, reviveeEntityKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
 import { hasNativeSquad, getFightSquadMembers, getFightFriendlyMembers } from '@axiapps/bridge-metrics/computePlayerAggregation';
 import { curatedTargetEntities } from '@axiapps/bridge-metrics/nativeDamage';
 import { getEntityProfession, squadEntities, friendlyPlayerEntities } from '@axiapps/bridge-metrics/nativeRoster';
@@ -1154,16 +1154,14 @@ export class DiscordNotifier {
                     // Derived once per fight (not per player) and skipped entirely when
                     // the stat is disabled. `hasData` false means this fight lacks the
                     // data the derivation needs -- the Revives column is omitted then,
-                    // never rendered as a fabricated 0. (The derivation itself still
-                    // walks EI rows; it has no owning unit yet.)
+                    // never rendered as a fabricated 0. The derivation reads the
+                    // native squad (unit 11a).
                     const reviveSummary = settings.showResurrects
                         ? deriveReviveLogSummary(jsonDetails)
                         : EMPTY_REVIVE_SUMMARY;
-                    // Keyed `account|profession`, as `reviveePlayerKey` keys an EI row:
-                    // the entity's character is EI's `name`, its elite spec EI's
-                    // `profession`.
+                    // Keyed `account|elite spec`, as the derivation keys each squad entity.
                     const getRevivesCompleted = (p: EmbedMember) => {
-                        const counts = reviveSummary.players.get(reviveePlayerKey({ account: p.account, name: p.name, profession: p.profession }));
+                        const counts = reviveSummary.players.get(reviveeEntityKey(p.entity));
                         return counts ? counts.handRevives + counts.utilityRevives : 0;
                     };
                     const getBreakbarDamage = (p: EmbedMember) => p.breakbar;

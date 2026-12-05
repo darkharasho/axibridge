@@ -36,7 +36,9 @@ export {
     attributeRecovery,
     readNativeHandChannels,
     hasReviveData,
+    getEntityLifeIntervals,
     reviveePlayerKey,
+    reviveeEntityKey,
     ILLUSION_OF_LIFE_ID,
     DEATH_MATCH_TOLERANCE_MS,
 } from './reviveDerivation';
@@ -46,6 +48,8 @@ export type {
     Attribution,
     AttributionOptions,
     HandChannel,
+    LifeIntervals,
+    ReviveRosterEntry,
     ReviveLogSummary,
     ReviveUtilityTally,
     RevivePlayerCounts,
