@@ -17274,12 +17274,15 @@ const HQ = (e) => Math.round(Number(e || 0) * 10) / 10, yC = (e) => Math.round(N
     return o.some((l) => l > 0) ? o : null;
   };
   return n("damageTaken1S") || n("powerDamageTaken1S") || new Array(t).fill(0);
-}, YQ = (e, t) => {
-  const n = new Array(t).fill(0), r = (Array.isArray(e == null ? void 0 : e.rotation) ? e.rotation : []).find((i) => Number(i == null ? void 0 : i.id) === -28);
-  return !r || !Array.isArray(r.skills) || r.skills.forEach((i) => {
-    const a = Math.min(t - 1, Math.floor(Number((i == null ? void 0 : i.castTime) || 0) / 5e3));
-    a >= 0 && n[a]++;
-  }), n;
+}, YQ = (e, t, n) => {
+  var a, s, o, l, u;
+  const r = new Array(n).fill(0);
+  if (t === void 0) return r;
+  const i = (u = (l = (o = (s = (a = e == null ? void 0 : e.native) == null ? void 0 : a.blocks) == null ? void 0 : s.replay) == null ? void 0 : o.by_entity) == null ? void 0 : l[t]) == null ? void 0 : u.dead;
+  return Array.isArray(i) && i.forEach((d) => {
+    const m = Number(Array.isArray(d) ? d[0] : NaN);
+    !Number.isFinite(m) || m < 0 || r[Math.min(n - 1, Math.floor(m / 5e3))]++;
+  }), r;
 }, XQ = (e, t, n, r) => Array.from({ length: r }, (i, a) => {
   if (!e || !t || e.samples.length === 0 || t.samples.length === 0)
     return n;
@@ -17334,7 +17337,7 @@ function eJ(e, t) {
     return !!y && typeof y == "object" && Array.isArray(y.segments) && y.segments.length > 0;
   }), g = p && l ? l.tracks.get(p.id) ?? null : null, x = ZQ(i, o).map(yC), b = {};
   i.forEach((w) => {
-    const y = String((w == null ? void 0 : w.account) || (w == null ? void 0 : w.name) || "Unknown"), S = Number((w == null ? void 0 : w.group) || 0), C = m.get(y), M = C === void 0 ? void 0 : u.get(C), N = KP((M == null ? void 0 : M.distToCom) ?? void 0), A = N !== null ? N : Number((M == null ? void 0 : M.stackDist) || 0), _ = JQ(n, C, o).map(HQ), T = YQ(w, o), q = C === void 0 || !l ? null : l.tracks.get(C) ?? null, I = XQ(q, g, A, o).map(yC);
+    const y = String((w == null ? void 0 : w.account) || (w == null ? void 0 : w.name) || "Unknown"), S = Number((w == null ? void 0 : w.group) || 0), C = m.get(y), M = C === void 0 ? void 0 : u.get(C), N = KP((M == null ? void 0 : M.distToCom) ?? void 0), A = N !== null ? N : Number((M == null ? void 0 : M.stackDist) || 0), _ = JQ(n, C, o).map(HQ), T = YQ(n, C, o), q = C === void 0 || !l ? null : l.tracks.get(C) ?? null, I = XQ(q, g, A, o).map(yC);
     !(_.some((O) => O > 0) || T.some((O) => O > 0) || I.some((O) => O > 0)) && S === 0 || (b[y] = {
       group: S,
       displayName: y.split(".")[0],
@@ -17472,8 +17475,7 @@ function dJ() {
   return { fights: [], recorded: !1 };
 }
 const mJ = {
-  23275: "Dodge",
-  [-28]: "Death"
+  23275: "Dodge"
 }, ZI = "Unknown Skill";
 function fJ(e, t) {
   const n = e == null ? void 0 : e.details;
@@ -19820,7 +19822,7 @@ const Ml = {
     if (!(typeof Worker > "u") && !O && d)
       return B.current || (B.current = new Worker(new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-DplQHAcd.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-W_HMc12g.js", import.meta.url).href,
         import.meta.url
       ), { type: "module" }), $.current.markAllUnsent(), B.current.onmessage = (w1) => {
         var ce, qe, Ge, w0, et, I0;
@@ -75990,7 +75992,7 @@ function IC1({ sidecar: e, includedOrdinals: t, mvpWeights: n, statsViewSettings
     m.current || (m.current = new Worker(
       new URL(
         /* @vite-ignore */
-        "" + new URL("assets/statsWorker-DplQHAcd.js", import.meta.url).href,
+        "" + new URL("assets/statsWorker-W_HMc12g.js", import.meta.url).href,
         import.meta.url
       ),
       { type: "module" }
