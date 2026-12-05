@@ -8,8 +8,12 @@ import * as path from 'node:path';
  *   `<stem>_axidps_<n>.zevtc`  pairs with `<stem>_axidps_<n>.axlog`
  * Any other `.zevtc` (arcdps and friends) has no pair.
  *
- * Returns the `.axlog` path in the same folder when `exists` says it is there,
- * otherwise `null`.
+ * axidps 1.2.2+ writes the `.zevtc` to arcdps's folder
+ * (`Guild Wars 2/addons/arcdps/arcdps.cbtlogs`) and the `.axlog` to its own
+ * (`Guild Wars 2/axidps/logs`); older versions kept both in one folder.
+ *
+ * Returns the `.axlog` path (axidps's folder first, then the same folder) when
+ * `exists` says it is there, otherwise `null`.
  */
 export const pairedAxlogPath = (
     zevtcPath: string,
@@ -27,6 +31,25 @@ export const pairedAxlogPath = (
         axlogStem = stem.slice(0, -'_axidps'.length);
     }
     if (!axlogStem) return null;
-    const candidate = path.join(dir, `${axlogStem}.axlog`);
+    const name = `${axlogStem}.axlog`;
+    const own = axidpsDirBeside(dir);
+    if (own && exists(path.join(own, name))) return path.join(own, name);
+    const candidate = path.join(dir, name);
     return exists(candidate) ? candidate : null;
+};
+
+/** `<docs>/Guild Wars 2/axidps/logs` for `<docs>/Guild Wars 2/addons/arcdps/arcdps.cbtlogs`, else null. */
+const axidpsDirBeside = (dir: string): string | null => {
+    const arcdps = path.dirname(dir);
+    const addons = path.dirname(arcdps);
+    const gw2 = path.dirname(addons);
+    if (
+        path.basename(dir) !== 'arcdps.cbtlogs' ||
+        path.basename(arcdps) !== 'arcdps' ||
+        path.basename(addons) !== 'addons' ||
+        path.basename(gw2) !== 'Guild Wars 2'
+    ) {
+        return null;
+    }
+    return path.join(gw2, 'axidps', 'logs');
 };
