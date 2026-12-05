@@ -1,6 +1,6 @@
 
 import { createDistanceToTagResolver } from './dashboardMetrics';
-import { computeDownContribution as getPlayerDownContribution, computeEntityDownContribution, computeEntitySquadHealing, computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeSquadStabilityGenerationNative } from './combatMetrics';
+import { computeEntityDownContribution, computeEntitySquadHealing, computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeSquadStabilityGenerationNative } from './combatMetrics';
 import { Player } from './dpsReportTypes';
 import { DisruptionMethod } from './metricsSettings';
 import { buildConditionIconMap, computeOutgoingConditions, getDefaultConditionIcon, normalizeConditionLabel, resolveBuffMetaById } from './conditionsMetrics';
@@ -26,9 +26,11 @@ import {
     computeEntityCleansesArcdps,
     computeEntityStrips,
     getEntityVindicatorDodgeCasts,
+    getEntityTargetSkillHits,
 } from './nativePlayerTotals';
 import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
-import { GENERIC_SKILL_ICON } from './nativeSkills';
+import { GENERIC_SKILL_ICON, getEntityCasts, getSkillInfo, toSignedSkillId } from './nativeSkills';
+import { getEntityAllyRows } from './nativeHealing';
 import { deriveReviveLogSummary } from './reviveDerivation';
 
 export interface PlayerStats {
@@ -230,6 +232,14 @@ export const resolveEnemyClassLabel = (target?: any): string => {
 };
 
 // --- Module-level constants and helper functions (moved from closure) ---
+
+/** Signed id of the first catalog skill with exactly this (unlabelled) name, else null. */
+const findCatalogSkillIdByName = (details: any, name: string): number | null => {
+    const catalog = details?.native?.catalogs?.skills;
+    if (!catalog || typeof catalog !== 'object') return null;
+    const key = Object.keys(catalog).find((k) => catalog[k]?.name === name);
+    return key === undefined ? null : toSignedSkillId(Number(key));
+};
 
 const supportTimeSanityFields = new Set(['boonStripsTime', 'condiCleanseTime', 'condiCleanseTimeSelf']);
 
@@ -741,9 +751,12 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     const isWin = getFightOutcome(details);
     if (isWin) acc.wins++; else acc.losses++;
 
-    const battleStandardSkillId = details.skillMap
-        ? Number(Object.keys(details.skillMap).find((key) => details.skillMap?.[key]?.name === 'Battle Standard')?.replace(/^s/, ''))
-        : null;
+    // Warrior's Battle Standard, by catalog name (its id is not stable across builds).
+    const battleStandardSkillId = findCatalogSkillIdByName(details, 'Battle Standard');
+    const entityById = new Map<number, any>();
+    for (const entity of (Array.isArray(details?.native?.entities) ? details.native.entities : [])) {
+        if (typeof entity?.id === 'number' && !entityById.has(entity.id)) entityById.set(entity.id, entity);
+    }
 
     // Unit 7: the three computeSpecialTables input slices (special buffs
     // received, healing breakdown, player skill breakdown) read native. EI
@@ -1076,153 +1089,91 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             s.supportTotals.boonStrips = (s.supportTotals.boonStrips || 0) + computeEntityStrips(details, entityId!, method);
         }
 
-        // Healing
+        // Healing -- res-utility casts from blocks.rotation, outgoing healing
+        // and barrier by ally from blocks.healing (detail.by_ally). EI indexed
+        // its positional ally arrays into players[]; natively the category
+        // comes from the ALLY entity's role and subgroup.
         const addHealing = (key: string, val: number) => {
             if (Number.isFinite(val)) s.healingTotals[key] = (s.healingTotals[key] || 0) + val;
         };
-        const sumPhaseValue = (phases: any[] | undefined, field: string) => {
-            if (!Array.isArray(phases)) return 0;
-            return phases.reduce((sum, phase) => sum + Number(phase?.[field] ?? 0), 0);
-        };
-        const addHealingByCategory = (fieldBase: 'healing' | 'downedHealing' | 'barrier', allyIdx: number, value: number) => {
+        const addHealingByCategory = (fieldBase: 'healing' | 'downedHealing' | 'barrier', allyId: number, value: number) => {
             if (!Number.isFinite(value) || value <= 0) return;
-            const ally = players[allyIdx];
-            const isSelf = allyIdx === playerIndex;
-            const isOffSquad = ally?.notInSquad;
-            const isSquad = !isOffSquad;
-            const isGroup = isSquad && ally?.group != null && ally.group === p.group;
+            const ally = entityById.get(allyId);
+            const isSquad = ally?.role === 'squad';
+            const isSelf = allyId === entityId;
+            const isGroup = isSquad && ally?.subgroup != null && ally.subgroup === nativeEntity?.subgroup;
+            const suffix = `${fieldBase[0].toUpperCase()}${fieldBase.slice(1)}`;
 
             addHealing(fieldBase, value);
-            if (isSquad) addHealing(`squad${fieldBase[0].toUpperCase()}${fieldBase.slice(1)}`, value);
-            if (isGroup) addHealing(`group${fieldBase[0].toUpperCase()}${fieldBase.slice(1)}`, value);
-            if (isSelf) addHealing(`self${fieldBase[0].toUpperCase()}${fieldBase.slice(1)}`, value);
-            if (isOffSquad) addHealing(`offSquad${fieldBase[0].toUpperCase()}${fieldBase.slice(1)}`, value);
+            if (isSquad) addHealing(`squad${suffix}`, value);
+            if (isGroup) addHealing(`group${suffix}`, value);
+            if (isSelf) addHealing(`self${suffix}`, value);
+            if (!isSquad) addHealing(`offSquad${suffix}`, value);
         };
-        if (Array.isArray(p.rotation)) {
+        const casts = entityId !== null ? getEntityCasts(details, entityId) : null;
+        if (casts) {
+            // Keyed by the raw signed cast id (resUtility_s<id>), not the canonical one.
+            const castCounts = new Map<number, number>();
+            for (const cast of casts) {
+                if (!cast.skillId) continue;
+                castCounts.set(cast.skillId, (castCounts.get(cast.skillId) ?? 0) + 1);
+            }
             let resCasts = 0;
-            p.rotation.forEach((rot: any) => {
-                if (!rot?.id || !isResUtilitySkill(rot.id, details.skillMap)) return;
-                const count = rot.skills?.length || 0;
-                if (count > 0) { resCasts += count; addHealing(`resUtility_s${rot.id}`, count); }
+            castCounts.forEach((count, skillId) => {
+                if (!isResUtilitySkill(skillId, { [`s${skillId}`]: { name: getSkillInfo(details, skillId).name } })) return;
+                resCasts += count;
+                addHealing(`resUtility_s${skillId}`, count);
             });
             if (resCasts > 0) addHealing('resUtility', resCasts);
         }
-        const outgoingHealingAllies = p.extHealingStats?.outgoingHealingAllies;
-        if (Array.isArray(outgoingHealingAllies)) {
-            outgoingHealingAllies.forEach((allyPhases, allyIdx) => {
-                const healing = sumPhaseValue(allyPhases, 'healing');
-                const downedHealing = sumPhaseValue(allyPhases, 'downedHealing');
-                addHealingByCategory('healing', allyIdx, healing);
-                addHealingByCategory('downedHealing', allyIdx, downedHealing);
-            });
-        }
-        const outgoingBarrierAllies = p.extBarrierStats?.outgoingBarrierAllies;
-        if (Array.isArray(outgoingBarrierAllies)) {
-            outgoingBarrierAllies.forEach((allyPhases, allyIdx) => {
-                const barrier = sumPhaseValue(allyPhases, 'barrier');
-                addHealingByCategory('barrier', allyIdx, barrier);
-            });
-        }
-
-        // Offense
-        const statsAll = p.statsAll?.[0];
-        const dpsAll = p.dpsAll?.[0];
-        const support = p.support?.[0];
-        OFFENSE_METRICS.forEach(m => {
-            if (m.id === 'downContributionPercent' || m.id === 'downContribution' || m.id === 'boonStrips') return;
-            if (!m.field) return;
-            let val = 0;
-            let denom = 0;
-            if (m.source === 'dpsAll' && dpsAll) val = Number((dpsAll as any)[m.field!] ?? 0);
-            else if (m.source === 'statsAll' && statsAll) {
-                val = Number((statsAll as any)[m.field!] ?? 0);
-                denom = Number((statsAll as any)[m.denomField || m.weightField || 'connectedDamageCount'] ?? 0);
-            } else if (m.source === 'support' && support) {
-                val = Number((support as any)[m.field!] ?? 0);
-            } else {
-                // source: 'statsTargets' — summed over EVERY target this rollup
-                // sees, with no predicate.
-                const denomField = m.denomField || m.weightField || 'connectedDamageCount';
-                let sawTarget = false;
-                let sawDenomField = false;
-                if (p.statsTargets) {
-                    p.statsTargets.forEach((t: any) => {
-                        if (!t?.[0]) return;
-                        sawTarget = true;
-                        if (t[0][denomField] !== undefined) sawDenomField = true;
-                        val += Number(t[0][m.field!] ?? 0);
-                        denom += Number(t[0][denomField] ?? 0);
-                    });
-                }
-                // A rate whose DENOMINATOR is not reported per target renders a
-                // hard 0 however good the numerator is. axilog splits
-                // `criticalRate` (the count of critical hits) per target but
-                // keeps its denominator `critableDirectDamageCount` on
-                // `statsAll[0]` only, which zeroed the Critical Rate column for
-                // every player. Where the whole-fight pair exists, use it.
-                //
-                // Substituting BOTH halves is the point: a whole-fight
-                // numerator over a per-target denominator — or the reverse —
-                // is not a rate, it is a ratio of two different populations.
-                //
-                // THREE guards, all load-bearing:
-                //
-                // `sawTarget` — there must be a populated per-target entry to
-                // have been silent about. An empty or absent statsTargets is a
-                // fight with no tracked target roster, not a field-subset
-                // payload, and substituting there would swap in statsAll's
-                // NPC/guard/siege-inclusive whole-fight numbers with nothing to
-                // justify them. Same guard, same reasoning as the enemy
-                // downs/kills substitution in detailsProcessing.ts.
-                //
-                // `!sawDenomField` — presence, never value. A player who took
-                // no critable swing at any tracked target has a real 0
-                // denominator and must keep it. Elite Insights emits the full
-                // per-target set with zeroes included, so this branch cannot
-                // fire on an EI payload that carries a target roster.
-                //
-                // `statsAll[denomField] !== undefined` — never trade a missing
-                // denominator for another missing one, which would leave the
-                // numerator whole-fight and the weight 0.
-                if (
-                    m.isRate
-                    && sawTarget
-                    && !sawDenomField
-                    && statsAll
-                    && (statsAll as any)[denomField] !== undefined
-                ) {
-                    val = Number((statsAll as any)[m.field!] ?? 0);
-                    denom = Number((statsAll as any)[denomField] ?? 0);
-                }
-            }
-            if (Number.isFinite(val)) {
-                s.offenseTotals[m.id] = (s.offenseTotals[m.id] || 0) + val;
-                if (m.isRate && denom > 0) s.offenseRateWeights[m.id] = (s.offenseRateWeights[m.id] || 0) + denom;
-            }
+        const allyRows = entityId !== null ? getEntityAllyRows(details, entityId) : null;
+        allyRows?.forEach((row) => {
+            addHealingByCategory('healing', row.allyId, row.healing);
+            addHealingByCategory('downedHealing', row.allyId, row.downedHealing);
+            addHealingByCategory('barrier', row.allyId, row.barrier);
         });
-        // Use computeDownContribution for offenseTotals.downContribution — it falls back to
-        // totalDamageDist when EI uses the aggregate "Enemy Players" target (which zeroes statsTargets.downContribution)
-        s.offenseTotals.downContribution = (s.offenseTotals.downContribution || 0) + getPlayerDownContribution(p);
-        // Use getPlayerStrips for offenseTotals.boonStrips so the Offense Detailed
+
+        // Offense -- curated per_target.detail (EI statsTargets) and the
+        // damage row (EI dpsAll). An absent damage block writes no columns.
+        //
+        // EI needed a rate-denominator fallback here: its statsTargets never
+        // carried critableDirectDamageCount, so Critical Rate substituted
+        // statsAll's whole-fight pair (NPC hits included). Native reports the
+        // denominator per target, so every rate is the enemy-player rate and
+        // the fallback is gone.
+        if (targetStats) {
+            OFFENSE_METRICS.forEach(m => {
+                if (m.id === 'downContributionPercent' || m.id === 'downContribution' || m.id === 'boonStrips') return;
+                if (!m.field) return;
+                let val = 0;
+                let denom = 0;
+                if (m.source === 'dpsAll') {
+                    val = Number((outgoing as any)?.[m.field] ?? 0);
+                } else if (m.source === 'statsTargets') {
+                    val = Number(targetStats.totals[m.field] ?? 0);
+                    denom = Number(targetStats.totals[m.denomField || m.weightField || 'connectedDamageCount'] ?? 0);
+                } else {
+                    return;
+                }
+                if (Number.isFinite(val)) {
+                    s.offenseTotals[m.id] = (s.offenseTotals[m.id] || 0) + val;
+                    if (m.isRate && denom > 0) s.offenseRateWeights[m.id] = (s.offenseRateWeights[m.id] || 0) + denom;
+                }
+            });
+        }
+        // Down contribution: blocks.contribution's arcdps-methodology total,
+        // which replaced EI's statsAll -> totalDamageDist -> statsTargets chain.
+        if (entityId !== null) {
+            s.offenseTotals.downContribution = (s.offenseTotals.downContribution || 0) + computeEntityDownContribution(details, entityId);
+        }
+        // Use the native strips for offenseTotals.boonStrips so the Offense Detailed
         // table applies the disruption method consistently with the sidebar total.
         s.offenseTotals.boonStrips = (s.offenseTotals.boonStrips || 0) + (entityId !== null ? computeEntityStrips(details, entityId, method) : 0);
-        if (p.targetDamageDist && Number.isFinite(battleStandardSkillId)) {
-            const connectedHits = p.targetDamageDist
-                .flatMap((group: any) => group || [])
-                .flatMap((list: any) => list || [])
-                .reduce((sum: number, entry: any) => {
-                    if (!entry?.id) return sum;
-                    if (entry.id !== battleStandardSkillId) return sum;
-                    // `connectedHits` when the backend reports it (Elite
-                    // Insights always does, zeroes included — a real 0 must
-                    // stay 0). axilog's targetDamageDist entries carry only
-                    // `hits`; its miss/block/evade/invuln flags live on
-                    // totalDamageDist alone, so `hits` is both the best
-                    // available count and, per target, the connected one.
-                    const hits = entry.connectedHits ?? entry.hits;
-                    return sum + (Number(hits) || 0);
-                }, 0);
-            s.offenseTotals.battleStandardHits = (s.offenseTotals.battleStandardHits || 0) + connectedHits;
+        if (targetStats && battleStandardSkillId !== null) {
+            // Hits on curated targets: the value axilog's EI targetDamageDist
+            // carried (its entries had `hits` only, no connectedHits).
+            s.offenseTotals.battleStandardHits = (s.offenseTotals.battleStandardHits || 0)
+                + getEntityTargetSkillHits(details, entityId!, battleStandardSkillId);
         }
 
         s.revives += supportRow?.resurrects ?? 0;

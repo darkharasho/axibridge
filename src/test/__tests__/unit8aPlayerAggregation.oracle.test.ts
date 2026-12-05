@@ -25,6 +25,13 @@ const ALLOWLIST: DivergenceAllowlist = {
             + 'put every strip in the short tier. Native feeds strips_duration_ms. The default count method is '
             + 'unchanged; under duration, strips / supportTotals.boonStrips / offenseTotals.boonStrips are EI x 1000.',
     },
+    'offense.criticalRate': {
+        reason: 'Native is right. EI statsTargets carries no critableDirectDamageCount (0/37), so the rate guard '
+            + 'substituted statsAll\'s whole-fight pair -- every hit including NPCs (224/226 on entity 17). Native '
+            + 'per_target.detail carries critable_direct_count, so Critical Rate becomes the enemy-player rate like '
+            + 'every other offense column (131/131). Numerator = sum of curated crit_count, weight = sum of curated '
+            + 'critable_direct_count; asserted exactly.',
+    },
 };
 
 const STAB_BOUND = 0.886;
@@ -35,7 +42,8 @@ const opts = { method: 'count' as any, skillDamageSource: 'target', splitPlayers
 const comparable = (stats: Map<string, any>, drop: string[] = []) => Object.fromEntries([...stats].map(([k, v]) => [k, Object.fromEntries(
     Object.entries(v)
         .filter(([f]) => !['stab', 'dps', ...drop].includes(f))
-        .map(([f, x]) => [f, x instanceof Set ? [...x].sort() : x]),
+        .map(([f, x]) => [f, x instanceof Set ? [...x].sort() : x])
+        .map(([f, x]) => [f, f === 'offenseTotals' || f === 'offenseRateWeights' ? { ...(x as any), criticalRate: undefined } : x]),
 )]));
 
 /** `revivesCompleted` is written by the revive derivation (Task 9), not the support row. */
@@ -84,6 +92,36 @@ describe('unit 8a oracle — per-player totals', () => {
             expect(Math.abs(s.dps - e)).toBeLessThan(0.5);
             expect(Math.round(s.dps)).toBe(e);
         });
+    });
+
+    it('Critical Rate is the per-target enemy rate (allowlisted)', () => {
+        expect(ALLOWLIST['offense.criticalRate']).toBeDefined();
+        const ent = new Map(native.entities.map((e: any) => [e.id, e]));
+        let differs = 0;
+        for (const p of ei.players.filter((x: any) => !x.notInSquad)) {
+            const e: any = native.entities.find((x: any) => x.instid === p.instanceID);
+            let crit = 0; let critable = 0;
+            for (const [t, row] of Object.entries<any>(native.blocks.damage.by_entity[String(e.id)].per_target ?? {})) {
+                if ((ent.get(Number(t)) as any)?.role !== 'enemy_player') continue;
+                crit += row.detail?.crit_count ?? 0;
+                critable += row.detail?.critable_direct_count ?? 0;
+            }
+            const s = next.playerStats.get(p.account)!;
+            expect(s.offenseTotals.criticalRate).toBe(crit);
+            expect(s.offenseRateWeights.criticalRate ?? 0).toBe(critable);
+            const prevS = prev.playerStats.get(p.account)!;
+            expect(prevS.offenseTotals.criticalRate).toBe(p.statsAll[0].criticalRate);
+            if (prevS.offenseRateWeights.criticalRate !== s.offenseRateWeights.criticalRate) differs += 1;
+        }
+        expect(differs).toBeGreaterThan(0);
+    });
+
+    it('healing totals are populated by category and res-utility casts', () => {
+        const all = [...next.playerStats.values()];
+        for (const k of ['healing', 'squadHealing', 'groupHealing', 'selfHealing', 'offSquadHealing', 'barrier', 'squadBarrier', 'downedHealing']) {
+            expect([k, all.some((s) => (s.healingTotals[k] ?? 0) > 0)]).toEqual([k, true]);
+        }
+        expect(all.reduce((n, s) => n + (s.healingTotals.resUtility ?? 0), 0)).toBeGreaterThan(0);
     });
 
     it('under the duration method, strips are EI x 1000 and nothing else moves (allowlisted)', () => {
@@ -142,6 +180,32 @@ describe('unit 8a sentinels — per-player totals', () => {
         r.playerStats.forEach((s) => {
             expect(s.defenseMinionDamageTaken).toEqual({});
             expect(s.defenseTotals.minionDamageTaken).toBe(0);
+        });
+    });
+
+    it('no healing categories when coverage.healing is unsupported, but res-utility casts still count', () => {
+        const { healing: _omitted, ...blocks } = native.blocks;
+        const r = run({ ...ei, native: { ...native, blocks, coverage: { ...native.coverage, healing: 'unsupported' } } });
+        let res = 0;
+        r.playerStats.forEach((s) => {
+            expect(Object.keys(s.healingTotals).filter((k) => !k.startsWith('resUtility'))).toEqual([]);
+            res += s.healingTotals.resUtility ?? 0;
+        });
+        expect(res).toBeGreaterThan(0);
+    });
+
+    it('no res-utility counts when the cast gate never ran', () => {
+        const rotation = Object.fromEntries(Object.entries<any>(native.blocks.rotation.by_entity).map(([id, row]) => [id, { aftercast: row.aftercast }]));
+        const r = run({ ...ei, native: { ...native, blocks: { ...native.blocks, rotation: { by_entity: rotation } } } });
+        r.playerStats.forEach((s) => expect(Object.keys(s.healingTotals).filter((k) => k.startsWith('resUtility'))).toEqual([]));
+    });
+
+    it('no per-target offense columns and no damage when blocks.damage is absent', () => {
+        const r = run(withoutBlock('damage'));
+        r.playerStats.forEach((s) => {
+            expect(Object.keys(s.offenseTotals).sort()).toEqual(['boonStrips', 'downContribution']);
+            expect(s.offenseRateWeights).toEqual({});
+            expect(s.damage).toBe(0);
         });
     });
 

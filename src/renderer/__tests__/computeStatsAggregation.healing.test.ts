@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { computeStatsSync as computeStatsAggregation } from '../stats/incrementalAggregation';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
 
 type FixturePlayer = {
     account?: string;
@@ -72,7 +73,8 @@ const computeExpectedHealingTotals = (players: FixturePlayer[], playerIndex: num
 describe('computeStatsAggregation (healing totals)', () => {
     it('aggregates healing totals by category from ext healing stats', () => {
         const fixturePath = path.resolve(process.cwd(), 'test-fixtures/ei/20260130-193742.json');
-        const details = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+        // EI-shaped fixture, restated as the native rows the healing totals read (unit 8a).
+        const details = withPlayerStatsNative(JSON.parse(fs.readFileSync(fixturePath, 'utf8')));
         const players: FixturePlayer[] = details.players || [];
 
         const playerIndex = players.findIndex((p) => {

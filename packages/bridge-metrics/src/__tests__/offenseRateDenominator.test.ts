@@ -3,79 +3,54 @@ import { computePlayerAggregation } from '../computePlayerAggregation';
 
 /**
  * Rate columns in Offense Detailed divide a per-target numerator by a
- * per-target denominator. axilog reports the numerators (`criticalRate` is a
- * count of critical hits) but NOT every denominator: `critableDirectDamageCount`
- * is emitted on `statsAll[0]` only, never per target. That made Critical Rate
- * render a hard 0.00% for every player — numerator summed fine, denominator
- * summed to nothing, so the rate weight stayed 0.
+ * per-target denominator, summed over the curated targets (enemy players).
  *
- * The fallback substitutes numerator AND denominator together from the
- * whole-fight `statsAll[0]`, and only when NO target reported the denominator
- * field at all. Presence, never value: Elite Insights emits the full per-target
- * set with zeroes included, so a real zero stays zero there.
+ * Under EI the Critical Rate denominator (`critableDirectDamageCount`) was not
+ * reported per target, so the aggregator substituted the whole-fight
+ * `statsAll[0]` pair — NPC hits included. Since unit 8a both halves come from
+ * native `per_target[t].detail` (`crit_count` / `critable_direct_count`), which
+ * reports the denominator per target, and the substitution is gone.
  */
 
-/** Whole-fight figures. Present on both backends. */
-const STATS_ALL = {
-    connectedDamageCount: 400,
-    connectedDirectDamageCount: 300,
-    critableDirectDamageCount: 250,
-    criticalRate: 125,
-    flankingRate: 60,
-};
-
-/** axilog 0.3.9: per-target numerators, no `critableDirectDamageCount`. */
-const axilogStatsTarget = (over: any = {}) => [{
-    connectedDamageCount: 200,
-    connectedDirectDamageCount: 150,
-    criticalRate: 40,
-    flankingRate: 20,
+const detail = (over: any = {}) => ({
+    connected_hits: 200,
+    direct_count: 150,
+    critable_direct_count: 120,
+    crit_count: 40,
+    flank_count: 20,
+    glance_count: 0,
     downed: 0,
     killed: 0,
     ...over,
-}];
-
-/** Elite Insights: every field present, zeroes included. */
-const eiStatsTarget = (over: any = {}) => [{
-    ...axilogStatsTarget()[0],
-    critableDirectDamageCount: 120,
-    ...over,
-}];
-
-const makePlayer = (statsTargets: any, statsAllOver: any = {}) => ({
-    account: 'TestPlayer.1234',
-    name: 'TestCharacter',
-    profession: 'Guardian',
-    notInSquad: false,
-    activeTimes: [60_000],
-    dpsAll: [{ damage: 100_000, dps: 1_667 }],
-    statsAll: [{ ...STATS_ALL, ...statsAllOver }],
-    support: [{ resurrects: 0 }],
-    defenses: [{ downCount: 0, deadCount: 0 }],
-    statsTargets,
-    damage1S: [[]],
-    targetDamage1S: [[[]]],
-    targetDamageDist: [[[]]],
-    totalDamageDist: [[]],
 });
 
-const makeLog = (players: any[]) => ({
-    status: 'success',
-    filePath: 'test-log',
-    details: {
-        durationMS: 60_000,
-        fightName: 'Test Fight',
-        success: true,
-        players,
-        targets: [],
-        skillMap: {},
-        buffMap: {},
-    },
-});
-
-const aggregate = (players: any[]) => {
+const aggregate = (perTarget: Record<string, any>, entities?: any[]) => {
     const { playerStats } = computePlayerAggregation({
-        validLogs: [makeLog(players)] as any,
+        validLogs: [{
+            status: 'success',
+            filePath: 'test-log',
+            details: {
+                durationMS: 60_000,
+                success: true,
+                players: [{ account: 'TestPlayer.1234', name: 'TestCharacter', profession: 'Guardian', notInSquad: false, instanceID: 101 }],
+                targets: [],
+                skillMap: {},
+                buffMap: {},
+                native: {
+                    axilog: { schema: '1.0' },
+                    encounter: { duration_ms: 60_000, kind: 'wvw' },
+                    entities: entities ?? [
+                        { id: 1, instid: 101, account: 'TestPlayer.1234', character: 'TestCharacter', role: 'squad', elite_spec: 'Guardian' },
+                        { id: 900, role: 'enemy_player' },
+                        { id: 901, role: 'enemy_player' },
+                        { id: 950, role: 'npc' },
+                    ],
+                    coverage: {},
+                    catalogs: {},
+                    blocks: { damage: { by_entity: { 1: { total: 100_000, dps: 1_667, taken: 0, per_target: perTarget } } } },
+                },
+            },
+        }] as any,
         method: 'count' as const,
         skillDamageSource: 'target',
         splitPlayersByClass: false,
@@ -85,56 +60,40 @@ const aggregate = (players: any[]) => {
     return ps!;
 };
 
-describe('Offense rate denominator fallback', () => {
-    describe('axilog backend (denominator absent per target)', () => {
-        it('takes Critical Rate numerator and denominator from statsAll[0]', () => {
-            const ps = aggregate([makePlayer([axilogStatsTarget(), axilogStatsTarget()])]);
-            expect(ps.offenseTotals.criticalRate).toBe(125);
-            expect(ps.offenseRateWeights.criticalRate).toBe(250);
-        });
-
-        it('takes the whole-fight figure once, not once per target', () => {
-            const one = aggregate([makePlayer([axilogStatsTarget()])]);
-            const three = aggregate([makePlayer([axilogStatsTarget(), axilogStatsTarget(), axilogStatsTarget()])]);
-            expect(three.offenseRateWeights.criticalRate).toBe(one.offenseRateWeights.criticalRate);
-            expect(three.offenseTotals.criticalRate).toBe(one.offenseTotals.criticalRate);
-        });
-
-        it('leaves rates whose denominator IS reported per target alone', () => {
-            const ps = aggregate([makePlayer([axilogStatsTarget(), axilogStatsTarget()])]);
-            // flankingRate divides by connectedDirectDamageCount, which axilog
-            // does report per target — no substitution.
-            expect(ps.offenseTotals.flankingRate).toBe(40);
-            expect(ps.offenseRateWeights.flankingRate).toBe(300);
-        });
-
-        it('does not substitute when statsAll[0] lacks the denominator either', () => {
-            const ps = aggregate([makePlayer([axilogStatsTarget()], { critableDirectDamageCount: undefined })]);
-            expect(ps.offenseTotals.criticalRate).toBe(40);
-            expect(ps.offenseRateWeights.criticalRate ?? 0).toBe(0);
-        });
+describe('Offense rate denominators (native per-target)', () => {
+    it('sums the per-target Critical Rate numerator and denominator over enemy players', () => {
+        const ps = aggregate({ 900: { total: 1, detail: detail() }, 901: { total: 1, detail: detail() } });
+        expect(ps.offenseTotals.criticalRate).toBe(80);
+        expect(ps.offenseRateWeights.criticalRate).toBe(240);
     });
 
-    describe('Elite Insights backend (denominator present per target)', () => {
-        it('sums the per-target denominator and never substitutes', () => {
-            const ps = aggregate([makePlayer([eiStatsTarget(), eiStatsTarget()])]);
-            expect(ps.offenseTotals.criticalRate).toBe(80);
-            expect(ps.offenseRateWeights.criticalRate).toBe(240);
+    it('excludes NPC targets from both halves of every rate', () => {
+        const ps = aggregate({
+            900: { total: 1, detail: detail() },
+            950: { total: 1, detail: detail({ crit_count: 500, critable_direct_count: 600, flank_count: 300, direct_count: 700 }) },
         });
-
-        it('keeps a real per-target zero at zero', () => {
-            const ps = aggregate([makePlayer([eiStatsTarget({ criticalRate: 0, critableDirectDamageCount: 0 })])]);
-            expect(ps.offenseTotals.criticalRate).toBe(0);
-            expect(ps.offenseRateWeights.criticalRate ?? 0).toBe(0);
-        });
+        expect([ps.offenseTotals.criticalRate, ps.offenseRateWeights.criticalRate]).toEqual([40, 120]);
+        expect([ps.offenseTotals.flankingRate, ps.offenseRateWeights.flankingRate]).toEqual([20, 150]);
     });
 
-    it('does not substitute for a fight with no tracked target roster', () => {
-        // An absent roster is not axilog's field-subset shape; substituting
-        // there would swap in statsAll's NPC/guard/siege-inclusive totals with
-        // nothing to justify them.
-        const ps = aggregate([makePlayer([])]);
-        expect(ps.offenseTotals.criticalRate ?? 0).toBe(0);
+    it('keeps a real per-target zero at zero', () => {
+        const ps = aggregate({ 900: { total: 1, detail: detail({ crit_count: 0, critable_direct_count: 0 }) } });
+        expect(ps.offenseTotals.criticalRate).toBe(0);
         expect(ps.offenseRateWeights.criticalRate ?? 0).toBe(0);
+    });
+
+    it('counts nothing on a WvW log with no enemy players (#92)', () => {
+        const ps = aggregate({ 950: { total: 1, detail: detail() } }, [
+            { id: 1, instid: 101, account: 'TestPlayer.1234', character: 'TestCharacter', role: 'squad', elite_spec: 'Guardian' },
+            { id: 950, role: 'npc' },
+        ]);
+        expect(ps.offenseTotals.criticalRate).toBe(0);
+        expect(ps.offenseRateWeights.criticalRate ?? 0).toBe(0);
+    });
+
+    it('a target row without detail (skillDamage gate off) contributes nothing', () => {
+        const ps = aggregate({ 900: { total: 5000 } });
+        expect(ps.offenseTotals.criticalRate).toBe(0);
+        expect(ps.offenseTotals.damage).toBe(100_000);
     });
 });
