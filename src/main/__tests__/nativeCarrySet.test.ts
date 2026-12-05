@@ -25,6 +25,7 @@ import {
 import { getEntityAllyOutput, getEntityHealingSkillRows } from '@axiapps/bridge-metrics/nativeHealing';
 import { getEntityIncomingSkillRows } from '@axiapps/bridge-metrics/nativeDamage';
 import { getEntityCasts } from '@axiapps/bridge-metrics/nativeSkills';
+import { getEntityHealingBreakdown, getEntitySpecialBuffRows } from '@axiapps/bridge-metrics/nativeSkillBreakdown';
 
 const report = () => ({
     axilog: { schema: '1.0', version: '0.3.5' },
@@ -388,8 +389,11 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
             // Unit 7 — blocks.rotation / squad_buffs. Equality against a full parse.
             for (const e of squad) {
                 expect(getEntityCasts(details, e.id)).toEqual(getEntityCasts(full, e.id));
+                expect(getEntitySpecialBuffRows(details, e.id)).toEqual(getEntitySpecialBuffRows(full, e.id));
+                expect(getEntityHealingBreakdown(details, e.id)).toEqual(getEntityHealingBreakdown(full, e.id));
             }
             expect(squad.reduce((s: number, e: any) => s + (getEntityCasts(details, e.id)?.length ?? 0), 0)).toBe(1715);
+            expect(squad.reduce((s: number, e: any) => s + (getEntitySpecialBuffRows(details, e.id)?.length ?? 0), 0)).toBeGreaterThan(0);
         }, 120_000);
     },
 );

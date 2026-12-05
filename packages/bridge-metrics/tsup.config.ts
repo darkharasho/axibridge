@@ -34,7 +34,8 @@ export default defineConfig({
         nativeSupport: 'src/nativeSupport.ts',
         nativeHealing: 'src/nativeHealing.ts',
         nativeFocus: 'src/nativeFocus.ts',
-        nativeSkills: 'src/nativeSkills.ts'
+        nativeSkills: 'src/nativeSkills.ts',
+        nativeSkillBreakdown: 'src/nativeSkillBreakdown.ts'
     },
     format: ['esm', 'cjs'],
     outExtension: ({ format }) => ({ js: format === 'cjs' ? '.cjs' : '.js' }),
