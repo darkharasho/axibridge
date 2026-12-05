@@ -21,6 +21,9 @@ import { pairedAxlogPath } from './axlogPair';
 import { parseOffThread, ParsePoolShutDown, ParseWorkerUnavailable, shutdownParseWorker } from './axilogParseHost';
 import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
 import { withVariantLabel } from '@axiapps/bridge-metrics';
+// Subpath import: the Electron typecheck's Node10 resolver cannot see root
+// exports beyond the hand-written bridgeMetricsRoot.d.ts (see there).
+import { GENERIC_SKILL_ICON } from '@axiapps/bridge-metrics/nativeSkills';
 import { applyLearnedSkillNames, getSkillNameCache, learnSkillNames } from './skillNameCache';
 
 // ─── Settings mapping ─────────────────────────────────────────────────────────
@@ -131,13 +134,10 @@ const toStdTimestamp = (epochMs: number): string => {
  * native start is available the timestamps are now left undefined, so callers
  * fall back to `uploadTime` instead of to a fabricated date.
  */
-/**
- * Elite Insights' placeholder for a skill it has no art for
- * (`SkillImages.MonsterSkill`, used as `SkillItem.DefaultIcon`). Kept
- * byte-identical to EI's own URL so a log parsed by either backend renders the
- * same image for an unknown id.
- */
-export const GENERIC_SKILL_ICON = 'https://render.guildwars2.com/file/1D55D34FB4EE20B1962E315245E40CA5E1042D0E/62248.png';
+// `GENERIC_SKILL_ICON` (EI's `SkillImages.MonsterSkill`) lives in
+// `@axiapps/bridge-metrics` now so renderer readers can use it; re-exported
+// here for existing importers.
+export { GENERIC_SKILL_ICON };
 
 export const applyEiCompatShims = (details: any, _logPath: string): any => {
     if (!details || typeof details !== 'object') return details;
