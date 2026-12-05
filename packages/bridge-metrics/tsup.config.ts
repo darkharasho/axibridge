@@ -31,6 +31,7 @@ export default defineConfig({
         nativeDamage: 'src/nativeDamage.ts',
         nativeBoons: 'src/nativeBoons.ts',
         nativeConditions: 'src/nativeConditions.ts',
+        nativeSupport: 'src/nativeSupport.ts',
         nativeFocus: 'src/nativeFocus.ts'
     },
     format: ['esm', 'cjs'],
