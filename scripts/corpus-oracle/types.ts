@@ -80,5 +80,6 @@ export interface Check {
     note?: string;
     /** Default numeric tolerance for every row (exact if omitted). */
     tol?: Tolerance;
-    run: (ctx: FightContext) => Row[];
+    /** Synchronous, or a Promise for checks that must await (unit 10's embed capture). */
+    run: (ctx: FightContext) => Row[] | Promise<Row[]>;
 }
