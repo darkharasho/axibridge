@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import { getEntityProfession, squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
 import { focusFairShare, getFocusLog, isFocusMeasurable } from '@axiapps/bridge-metrics/nativeFocus';
 import { buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
@@ -106,8 +107,8 @@ export const ingestLogEnemyAttention = (log: any, fightIndex: number): EnemyAtte
     const details = log?.details;
     const fightId = log?.filePath || `fight-${fightIndex}`;
     const label = buildFightLabelV2({
-        zone: details?.fightName || log?.fightName || `Fight ${fightIndex + 1}`,
-        durationMs: Math.max(0, Number(details?.durationMS || 0)),
+        zone: getEncounterEiFightName(details) || log?.fightName || `Fight ${fightIndex + 1}`,
+        durationMs: Math.max(0, Number(getEncounterDurationMs(details) ?? 0)),
         avgPosition: computeFightAvgPosition(details),
     });
 

@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     squadEntities, getEntityProfession,
     getEntityDamageSeries, getEntityTargetDamageSeries, getEntitySkillRows,
@@ -196,11 +197,11 @@ export function ingestLogAllDamage(log: any, acc: AllDamageAccumulator, options:
 
     const index = acc.fightIndex++;
     const fullLabel = buildFightLabelV2({
-        zone: details.fightName || log.fightName || `Fight ${index + 1}`,
-        durationMs: details.durationMS,
+        zone: getEncounterEiFightName(details) || log.fightName || `Fight ${index + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? 0,
         avgPosition: computeFightAvgPosition(details),
     });
-    const durationMs = Number(details.durationMS || 0);
+    const durationMs = Number(getEncounterDurationMs(details) ?? 0);
     // `squadEntities` already applies EI's `notInSquad` filter: native gives
     // pugs their own `friendly_player` role rather than a flag on a squad row.
     const members = squadEntities(details?.native);

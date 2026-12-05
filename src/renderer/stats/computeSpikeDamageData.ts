@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     squadEntities, getEntityProfession, curatedTargetPredicate,
     getEntityDamageSeries, getEntityTargetDamageSeries, getEntitySkillRows,
@@ -304,8 +305,8 @@ export function ingestLogSpikeDamage(log: any, acc: SpikeDamageAccumulator, opti
 
     const index = acc.fightIndex++;
     const fullLabel = buildFightLabelV2({
-        zone: details.fightName || log.fightName || `Fight ${index + 1}`,
-        durationMs: details.durationMS,
+        zone: getEncounterEiFightName(details) || log.fightName || `Fight ${index + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? 0,
         avgPosition: computeFightAvgPosition(details),
     });
     const values: Record<string, SpikeDamageFightValue> = {};
@@ -339,7 +340,7 @@ export function ingestLogSpikeDamage(log: any, acc: SpikeDamageAccumulator, opti
         const burst1sDown = Number(getMaxRollingDamage(perSecondDown, 1) || 0);
         const burst5sDown = Number(getMaxRollingDamage(perSecondDown, 5) || 0);
         const burst30sDown = Number(getMaxRollingDamage(perSecondDown, 30) || 0);
-        const durationBuckets = Math.max(0, Math.ceil(Number(details?.durationMS || 0) / 5000));
+        const durationBuckets = Math.max(0, Math.ceil(Number(getEncounterDurationMs(details) ?? 0) / 5000));
         const damageBuckets = Math.max(0, Math.ceil(perSecond.length / 5));
         const downBuckets = Math.max(0, Math.ceil(perSecondDown.length / 5));
         const bucketCount = Math.max(durationBuckets, damageBuckets, downBuckets);

@@ -7,6 +7,7 @@ import {
     enemyPlayerEntities, getEntityAccountKey, getEntityProfession,
     getEncounterDurationMs, getEncounterZone, getEncounterTeamMap,
 } from '@axiapps/bridge-metrics';
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import { getArena, getPollMs, getPositionTracks, worldToPixel } from '@axiapps/bridge-metrics/nativePositioning';
 import { teamMapFromLog } from '../../../src/shared/wvwTeams';
 import type { Check, Row } from '../types';
@@ -57,11 +58,12 @@ export const rosterEncounterChecks: Check[] = [
     {
         name: 'encounter.facts',
         unit: '2',
-        description: 'duration, zone, and each team id native reports (native may omit a colour; EI fabricates one)',
+        description: 'duration, zone, EI-spelled fight name, and each team id native reports (native may omit a colour; EI fabricates one)',
         run: ({ details }) => {
             const rows: Row[] = [
                 { key: 'fight', field: 'durationMs', ei: Number(details.durationMS), native: getEncounterDurationMs(details) },
                 { key: 'fight', field: 'zone', ei: details.zone, native: getEncounterZone(details) },
+                { key: 'fight', field: 'fightName', ei: details.fightName, native: getEncounterEiFightName(details) },
             ];
             const eiMap = teamMapFromLog({ ...details, native: undefined });
             const nativeMap = getEncounterTeamMap(details);

@@ -12,6 +12,7 @@
  * outside this module reads the raw arrays.
  */
 
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     canonicalNativeSkillId,
     getEncounterDurationMs,
@@ -198,7 +199,7 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
     acc.fights.push({
         id: fightId,
         label: buildFightLabelV2({
-            zone: details.fightName || log?.fightName || `Fight ${acc.fights.length + 1}`,
+            zone: getEncounterEiFightName(details) || log?.fightName || `Fight ${acc.fights.length + 1}`,
             durationMs,
             avgPosition: computeFightAvgPosition(details),
         }),

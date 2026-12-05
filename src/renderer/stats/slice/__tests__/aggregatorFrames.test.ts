@@ -369,8 +369,14 @@ describe('ordinal-derived labels (the zone-fallback probe)', () => {
      */
     const stripped = (log: any, alsoIds: boolean) => {
         const { fightName: _fightName, ...details } = log.details;
-        // `fightName` is the only zone source these fixtures have; `fightName`
+        // The zone comes from the native encounter (`map`, `encounter_name`),
+        // with EI's `fightName` as the fallback; strip all three. `fightName`
         // on the log and `encounterName` are already absent.
+        const encounter = details.native?.encounter;
+        if (encounter) {
+            const { map: _map, encounter_name: _name, ...rest } = encounter;
+            details.native = { ...details.native, encounter: rest };
+        }
         return alsoIds ? { details } : { id: log.id, filePath: log.filePath, details };
     };
 
@@ -414,9 +420,14 @@ describe('ordinal-derived labels (the zone-fallback probe)', () => {
     it('leaves a real zone name alone rather than pattern-matching it', () => {
         // The retired string matcher rewrote anything that merely LOOKED like
         // the ordinal fallback. A log genuinely named "Fight 1" must survive.
+        // The zone is the native map (`fightName` is only the fallback).
         const logs = [LOGS[0], LOGS[1]].map((log) => ({
             ...log,
-            details: { ...log.details, fightName: 'Fight 1' },
+            details: {
+                ...log.details,
+                fightName: 'Fight 1',
+                native: { ...log.details.native, encounter: { ...log.details.native.encounter, map: 'Fight 1' } },
+            },
         }));
         const direct = computeStatsSync({ logs }).stats;
         const framed = framedStats(logs);

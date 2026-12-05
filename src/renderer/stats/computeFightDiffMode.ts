@@ -1,3 +1,4 @@
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     squadEntities, enemyPlayerEntities, getEntityProfession,
     getEntityDamageTotal, getEntityVsTargetSeries,
@@ -161,7 +162,7 @@ export function ingestLogFightDiffMode(log: any, idx: number) {
     return {
         id: log.filePath || log.id || `fight-${idx + 1}`,
         shortLabel: `F${idx + 1}`,
-        fullLabel: `${buildFightLabelV2({ zone: details?.fightName || log?.fightName || log?.encounterName || 'Unknown', avgPosition: computeFightAvgPosition(details) })} • ${formatDurationMs(durationMs)}`,
+        fullLabel: `${buildFightLabelV2({ zone: getEncounterEiFightName(details) || log?.fightName || log?.encounterName || 'Unknown', avgPosition: computeFightAvgPosition(details) })} • ${formatDurationMs(durationMs)}`,
         mapName,
         timestamp,
         duration: formatDurationMs(durationMs),

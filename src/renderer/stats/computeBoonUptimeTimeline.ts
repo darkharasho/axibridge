@@ -1,3 +1,4 @@
+import { getEncounterEiFightName, getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import {
     getBuffMeta, listBoonIds, getEntityBuffStatesPerSource, squadEntities, getEntityProfession,
 } from '@axiapps/bridge-metrics';
@@ -242,10 +243,10 @@ export function ingestLogBoonUptimeTimeline(log: any, acc: BoonUptimeTimelineAcc
     if (!details) return;
     const members = squadEntities(details?.native);
     if (members.length <= 0) return;
-    const durationMs = Math.max(0, Number(details?.native?.encounter?.duration_ms ?? details?.durationMS ?? 0));
+    const durationMs = Math.max(0, getEncounterDurationMs(details) ?? 0);
     const fullLabel = buildFightLabelV2({
-        zone: details.fightName || log.fightName || `Fight ${index + 1}`,
-        durationMs: details.durationMS,
+        zone: getEncounterEiFightName(details) || log.fightName || `Fight ${index + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? 0,
         avgPosition: computeFightAvgPosition(details),
     });
     const fightValuesByBoon = new Map<string, Map<string, UptimeFightValue>>();

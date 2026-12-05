@@ -1,5 +1,5 @@
 import { buildFightLabelV2 } from '../utils/labelUtils';
-import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
+import { getEncounterDurationMs, getEncounterEiFightName, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 
 /**
  * Slice-only label plumbing.
@@ -25,7 +25,7 @@ import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metri
  * so an empty string and a missing field have to behave identically.
  */
 export interface FrameLabelSeed {
-    /** `details.fightName` */
+    /** `getEncounterEiFightName(details)`: EI's `fightName`, rebuilt from native */
     fightName: string;
     /** `log.fightName` */
     logFightName: string;
@@ -35,7 +35,7 @@ export interface FrameLabelSeed {
     filePath: string;
     /** `log.id` */
     logId: string;
-    /** `Number(details.durationMS || 0)` */
+    /** `getEncounterDurationMs(details) ?? 0` */
     durationMs: number;
     /**
      * `getEncounterLabel(details)`: the native zone the unit-11b modules
@@ -64,11 +64,11 @@ export interface FrameFightLabels {
     fightId: string;
     /** `log.filePath || \`fight-${index}\`` — the file-path-only chain. */
     filePathFightId: string;
-    /** zone chain `details.fightName || log.fightName` (the EI-zone modules, heal effectiveness). */
+    /** zone chain `getEncounterEiFightName(details) || log.fightName` (the EI-zone modules, heal effectiveness). */
     fullLabel: string | null;
     /** zone chain `getEncounterLabel(details) || log.fightName`, native duration (the CC/strip timeline). */
     controlTimelineLabel: string | null;
-    /** zone chain `details.fightName || log.fightName || log.encounterName` (commander stats). */
+    /** zone chain `getEncounterEiFightName(details) || log.fightName || log.encounterName` (commander stats). */
     fullLabelWithEncounter: string | null;
     /**
      * Same zone chain as `fullLabelWithEncounter`, but built WITHOUT a duration:
@@ -86,12 +86,12 @@ export interface FrameFightLabels {
 export function buildFrameLabelSeed(log: any): FrameLabelSeed {
     const details = log?.details;
     return {
-        fightName: String(details?.fightName || ''),
+        fightName: String(getEncounterEiFightName(details) || ''),
         logFightName: String(log?.fightName || ''),
         encounterName: String(log?.encounterName || ''),
         filePath: String(log?.filePath || ''),
         logId: String(log?.id || ''),
-        durationMs: Number(details?.durationMS || 0),
+        durationMs: Number(getEncounterDurationMs(details) ?? 0),
         encounterLabel: String(getEncounterLabel(details) || ''),
         nativeDurationMs: Number(getEncounterDurationMs(details) ?? 0),
     };
