@@ -4,9 +4,11 @@ import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './ut
 import { formatDurationMs } from './utils/dashboardUtils';
 import { getWvwTeamColor, teamMapFromLog } from '../../shared/wvwTeams';
 import { partitionSquadPlayers } from '../../shared/playerIdentity';
-import { computeSquadBarrier } from '../../shared/combatMetrics';
 import { shareIdentity } from '../../shared/shareIdentity';
-import { getEncounterDurationMs, parseEncounterDurationMs } from '@axiapps/bridge-metrics';
+import {
+    getEncounterDurationMs, parseEncounterDurationMs, squadEntities, getEntityStrips, getEntityStripsTaken,
+    getEntityBarrierAbsorbed, getEntityBarrierOut, computeEntitySquadBarrier,
+} from '@axiapps/bridge-metrics';
 
 const firstUploadLink = (details: any): string => {
     const uploadLinks = details?.uploadLinks;
@@ -86,6 +88,9 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
     const details = log?.details;
     const players = Array.isArray(details?.players) ? details.players : [];
     const squadPlayers = players.filter((p: any) => !p.notInSquad);
+    // Strips and barrier (unit 6) come from native squad entities.
+    const members = squadEntities(details?.native ?? {});
+    const sumMembers = (f: (id: number) => number) => members.reduce((sum, m) => sum + f(m.id), 0);
     const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
     const targets = Array.isArray(details?.targets) ? details.targets : [];
     const wvwTeamMap = teamMapFromLog(details);
@@ -187,34 +192,21 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
         enemyDowns: Math.max(0, enemyDownsDeaths - enemyDeaths),
         totalOutgoingDamage: totalOutgoing,
         totalIncomingDamage: totalIncoming,
-        totalOutgoingStrips: squadPlayers.reduce((sum: number, p: any) => sum + (p.support?.[0]?.boonStrips || 0), 0),
-        totalIncomingStrips: squadPlayers.reduce((sum: number, p: any) => sum + (p.defenses?.[0]?.boonStrips || 0), 0),
+        totalOutgoingStrips: sumMembers((id) => getEntityStrips(details, id)?.count ?? 0),
+        totalIncomingStrips: sumMembers((id) => getEntityStripsTaken(details, id)?.count ?? 0),
         // Raw count of boons applied to the squad this fight (precomputed per
         // player by pruneDetailsForStats from the boonsStates timeline).
         totalBoonsApplied: squadPlayers.reduce((sum: number, p: any) => sum + (Number(p.boonsAppliedCount) || 0), 0),
         // Damage the squad's own barrier actually absorbed.
-        incomingBarrierAbsorbed: squadPlayers.reduce((sum: number, p: any) => sum + (p.defenses?.[0]?.damageBarrier || 0), 0),
-        // Barrier the squad put onto squad members. This is the operand that pairs
-        // with incomingBarrierAbsorbed for the unused-barrier delta: both are
-        // squad-scoped, so the difference is barrier that expired before it was eaten.
-        squadBarrierGenerated: squadPlayers.reduce((sum: number, p: any) => sum + Number(computeSquadBarrier(p) || 0), 0),
-        // Barrier generated onto ALL allies (squad + non-squad). Kept separate because
-        // it overstates the squad-scoped waste calculation.
-        outgoingBarrierAbsorbed: squadPlayers.reduce((sum: number, p: any) => {
-            const outgoingBarrier = p.extBarrierStats?.outgoingBarrier;
-            if (!Array.isArray(outgoingBarrier)) return sum;
-            let playerTotal = 0;
-            outgoingBarrier.forEach((phase: any) => {
-                if (Array.isArray(phase)) {
-                    phase.forEach((entry: any) => {
-                        playerTotal += Number(entry?.barrier || 0);
-                    });
-                    return;
-                }
-                playerTotal += Number(phase?.barrier || 0);
-            });
-            return sum + playerTotal;
-        }, 0),
+        incomingBarrierAbsorbed: sumMembers((id) => getEntityBarrierAbsorbed(details, id)),
+        // Barrier the squad put onto allies (detail.by_ally: squad + friendly
+        // players, self included). Pairs with incomingBarrierAbsorbed for the
+        // unused-barrier delta.
+        squadBarrierGenerated: sumMembers((id) => computeEntitySquadBarrier(details, id)),
+        // Barrier generated onto every target (native barrier_out, EI
+        // extBarrierStats.outgoingBarrier). Kept separate because it overstates
+        // the waste calculation.
+        outgoingBarrierAbsorbed: sumMembers((id) => getEntityBarrierOut(details, id)),
         squadClassCountsFight,
         allyClassCountsFight,
         enemyClassCounts

@@ -8,6 +8,8 @@ import { ingestLogHealEffectiveness } from '../../renderer/stats/computeHealEffe
 import { ingestLogHealEffectivenessEi } from '../legacy/computeHealEffectivenessDataEi';
 import { computeStripSpikesData } from '../../renderer/stats/computeStripSpikesData';
 import { computeStripSpikesDataEi } from '../legacy/computeStripSpikesDataEi';
+import { ingestLogFightDiffMode } from '../../renderer/stats/computeFightDiffMode';
+import { computeSquadHealing, computeSquadBarrier, computeOutgoingCrowdControl, computeDownContribution, applySquadStabilityGeneration } from '@axiapps/bridge-metrics';
 
 const VARIANT_LABELLED = new Set(['Harrier\'s Toss', 'Path to Victory']);
 
@@ -120,5 +122,32 @@ describe('unit 6 sentinels — strip spikes', () => {
         const out = computeStripSpikesData([{ filePath: 'f', details: { native: { ...native, blocks } } }]);
         expect(out.players.reduce((s, p) => s + p.totalStrips, 0)).toBe(437);
         expect(out.players.every((p) => p.totalStripDownContrib === 0)).toBe(true);
+    });
+});
+
+describe('unit 6 oracle — fight diff squad metrics', () => {
+    const { ei, native } = oracleFixture();
+    const metricOf = (r: any, id: string) => r.squadMetrics.find((m: any) => m.metricId === id)?.value;
+
+    it('matches EI on every unit-6 metric, stability within its allowlisted rounding', () => {
+        const players = ei.players.filter((p: any) => !p.notInSquad).map((p: any) => ({ ...p }));
+        applySquadStabilityGeneration(players, { durationMS: ei.durationMS, buffMap: ei.buffMap });
+        const r = ingestLogFightDiffMode({ filePath: 'f', details: { ...ei, players, native } }, 0)!;
+        const sum = (f: (p: any) => number) => players.reduce((s: number, p: any) => s + f(p), 0);
+        expect(metricOf(r, 'healing')).toBe(sum(computeSquadHealing));
+        expect(metricOf(r, 'barrierOut')).toBe(sum(computeSquadBarrier));
+        expect(metricOf(r, 'cc')).toBe(sum((p) => computeOutgoingCrowdControl(p)));
+        expect(metricOf(r, 'downContrib')).toBe(sum(computeDownContribution));
+        expect(metricOf(r, 'incomingDamage')).toBe(1056781);
+        expect(metricOf(r, 'strips')).toBe(437);
+        expect(Math.abs(metricOf(r, 'stability') - sum((p) => p.stabGeneration))).toBeLessThanOrEqual(37 * (0.0005 * 49285 * 36) / 1000);
+    });
+
+    it('sentinel: healing/barrier read 0 on a log without the healing addon, CC unaffected', () => {
+        const { healing: _omitted, ...blocks } = native.blocks;
+        const n = { ...native, blocks, coverage: { ...native.coverage, healing: 'unsupported' as const } };
+        const r = ingestLogFightDiffMode({ filePath: 'f', details: { ...ei, native: n } }, 0)!;
+        expect(metricOf(r, 'healing')).toBe(0);
+        expect(metricOf(r, 'cc')).toBe(34);
     });
 });
