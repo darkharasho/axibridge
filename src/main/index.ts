@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { migrateGlassSetting } from './glassSettingMigration';
 import { asAxiTheme, axiThemeFromLegacyGlass } from '../shared/webThemes';
 import { buildFightLabelV2, computeFightAvgPosition } from '../shared/mapUtils';
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import { DEFAULT_DISRUPTION_METHOD, DisruptionMethod } from '../shared/metricsSettings';
 import { LogWatcher } from './watcher'
 import { axidpsLogFolders } from './axidpsFolders'
@@ -52,6 +53,7 @@ import {
     buildDashboardSummaryFromDetails,
     extractSquadGuilds,
     buildManifestEntry,
+    getDetailsPlayerCount,
     attachConditionMetrics,
     hasUsableFightDetails,
 } from './detailsProcessing';
@@ -123,10 +125,10 @@ const cliFlags = parseCliFlags(process.argv);
  *  near 30s mislabels a working slow connection as broken. */
 const UPDATE_CHECK_TIMEOUT_MS = 120_000;
 
-/** Compute the landmark-aware fight label from pruned EI details (safe to call with null). */
+/** Compute the landmark-aware fight label from pruned details (safe to call with null). */
 function buildFightLabelFromDetails(details: any): string | undefined {
     if (!details) return undefined;
-    const zone = details.fightName;
+    const zone = getEncounterEiFightName(details) || details.fightName;
     if (!zone) return undefined;
     return buildFightLabelV2({ zone, avgPosition: computeFightAvgPosition(details) });
 }
@@ -762,7 +764,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: ProcessLog
             if (prunedDetails) void accessState.gate?.checkIdentities(recorderIdentities(prunedDetails));
             jsonDetails = null; // Release full JSON for GC
 
-            const playerCount = Array.isArray(prunedDetails?.players) ? prunedDetails.players.length : undefined;
+            const playerCount = getDetailsPlayerCount(prunedDetails);
             const dashboardSummary = prunedDetails ? buildDashboardSummaryFromDetails(prunedDetails) : undefined;
             const squadGuilds = prunedDetails ? extractSquadGuilds(prunedDetails) : undefined;
 
@@ -907,7 +909,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: ProcessLog
             if (prunedDetails) void accessState.gate?.checkIdentities(recorderIdentities(prunedDetails));
             eiJson = null; // Release full JSON for GC
 
-            const playerCount = Array.isArray(prunedDetails?.players) ? prunedDetails.players.length : undefined;
+            const playerCount = getDetailsPlayerCount(prunedDetails);
             const dashboardSummary = prunedDetails ? buildDashboardSummaryFromDetails(prunedDetails) : undefined;
             const squadGuilds = prunedDetails ? extractSquadGuilds(prunedDetails) : undefined;
             const detailsSummary = {
@@ -1224,7 +1226,7 @@ const runLogFile = async (filePath: string, fileId: string, options?: ProcessLog
             return false;
         }
 
-        const playerCount = Array.isArray(prunedDetails?.players) ? prunedDetails.players.length : undefined;
+        const playerCount = getDetailsPlayerCount(prunedDetails);
         const dashboardSummary = prunedDetails ? buildDashboardSummaryFromDetails(prunedDetails) : undefined;
         const squadGuilds = prunedDetails ? extractSquadGuilds(prunedDetails) : undefined;
         const detailsSummary = {

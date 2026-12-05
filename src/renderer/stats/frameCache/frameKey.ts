@@ -1,4 +1,4 @@
-import { getEncounterDurationMs } from '@axiapps/bridge-metrics';
+import { getEncounterDurationMs, getEncounterEiFightName, hasNativeSquad } from '@axiapps/bridge-metrics';
 import { readDetailsParseKey } from '../../../shared/detailsParseKey';
 import { DETAILS_CACHE_SCHEMA_VERSION } from '../../cache/detailsCacheSchema';
 import { resolveFightTimestamp } from '../utils/timestampUtils';
@@ -44,8 +44,10 @@ export const isFrameEligibleLog = (log: any): boolean => {
     if (!details || typeof details !== 'object') return false;
     if (typeof log.filePath !== 'string' || !log.filePath) return false;
     if (!readDetailsParseKey(details)) return false;
-    if (!Array.isArray(details.players) || details.players.length === 0) return false;
-    if (typeof details.fightName !== 'string' || !details.fightName) return false;
+    // Step N: the roster and name gates read native first (the same sources
+    // aggregation reads), and the EI fields only for an imported EI JSON file.
+    if (!hasNativeSquad(details) && !(Array.isArray(details.players) && details.players.length > 0)) return false;
+    if (!getEncounterEiFightName(details) && !(typeof details.fightName === 'string' && details.fightName)) return false;
     if (!(resolveFightTimestamp(details, null) > 0)) return false;
     return getEncounterDurationMs(details) !== null || Number(details.durationMS) > 0;
 };

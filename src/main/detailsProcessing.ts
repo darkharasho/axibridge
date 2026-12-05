@@ -1,5 +1,7 @@
 /**
- * Pure functions for processing EI JSON (dps.report detail payloads).
+ * Pure functions for processing parsed details payloads: axilog's report
+ * (read through `details.native`) and imported EI JSON (dps.report detail
+ * payloads), which has no native report.
  *
  * No Electron, no fs, no store — safe to unit-test directly.
  */
@@ -7,6 +9,10 @@
 import { computeOutgoingConditions } from '../shared/conditionsMetrics';
 import { TIMESTAMP_MS_THRESHOLD } from '../shared/constants';
 import { partitionSquadPlayers } from '../shared/playerIdentity';
+import {
+    getFightDownsDeaths, getFightEnemyCount, getFightFriendlyCount, getFightOutcome, getFightPlayerRowCount,
+    getFightSquadCount, hasNativeSquad,
+} from '@axiapps/bridge-metrics/computePlayerAggregation';
 
 // ─── Timestamp helpers ────────────────────────────────────────────────────────
 
@@ -305,10 +311,32 @@ export type DashboardSummary = {
 };
 
 /**
- * Derive a lightweight fight summary from an EI JSON payload.
- * Pure — no I/O.
+ * Derive a lightweight fight summary from a details payload. Pure — no I/O.
+ *
+ * Step N: a parsed log answers from `details.native` through the same shared
+ * helpers the fight breakdown and commander stats use, so the dashboard and
+ * those views cannot disagree. An imported EI JSON file has no native report
+ * and keeps the EI reading below.
  */
 export const buildDashboardSummaryFromDetails = (details: any): DashboardSummary => {
+    if (hasNativeSquad(details)) {
+        const { squadDeaths, enemyDeaths } = getFightDownsDeaths(details);
+        const enemyCount = getFightEnemyCount(details);
+        return {
+            hasPlayers: true,
+            hasTargets: enemyCount > 0,
+            squadCount: getFightSquadCount(details),
+            enemyCount,
+            isWin: getFightOutcome(details),
+            squadDeaths,
+            enemyDeaths,
+        };
+    }
+    return buildDashboardSummaryFromEi(details);
+};
+
+/** The EI reading of {@link buildDashboardSummaryFromDetails}, for imported EI JSON. */
+const buildDashboardSummaryFromEi = (details: any): DashboardSummary => {
     const players: any[] = Array.isArray(details?.players) ? details.players : [];
     const targets: any[] = Array.isArray(details?.targets) ? details.targets : [];
     const squadCount = partitionSquadPlayers(players).squadPrimaries.length;
@@ -361,14 +389,22 @@ export const buildDashboardSummaryFromDetails = (details: any): DashboardSummary
 // ─── Manifest building ────────────────────────────────────────────────────────
 
 /**
- * Build a dev-dataset manifest entry from an EI JSON payload.
+ * Build a dev-dataset manifest entry from a details payload (native first,
+ * EI for an imported EI JSON file).
  * Pure — no I/O.
  */
 export const buildManifestEntry = (details: any, filePath: string, index: number) => {
-    const players: any[] = Array.isArray(details?.players) ? details.players : [];
-    const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
-    const squadCount = squadPrimaries.length;
-    const nonSquadCount = pugPrimaries.length;
+    let squadCount: number;
+    let nonSquadCount: number;
+    if (hasNativeSquad(details)) {
+        squadCount = getFightSquadCount(details);
+        nonSquadCount = getFightFriendlyCount(details);
+    } else {
+        const players: any[] = Array.isArray(details?.players) ? details.players : [];
+        const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
+        squadCount = squadPrimaries.length;
+        nonSquadCount = pugPrimaries.length;
+    }
     return {
         id: details?.id || `dev-log-${index + 1}`,
         filePath,
@@ -379,7 +415,7 @@ export const buildManifestEntry = (details: any, filePath: string, index: number
         timeStartStd: details?.timeStartStd,
         durationMS: details?.durationMS,
         success: details?.success,
-        playerCount: players.length,
+        playerCount: getDetailsPlayerCount(details) ?? 0,
         squadCount,
         nonSquadCount
     };
@@ -412,11 +448,19 @@ export const attachConditionMetrics = (details: any): any => {
 
 // ─── Fight details validation ─────────────────────────────────────────────────
 
-/** Returns true when the details payload contains at least one player. */
-export const hasUsableFightDetails = (details: any): boolean => {
-    const players = Array.isArray(details?.players) ? details.players : [];
-    return players.length > 0;
+/**
+ * How many player rows the log has (EI's `players.length`): native squad plus
+ * pugs for a parsed log, the EI rows for an imported EI JSON file. Undefined
+ * when the payload has neither.
+ */
+export const getDetailsPlayerCount = (details: any): number | undefined => {
+    if (hasNativeSquad(details)) return getFightPlayerRowCount(details);
+    return Array.isArray(details?.players) ? details.players.length : undefined;
 };
+
+/** Returns true when the details payload contains at least one player. */
+export const hasUsableFightDetails = (details: any): boolean =>
+    (getDetailsPlayerCount(details) ?? 0) > 0;
 
 /** Returns true when the permalink fetch returned a 404. */
 export const isDetailsPermalinkNotFound = (payload: any): boolean => {

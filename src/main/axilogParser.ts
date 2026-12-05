@@ -24,6 +24,7 @@ import { withVariantLabel } from '@axiapps/bridge-metrics';
 // Subpath import: the Electron typecheck's Node10 resolver cannot see root
 // exports beyond the hand-written bridgeMetricsRoot.d.ts (see there).
 import { GENERIC_SKILL_ICON } from '@axiapps/bridge-metrics/nativeSkills';
+import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import { applyLearnedSkillNames, getSkillNameCache, learnSkillNames } from './skillNameCache';
 
 // ─── Settings mapping ─────────────────────────────────────────────────────────
@@ -125,6 +126,9 @@ const toStdTimestamp = (epochMs: number): string => {
  *   to `durationMS`, which ei-json emits with the same value.
  * - `timeStart`/`timeEnd` (+ `*Std`) — from `encounter.started_at_unix`, the
  *   real fight start.
+ * - `fightName`, `durationMS`, `success` (Step N) — from the native encounter
+ *   when the EI copy did not supply them, so log lists, cache keys and the
+ *   manifest keep their header facts once axilog stops emitting that copy.
  *
  * **The `.zevtc`-mtime inference this function used to perform is gone.** It
  * read the file's mtime as the fight end, which holds only for a log still
@@ -303,6 +307,19 @@ export const applyEiCompatShims = (details: any, _logPath: string): any => {
         }
     }
 
+    applyNativeHeaderFacts(details);
+    return details;
+};
+
+/**
+ * The encounter half of {@link applyEiCompatShims}: projects the native
+ * encounter's header facts (`zone`, `fightName`, `durationMS`, `success`,
+ * `encounterDuration`, `timeStart`/`timeEnd`) onto the top-level names the
+ * log lists, cache keys and manifest read. Touches top-level fields only,
+ * never `details.native`. Exported for the corpus oracle's Step N check.
+ */
+export const applyNativeHeaderFacts = (details: any): any => {
+    if (!details || typeof details !== 'object') return details;
     const encounter = details.native?.encounter;
     let nativeMap = typeof encounter?.map === 'string' ? encounter.map.trim() : '';
 
@@ -353,6 +370,26 @@ export const applyEiCompatShims = (details: any, _logPath: string): any => {
             const zone = details.fightName.replace(/^.*?\s-\s/, '').trim();
             if (zone) details.zone = zone;
         }
+    }
+
+    // Step N: the header facts every log list, cache key and manifest reads
+    // come from the native encounter whenever the EI copy did not supply them,
+    // so they survive axilog no longer emitting that copy.
+    // `nativeMap` carries the Obsidian Sanctum / Armistice Bastion fix above.
+    if (details.fightName === undefined) {
+        const fightName = encounter?.kind === 'wvw' && nativeMap
+            ? `Detailed WvW - ${nativeMap}`
+            : getEncounterEiFightName(details);
+        if (fightName) details.fightName = fightName;
+    }
+    if (details.durationMS === undefined && isFiniteNumber(encounter?.duration_ms)) {
+        details.durationMS = encounter.duration_ms;
+    }
+    // As axilog's EI writer (`encounter.success.unwrap_or(true)`): only a PvE
+    // encounter carries a success flag; a WvW fight counts as successful. It
+    // decides `isWin` for a fight with no downs or deaths on either side.
+    if (details.success === undefined && encounter && typeof encounter === 'object') {
+        details.success = typeof encounter.success === 'boolean' ? encounter.success : true;
     }
 
     const nativeDurationMs = Number(encounter?.duration_ms);
