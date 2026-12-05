@@ -20,6 +20,19 @@ describe('pairedAxlogPath', () => {
         expect(pairedAxlogPath(at('x_axidps.evtc'), always)).toBeNull();
     });
 
+    it("finds the `.axlog` in axidps's folder for a log in arcdps's folder", () => {
+        const gw2 = path.join('docs', 'Guild Wars 2');
+        const arc = path.join(gw2, 'addons', 'arcdps', 'arcdps.cbtlogs');
+        const own = path.join(gw2, 'axidps', 'logs', '20261118-200601.axlog');
+        const zevtc = path.join(arc, '20261118-200601_axidps.zevtc');
+        expect(pairedAxlogPath(zevtc, (p) => p === own)).toBe(own);
+        // A log saved before the move keeps its `.axlog` beside it.
+        const beside = path.join(arc, '20261118-200601.axlog');
+        expect(pairedAxlogPath(zevtc, (p) => p === beside)).toBe(beside);
+        // arcdps's own log never pairs.
+        expect(pairedAxlogPath(path.join(arc, '20261118-200601.zevtc'), always)).toBeNull();
+    });
+
     it('returns null when the pair is missing on disk', () => {
         expect(pairedAxlogPath(at('20261118-200601_axidps.zevtc'), () => false)).toBeNull();
     });
