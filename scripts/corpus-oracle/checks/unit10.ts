@@ -98,7 +98,7 @@ const strictValue = (name: string, value: string) => (TOP_LISTS.has(name) ? tieI
 /** Boards routed to their own excluded twins. */
 const EXCLUDED = new Set(['Stability:', 'Damage Mitigation:', 'Distance to Tag:']);
 
-/** True when some curated enemy's team colour is `unknown` (an id the team table cannot colour, or no team). */
+/** True when some curated enemy has no team colour (`unknown`): an uncoloured team id or no team. */
 const unresolvedEnemyTeam = (ctx: FightContext) =>
     curatedTargetEntities(ctx.details).some((e: any) => e?.team === 'unknown' || !e?.team);
 
@@ -114,11 +114,9 @@ const rowsFor = memo(async (ctx) => {
             { key: 'embed', field: 'embeds.length', ei: prev.length, native: next.length },
         ] as Row[],
         fields: fieldRows(next, prev, (n) => !EXCLUDED.has(n), 'combined', strictValue),
-        // Native gives each entity a team COLOUR; an enemy team whose id has no
-        // colour reads `unknown`, the same as arcdps's no-team (team 0), so the
-        // split cannot tell them apart and falls back to the combined summary.
-        // EI split those enemies into an "Unknown team" by raw id. Such fights go
-        // to the excluded twin.
+        // Fights with an enemy team the WvW table cannot colour go to the
+        // excluded twin: the EI writer folds every uncoloured team into one
+        // id, native splits them by raw `team_id` (see the twin's note).
         ...(unresolvedEnemyTeam(ctx)
             ? { split: [{ key: 'split', field: 'routed', ei: 'unknown-colour team', native: 'unknown-colour team' }] as Row[],
                 unknownTeam: fieldRows(nextSplit, prevSplit, (n) => !EXCLUDED.has(n), 'split', strictValue) }
@@ -167,7 +165,7 @@ export const unit10Checks: Check[] = [
         name: 'unit10.excluded.unknownTeam',
         unit: '10',
         description: 'the per-team split in fights where an enemy team has no colour',
-        note: 'Native gives each entity a team colour; an enemy team id the WvW team table cannot colour reads "unknown", exactly like arcdps team 0 (no team), so native cannot tell an unresolved team from no team and shows the combined Enemy Summary (the existing untagged-enemy rule). EI split those enemies into an "Unknown team" by raw id.',
+        note: 'axilog\'s EI writer derives teamID from the team COLOUR (the first id seen for that colour), so every enemy team the WvW team table cannot colour lands in one "Unknown team". Native (axilog 1.26+ entity team_id) splits them by their raw arcdps team id, as Elite Insights itself does, numbered "Unknown team 1", "Unknown team 2", .... Native is right. Before 1.26 native could not tell an uncoloured team from no team and showed the combined Enemy Summary.',
         run: async (ctx) => (await rowsFor(ctx)).unknownTeam,
     },
     {

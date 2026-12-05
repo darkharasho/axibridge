@@ -353,12 +353,18 @@ const formatFightTitleForDiscord = (jsonDetails: any, logData: any) => {
 };
 
 /**
- * An entity's WvW team id: its team colour resolved through `encounter.teams`;
- * null when unknown. An `unknown` colour is arcdps's team 0 (no team) or a team
- * id the WvW team table cannot colour; native cannot tell the two apart, so
- * neither resolves (the split then falls back to the combined summary).
+ * An entity's WvW team id: its own `team_id` (axilog 1.26+, follow-up 21),
+ * which also names a team the WvW team table cannot colour, as EI's raw id
+ * did. Reports without it fall back to the team colour resolved through
+ * `encounter.teams`; there an `unknown` colour cannot be told from arcdps's
+ * team 0 (no team), so it resolves to null and the split falls back to the
+ * combined summary. Null when the entity has no team.
  */
 const nativeTeamIdOf = (details: any, entity: any): number | null => {
+    // axilog 1.26+ carries the raw arcdps team id, which also names a team the
+    // WvW team table cannot colour; older reports only carry the colour.
+    const own = Number(entity?.team_id);
+    if (Number.isFinite(own) && own > 0) return own;
     const color = typeof entity?.team === 'string' ? entity.team : '';
     if (!color || color === 'unknown') return null;
     const teams: any[] = Array.isArray(details?.native?.encounter?.teams) ? details.native.encounter.teams : [];
@@ -462,7 +468,14 @@ export const computeEnemyTeamBreakdown = (details: any, durationSec: number, tea
                 classCounts
             };
         })
-        .sort((a, b) => WVW_TEAM_COLOR_ORDER.indexOf(a.color) - WVW_TEAM_COLOR_ORDER.indexOf(b.color));
+        .sort((a, b) => WVW_TEAM_COLOR_ORDER.indexOf(a.color) - WVW_TEAM_COLOR_ORDER.indexOf(b.color))
+        .map((team, _i, all) => {
+            // Teams the WvW table cannot colour all read "Unknown"; number
+            // them when there are several so their fields stay apart.
+            const base = WVW_TEAM_COLOR_META[team.color].label;
+            const same = all.filter((t) => t.color === team.color);
+            return { ...team, label: same.length > 1 ? `${base} ${same.indexOf(team) + 1}` : base };
+        });
 };
 
 /**
@@ -881,7 +894,7 @@ export class DiscordNotifier {
                                     formatStatLine('Kills:', team.kills)
                                 ].join('\n');
                                 embedFields.push({
-                                    name: `${WVW_TEAM_COLOR_META[team.color].label} team:`,
+                                    name: `${team.label} team:`,
                                     value: `\`\`\`\n${teamSummaryLines}\n\`\`\``,
                                     inline: true
                                 });
@@ -1017,7 +1030,7 @@ export class DiscordNotifier {
                         if (splitEnemiesByTeam && enemyTeams.length > 0) {
                             enemyTeams.forEach((team) => {
                                 embedFields.push({
-                                    name: `${WVW_TEAM_COLOR_META[team.color].label} classes:`,
+                                    name: `${team.label} classes:`,
                                     value: classFieldValue(formatClassLines(team.classCounts, true, undefined, true, 2)),
                                     inline: true
                                 });

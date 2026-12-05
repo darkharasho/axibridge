@@ -30,4 +30,35 @@ describe('computeEnemyTeamBreakdown', () => {
     it('returns no split when any enemy has no team', () => {
         expect(computeEnemyTeamBreakdown(details(['green', ...Array.from({ length: 12 }, () => 'unknown')]), 60, null)).toEqual([]);
     });
+
+    // Follow-up 21: axilog 1.26 gives each entity its raw team id, so a team the
+    // WvW team table cannot colour still splits out (EI's "Unknown team").
+    it('splits an uncoloured team out by its own team_id', () => {
+        const d: any = details(['green', 'unknown', 'unknown']);
+        d.native.entities[2].team_id = 999;
+        d.native.entities[3].team_id = 999;
+        const teams = computeEnemyTeamBreakdown(d, 60, null);
+        expect(teams.map((t) => [t.teamId, t.count])).toEqual(expect.arrayContaining([[2767, 1], [999, 2]]));
+        expect(teams).toHaveLength(2);
+    });
+
+    it('numbers several uncoloured teams so their fields stay apart', () => {
+        const d: any = details(['green', 'unknown', 'unknown']);
+        d.native.entities[2].team_id = 998;
+        d.native.entities[3].team_id = 999;
+        const teams = computeEnemyTeamBreakdown(d, 60, null);
+        expect(teams.map((t) => t.label)).toEqual(['Green', 'Unknown 1', 'Unknown 2']);
+    });
+
+    it('still returns no split when an enemy has neither a team_id nor a colour', () => {
+        const d: any = details(['green', 'unknown']);
+        d.native.entities[1].team_id = 2767;
+        expect(computeEnemyTeamBreakdown(d, 60, null)).toEqual([]);
+    });
+
+    it('prefers team_id over the colour', () => {
+        const d: any = details(['blue']);
+        d.native.entities[1].team_id = 1234;
+        expect(computeEnemyTeamBreakdown(d, 60, null).map((t) => t.teamId)).toEqual([1234]);
+    });
 });
