@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseFile, parseFileEi } from '@axiapps/axilog';
 import { IncrementalAggregator, computeStatsSync } from '../../incrementalAggregation';
 
 /**
@@ -111,6 +112,18 @@ describe('aggregator frame export/merge', () => {
     it('reproduces skillUsageData, which finalize returns alongside stats', () => {
         const direct = computeStatsSync({ logs: LOGS }).skillUsageData;
         expect(mergeAll(framesFor(LOGS)).finalize().skillUsageData).toEqual(direct);
+    });
+
+    it('reproduces skillUsageData over logs that actually carry casts (not empty === empty)', () => {
+        // The test-fixtures/native snapshots predate the unit-7 carry set (no
+        // blocks.rotation), so the case above now compares empty to empty.
+        const file = resolve(process.cwd(), 'test-fixtures/axilog/wvw-small.anon.zevtc');
+        const native = parseFile(file, { everything: true } as any);
+        const ei = parseFileEi(file, { everything: true } as any);
+        const anon = [0, 1].map((i) => ({ id: `anon-${i}`, filePath: `anon-${i}.zevtc`, details: { ...ei, native } }));
+        const direct = computeStatsSync({ logs: anon }).skillUsageData;
+        expect(direct.skillOptions.reduce((s: number, o: any) => s + o.total, 0)).toBe(1715 * 2);
+        expect(mergeAll(framesFor(anon)).finalize().skillUsageData).toEqual(direct);
     });
 
     it('recomputes derived sections that frames never carried', () => {

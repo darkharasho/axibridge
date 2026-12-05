@@ -9,6 +9,7 @@ import {
     mergeSkillUsageFrame,
 } from '../../computeSkillUsageData';
 import { encodeState, decodeState } from '../stateCodec';
+import { parseFile } from '@axiapps/axilog';
 
 /**
  * Read at runtime rather than `import`ed: a static import of these fixtures
@@ -19,11 +20,19 @@ const fixture = (name: string) => JSON.parse(
     readFileSync(resolve(process.cwd(), `test-fixtures/native/${name}.json`), 'utf8'),
 );
 
+// These snapshots (axilog 1.10.2) predate the unit-7 carry set: they hold no
+// `blocks.rotation`, so every log here contributes no players or casts. The
+// parity cases below still hold (empty === empty); `ANON_LOGS` is what keeps
+// them from being vacuous. Regenerating them is cutover follow-up 11.
 const LOGS = ['20260117-175120', '20260117-180135', '20260117-180259'].map(fixture).map((details, i) => ({
     id: `log-${i}`,
     filePath: `test-${i}.zevtc`,
     details,
 }));
+
+/** Three copies of the anonymized fixture's native report, which does carry casts. */
+const ANON_NATIVE = parseFile(resolve(process.cwd(), 'test-fixtures/axilog/wvw-small.anon.zevtc'), { everything: true } as any);
+const ANON_LOGS = [0, 1, 2].map((i) => ({ id: `anon-${i}`, filePath: `anon-${i}.zevtc`, details: { native: ANON_NATIVE } }));
 
 const directFinalize = (logs: any[]) => {
     const acc = createSkillUsageAccumulator();
@@ -59,21 +68,25 @@ const makeSyntheticLog = (id: string, opts: {
     filePath: `${id}.zevtc`,
     details: {
         fightName: id,
-        durationMS: 1000,
         timeStartStd: '2026-01-17T17:00:00.000Z',
-        skillMap: {
-            s100: { name: opts.name, icon: opts.icon, autoAttack: opts.autoAttack, isTraitProc: opts.isTraitProc },
-        },
-        players: [
-            {
-                account: 'acct.1234',
-                name: 'Acct',
-                profession: 'Guardian',
-                notInSquad: false,
-                activeTimes: [1000],
-                rotation: [{ id: 100, skills: [{ atTime: 0 }] }],
+        native: {
+            axilog: { schema: '1.0' },
+            encounter: { duration_ms: 1000 },
+            entities: [{ id: 0, account: 'acct.1234', character: 'Acct', role: 'squad', elite_spec: 'Guardian' }],
+            catalogs: {
+                skills: {
+                    100: {
+                        name: opts.name, icon: opts.icon, auto_attack: opts.autoAttack,
+                        ...(opts.isTraitProc ? { is_trait_proc: true } : {}),
+                    },
+                },
             },
-        ],
+            blocks: {
+                replay: { by_entity: { 0: { active_ms: 1000 } } },
+                rotation: { by_entity: { 0: { casts: [{ skill_id: 100, cast_time_ms: 0, duration_ms: 0, time_gained_ms: 0, quickness: 0 }] } } },
+            },
+            coverage: {},
+        },
     },
 });
 
@@ -98,9 +111,17 @@ describe('skill usage merge equivalence', () => {
         expect(framedFinalize(LOGS, true)).toEqual(directFinalize(LOGS));
     });
 
+    it('is not vacuous: frame parity holds over logs that actually carry casts', () => {
+        const direct = directFinalize(ANON_LOGS);
+        expect(direct.skillOptions.reduce((s, o) => s + o.total, 0)).toBe(1715 * 3);
+        expect(direct.players).toHaveLength(37);
+        expect(framedFinalize(ANON_LOGS)).toEqual(direct);
+        expect(framedFinalize(ANON_LOGS, true)).toEqual(direct);
+    });
+
     it('sums cast counts across the slice rather than returning empty state', () => {
-        const all = framedFinalize(LOGS);
-        const one = framedFinalize([LOGS[0]]);
+        const all = framedFinalize(ANON_LOGS);
+        const one = framedFinalize([ANON_LOGS[0]]);
         expect(all.skillOptions.length).toBeGreaterThan(0);
         expect(all.logRecords).toHaveLength(3);
         expect(one.logRecords).toHaveLength(1);

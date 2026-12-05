@@ -1,13 +1,65 @@
 import { describe, it, expect } from 'vitest';
+import { GENERIC_SKILL_ICON } from '@axiapps/bridge-metrics';
 import { computeSkillUsageData } from '../stats/computeSkillUsageData';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
+
+/**
+ * The cases below are written in the EI vocabulary they were born in
+ * (`players[].rotation`, `skillMap`, `activeTimes`, `durationMS`); since
+ * unit 7 the compute reads only `details.native`, so `toNative` restates each
+ * fixture as the native container: squad / friendly_player entities,
+ * `blocks.rotation.by_entity[id].casts` (one cast per old `skills[]` entry,
+ * absent when the old player had no `rotation`), `blocks.replay` active_ms,
+ * `encounter.duration_ms`, and `catalogs.skills` keyed by the UNSIGNED id with
+ * native spellings (`auto_attack`, `is_*_proc`, omitted when false).
+ */
+const toNative = (ei: any) => {
+    const players: any[] = ei.players ?? [];
+    const skills: Record<string, any> = {};
+    for (const [k, v] of Object.entries<any>(ei.skillMap ?? {})) {
+        const id = Number(k.slice(1));
+        const entry: any = { name: v.name };
+        if (v.icon) entry.icon = v.icon;
+        if (typeof v.autoAttack === 'boolean') entry.auto_attack = v.autoAttack;
+        if (v.isTraitProc) entry.is_trait_proc = true;
+        if (v.isGearProc) entry.is_gear_proc = true;
+        if (v.isUnconditionalProc) entry.is_unconditional_proc = true;
+        skills[String(id < 0 ? id + 2 ** 32 : id)] = entry;
+    }
+    const rotation: Record<string, any> = {};
+    const replay: Record<string, any> = {};
+    players.forEach((p, id) => {
+        replay[id] = { active_ms: Array.isArray(p.activeTimes) ? p.activeTimes[0] : 0 };
+        if (!p.rotation) return;
+        rotation[id] = {
+            casts: p.rotation.flatMap((r: any) => (r.skills ?? []).map((sk: any) => ({
+                skill_id: r.id === undefined ? 0 : (r.id < 0 ? r.id + 2 ** 32 : r.id),
+                cast_time_ms: sk.time ?? 0, duration_ms: 0, time_gained_ms: 0, quickness: 0,
+            }))),
+        };
+    });
+    return {
+        fightName: ei.fightName,
+        native: {
+            axilog: { schema: '1.0' },
+            encounter: ei.durationMS === undefined ? {} : { duration_ms: ei.durationMS },
+            entities: players.map((p, id) => ({
+                id, account: p.account, character: p.name, role: p.notInSquad ? 'friendly_player' : 'squad',
+                elite_spec: p.profession,
+            })),
+            catalogs: { skills },
+            blocks: { rotation: { by_entity: rotation }, replay: { by_entity: replay } },
+            coverage: {},
+        },
+    };
+};
 
 const makeLog = (overrides: Record<string, any> = {}) => ({
     id: 'log-1',
     filePath: '/logs/log-1.zevtc',
     uploadTime: 1700000000,
-    details: {
+    details: toNative({
         fightName: 'Test Fight',
         durationMS: 60000,
         skillMap: {
@@ -38,7 +90,7 @@ const makeLog = (overrides: Record<string, any> = {}) => ({
             },
         ],
         ...overrides,
-    },
+    }),
 });
 
 // ─── Basic structure ───────────────────────────────────────────────────────────
@@ -168,10 +220,11 @@ describe('skillOptions', () => {
         expect(sword?.icon).toBe('https://example.com/sword.png');
     });
 
-    it('icon is undefined when not in skillMap', () => {
+    it('icon falls back to the generic skill icon when the catalog has none', () => {
+        // Unit 7: the parse shim used to backfill this; the native reader does it.
         const result = computeSkillUsageData([makeLog()]);
         const fire = result.skillOptions.find((s) => s.id === 's1002');
-        expect(fire?.icon).toBeUndefined();
+        expect(fire?.icon).toBe(GENERIC_SKILL_ICON);
     });
 
     it('accumulates totals across multiple logs', () => {
@@ -252,7 +305,7 @@ describe('logRecords', () => {
     });
 
     it('uses log.id as record id when filePath is absent', () => {
-        const log = { id: 'my-log', details: { fightName: 'Test', players: [] } };
+        const log = { id: 'my-log', details: toNative({ fightName: 'Test', players: [] }) };
         const result = computeSkillUsageData([log]);
         expect(result.logRecords[0].id).toBe('my-log');
     });
@@ -329,7 +382,10 @@ describe('edge cases', () => {
         expect(result.skillOptions).toHaveLength(0);
     });
 
-    it('handles players with undefined rotation', () => {
+    it('drops a player whose casts were never collected (casts absent), but keeps the log', () => {
+        // Unit 7 sentinel rule: absent `casts` means the cast gate never ran,
+        // so the player must not add a log or active seconds to APM
+        // denominators. (EI's undefined `rotation` used to count as a player.)
         const log = makeLog({
             players: [{
                 account: 'Alice.1234',
@@ -339,7 +395,8 @@ describe('edge cases', () => {
             }],
         });
         const result = computeSkillUsageData([log]);
-        expect(result.players).toHaveLength(1);
+        expect(result.players).toHaveLength(0);
+        expect(result.logRecords).toHaveLength(1);
     });
 
     it('lists resurrect utilities that were actually cast', () => {
@@ -407,11 +464,25 @@ describe('computeSkillUsageData — proc flag passthrough', () => {
         expect(sigOption?.isTraitProc).toBe(false);
     });
 
-    it('leaves proc flags undefined when skillMap entries lack them', () => {
+    it('materializes false proc flags when the catalog omits them (absence means false)', () => {
         const result = computeSkillUsageData([makeLog()]);
         const option = result.skillOptions.find((o) => o.id === 's1001');
-        expect(option?.isTraitProc).toBeUndefined();
-        expect(option?.isGearProc).toBeUndefined();
-        expect(option?.isUnconditionalProc).toBeUndefined();
+        expect(option?.isTraitProc).toBe(false);
+        expect(option?.isGearProc).toBe(false);
+        expect(option?.isUnconditionalProc).toBe(false);
+    });
+
+    it('leaves autoAttack undefined when the catalog does not state it (unknown, not false)', () => {
+        const result = computeSkillUsageData([makeLog()]);
+        expect(result.skillOptions.find((o) => o.id === 's1001')?.autoAttack).toBeUndefined();
+    });
+
+    it('keys a negative arcdps id (u32 in native) by its signed spelling', () => {
+        const log = makeLog({
+            skillMap: { 's-2': { name: 'Weapon Swap' } },
+            players: [{ account: 'Alice.1234', profession: 'Guardian', activeTimes: [1000], rotation: [{ id: -2, skills: [{ time: 1 }, { time: 2 }] }] }],
+        });
+        const result = computeSkillUsageData([log]);
+        expect(result.skillOptions).toEqual([expect.objectContaining({ id: 's-2', name: 'Weapon Swap', total: 2 })]);
     });
 });
