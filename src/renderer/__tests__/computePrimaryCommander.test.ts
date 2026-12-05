@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { computePrimaryCommander, computePrimaryCommanderIdentity } from '../stats/utils/computePrimaryCommander';
+import {
+    computePrimaryCommander as computePrimaryCommanderNative,
+    computePrimaryCommanderIdentity as computePrimaryCommanderIdentityNative,
+} from '../stats/utils/computePrimaryCommander';
+
+/**
+ * The vote reads the native squad since unit 9. These cases are written as
+ * EI-shaped `players[]` rows for readability and restated mechanically: each
+ * row is a native entity (`name` -> `character`, `notInSquad` -> a non-squad
+ * role, `hasCommanderTag` -> `commander.segments`); a log's `native.squad`
+ * roster is kept. Duplicate rows stay duplicate entities.
+ */
+const toNative = (log: any) => {
+    if (!log || !Array.isArray(log.players)) return log ?? {};
+    return {
+        native: {
+            ...(log.native ?? {}),
+            entities: log.players.map((p: any, id: number) => ({
+                id,
+                account: p.account,
+                character: p.name,
+                role: p.notInSquad ? 'friendly_player' : 'squad',
+                ...(p.hasCommanderTag ? { commander: { guid: 'g', segments: [[0, 1]], variant: 'v' } } : {}),
+            })),
+        },
+    };
+};
+const computePrimaryCommander = (logs: any[]) => computePrimaryCommanderNative(logs.map(toNative));
+const computePrimaryCommanderIdentity = (logs: any[]) => computePrimaryCommanderIdentityNative(logs.map(toNative));
 
 const log = (...commanders: string[]) => ({
     players: commanders.map((name) => ({ name, hasCommanderTag: true })),

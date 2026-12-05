@@ -1,21 +1,26 @@
 import { normalizeAccountName } from '@axiapps/bridge-metrics/playerIdentity';
+import { squadEntities, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { resolveSquadRoleCommanderAccount } from './squadRoleCommander';
 
+/** The two fields the vote reads: account and the character name (EI's `name`). */
+type CommanderCandidate = { account?: string; name?: string };
+
 /**
- * A log's commanders: the squad players carrying the tag, as always. Only when
- * nobody carries it does the log's `native.squad` roster get a say: the one
- * member who held the `commander` role longest, matched to `players[]` by
- * account. Logs without `squad` get exactly the tagged players.
+ * A log's commanders, from the native squad (unit 9): the members carrying
+ * the tag (`commander.segments`). Only when nobody carries it does the log's
+ * `native.squad` roster get a say: the member who held the `commander` role
+ * longest, matched by account. A log without native data has no commanders.
  */
-const logCommanders = (details: any): any[] => {
-    const players = ((details?.players || []) as any[]).filter((player) => player && !player.notInSquad);
-    const tagged = players.filter((player) => player.hasCommanderTag);
-    if (tagged.length > 0) return tagged;
+const logCommanders = (details: any): CommanderCandidate[] => {
+    const members = squadEntities(details?.native ?? {});
+    const asCandidate = (entity: any): CommanderCandidate => ({ account: entity?.account, name: entity?.character });
+    const tagged = members.filter((entity) => hasEntityCommanderTag(entity));
+    if (tagged.length > 0) return tagged.map(asCandidate);
     const account = resolveSquadRoleCommanderAccount(details?.native?.squad);
     if (!account) return [];
-    return players.filter((player) => (
-        typeof player.account === 'string' && normalizeAccountName(player.account.trim()) === account
-    ));
+    return members
+        .filter((entity) => typeof entity.account === 'string' && normalizeAccountName(entity.account.trim()) === account)
+        .map(asCandidate);
 };
 
 /** Most-frequent commander across a session's logs: votes keyed by account (name fallback),

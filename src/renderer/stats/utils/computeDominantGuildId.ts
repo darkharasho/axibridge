@@ -3,23 +3,6 @@ import { computePrimaryCommanderIdentity } from './computePrimaryCommander';
 
 const ZERO_GUILD_ID = '00000000-0000-0000-0000-000000000000';
 
-/**
- * `computePrimaryCommanderIdentity` still takes EI-shaped input and is read by
- * callers not yet converted, so we project the native entities into the three
- * fields it reads rather than migrating it here.
- *
- * This is a deliberate, scoped, one-function bridge — not the general
- * `eiToNative()` adapter the migration spec rejects.
- */
-// TODO(unit 8): delete this shim when computePrimaryCommanderIdentity moves to native.
-const commanderShim = (report: NativeReportLike) => ({
-    players: squadEntities(report).map((e) => ({
-        account: e.account,
-        name: e.character,
-        hasCommanderTag: Boolean((e as any).commander),
-    })),
-});
-
 /** First guild repped by an account in a given log ('' when unrepped/absent).
  *  axilog emits one entity per account — it dedupes relogs and build swaps
  *  upstream, collecting agent addrs — so there is nothing to collapse here. */
@@ -38,7 +21,8 @@ const guildReppedInLog = (report: NativeReportLike, voteKeys: string[]): string 
  *  to the squad-wide vote when nobody tagged or the commander never repped.
  *  Returns '' when no guild is represented at all. */
 export const computeDominantGuildId = (reports: NativeReportLike[]): string => {
-    const commander = computePrimaryCommanderIdentity(reports.map(commanderShim));
+    // The primary commander reads native reports directly since unit 9.
+    const commander = computePrimaryCommanderIdentity(reports.map((native) => ({ native })));
     const commanderKeys = [commander.account, commander.name].filter(Boolean);
 
     if (commanderKeys.length) {

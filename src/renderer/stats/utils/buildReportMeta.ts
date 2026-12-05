@@ -2,6 +2,8 @@ import {
     getEncounterStartMs,
     getEncounterEndMs,
     getNativeReport,
+    squadEntities,
+    hasEntityCommanderTag,
 } from '@axiapps/bridge-metrics';
 import { computePrimaryCommanderIdentity } from './computePrimaryCommander';
 import { computeDominantGuildId } from './computeDominantGuildId';
@@ -33,13 +35,11 @@ export const buildReportMeta = (detailsList: any[]): ReportMeta => {
 
     detailsList.forEach((details) => {
         if (!details) return;
-        // Native reports the real fight start; the EI chain behind it reaches
-        // that number only through the `.zevtc` mtime, which is unrelated to the
-        // fight for any log that has been copied, restored or synced.
-        const timeStart = getEncounterStartMs(details)
-            ?? details.timeStartStd ?? details.timeStart ?? details.uploadTime;
-        const timeEnd = getEncounterEndMs(details)
-            ?? details.timeEndStd ?? details.timeEnd ?? details.uploadTime;
+        // Native reports the real fight start and end (unit 9 dropped the EI
+        // shim fields behind it, which only ever projected the same numbers);
+        // `uploadTime` remains for a log with no native data.
+        const timeStart = getEncounterStartMs(details) ?? details.uploadTime;
+        const timeEnd = getEncounterEndMs(details) ?? details.uploadTime;
         const startDate = timeStart ? new Date(timeStart) : null;
         const endDate = timeEnd ? new Date(timeEnd) : null;
         if (startDate && !Number.isNaN(startDate.getTime())) {
@@ -48,11 +48,10 @@ export const buildReportMeta = (detailsList: any[]): ReportMeta => {
         if (endDate && !Number.isNaN(endDate.getTime())) {
             if (!lastEnd || endDate > lastEnd) lastEnd = endDate;
         }
-        const players = (details.players || []) as any[];
-        players.forEach((player) => {
-            if (player?.notInSquad) return;
-            if (player?.hasCommanderTag) {
-                commanderSet.add(player?.name || player?.account || 'Unknown');
+        // Tagged squad members, by character name (EI's `name`), else account.
+        squadEntities(details?.native ?? {}).forEach((entity) => {
+            if (hasEntityCommanderTag(entity)) {
+                commanderSet.add(entity?.character || entity?.account || 'Unknown');
             }
         });
     });
