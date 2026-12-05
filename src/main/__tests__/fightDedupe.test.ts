@@ -212,3 +212,78 @@ describe('duplicateRowUpdate', () => {
         });
     });
 });
+
+describe('FightDedupe across restarts', () => {
+    const NOW_S = 2_000_000_000;
+    const now = () => NOW_S * 1000;
+    const memoryStore = (initial: unknown = undefined) => {
+        const state = { saved: initial as any, writes: 0 };
+        return {
+            state,
+            store: {
+                read: () => state.saved,
+                write: (entries: unknown) => {
+                    state.saved = JSON.parse(JSON.stringify(entries));
+                    state.writes++;
+                },
+            },
+        };
+    };
+
+    it('remembers a finished fight after a restart', () => {
+        const { store } = memoryStore();
+        const before = new FightDedupe(2000, store, now);
+        before.claim(AXI, fight({ startUnix: NOW_S - 60 }));
+        before.confirm(AXI);
+
+        const after = new FightDedupe(2000, store, now);
+        expect(after.claim(ARC, fight({ startUnix: NOW_S - 58 })).duplicateOf).toBe(AXI);
+    });
+
+    it('does not remember a claim whose run never finished', () => {
+        const { store, state } = memoryStore();
+        const before = new FightDedupe(2000, store, now);
+        before.claim(AXI, fight({ startUnix: NOW_S - 60 }));
+        expect(state.writes).toBe(0);
+
+        const after = new FightDedupe(2000, store, now);
+        expect(after.claim(ARC, fight({ startUnix: NOW_S - 58 })).duplicateOf).toBeNull();
+    });
+
+    it('forgets a released claim on disk too', () => {
+        const { store } = memoryStore();
+        const before = new FightDedupe(2000, store, now);
+        before.claim(AXI, fight({ startUnix: NOW_S - 60 }));
+        before.confirm(AXI);
+        before.release(AXI);
+
+        const after = new FightDedupe(2000, store, now);
+        expect(after.claim(ARC, fight({ startUnix: NOW_S - 58 })).duplicateOf).toBeNull();
+    });
+
+    it('drops fights older than the keep window on load', () => {
+        const old = NOW_S - 31 * 24 * 3600;
+        const { store } = memoryStore([{ path: AXI, identity: fight({ startUnix: old }) }]);
+        const after = new FightDedupe(2000, store, now);
+        expect(after.claim(ARC, fight({ startUnix: old + 2 })).duplicateOf).toBeNull();
+    });
+
+    it('ignores a damaged file instead of failing', () => {
+        for (const bad of [null, 'nope', { path: AXI }, [{ path: 5 }], [{ path: AXI, identity: { pov: 1 } }]]) {
+            const { store } = memoryStore(bad);
+            const d = new FightDedupe(2000, store, now);
+            expect(d.claim(ARC, fight({ startUnix: NOW_S })).duplicateOf).toBeNull();
+        }
+        const throwing = { read: () => { throw new Error('ENOENT'); }, write: () => undefined };
+        expect(() => new FightDedupe(2000, throwing, now)).not.toThrow();
+    });
+
+    it('keeps the same path re-imported after a restart from being a duplicate of itself', () => {
+        const { store } = memoryStore();
+        const before = new FightDedupe(2000, store, now);
+        before.claim(AXI, fight({ startUnix: NOW_S - 60 }));
+        before.confirm(AXI);
+        const after = new FightDedupe(2000, store, now);
+        expect(after.claim(AXI, fight({ startUnix: NOW_S - 60 })).duplicateOf).toBeNull();
+    });
+});

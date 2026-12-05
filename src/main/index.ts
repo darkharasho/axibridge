@@ -300,6 +300,38 @@ const initSkillNameCacheFromDisk = () => {
     log.info(`[Main] Learned skill-name cache: ${cache.size} names`);
 };
 
+// ─── Duplicate-fight memory ──────────────────────────────────────────────────
+// Finished fights' identities, so the other copy of a fight processed before a
+// restart is still skipped after it. Its own file for the same reason as the
+// skill-name cache; writes are debounced and flushed on quit.
+const FIGHT_CLAIMS_FILE = 'fight-claims.json';
+let fightClaimsPending: string | null = null;
+let fightClaimsTimer: ReturnType<typeof setTimeout> | null = null;
+const flushFightClaims = () => {
+    if (fightClaimsTimer) clearTimeout(fightClaimsTimer);
+    fightClaimsTimer = null;
+    if (fightClaimsPending === null) return;
+    const file = path.join(app.getPath('userData'), FIGHT_CLAIMS_FILE);
+    const tmp = `${file}.tmp`;
+    try {
+        fs.writeFileSync(tmp, fightClaimsPending, 'utf8');
+        fs.renameSync(tmp, file);
+    } catch (err) {
+        log.warn(`[Dedupe] Could not save ${FIGHT_CLAIMS_FILE}: ${err}`);
+    }
+    fightClaimsPending = null;
+};
+const initFightDedupeFromDisk = () => {
+    const file = path.join(app.getPath('userData'), FIGHT_CLAIMS_FILE);
+    fightDedupe = new FightDedupe(undefined, {
+        read: () => JSON.parse(fs.readFileSync(file, 'utf8')),
+        write: (entries) => {
+            fightClaimsPending = JSON.stringify(entries);
+            if (!fightClaimsTimer) fightClaimsTimer = setTimeout(flushFightClaims, 2000);
+        },
+    });
+};
+
 // Local wrappers bind the store- and dir-injected cache functions to this process context.
 const loadDpsReportCacheIndex = () => loadDpsReportCacheIndexFn(store);
 const saveDpsReportCacheIndex = (index: Record<string, DpsReportCacheEntry>) => saveDpsReportCacheIndexFn(store, index);
@@ -403,8 +435,12 @@ let autoUpdateRetryAttempts = 0;
 let autoUpdateRetryTimer: NodeJS.Timeout | null = null;
 let resolvedRetryCount = 0;
 const activeUploads = new Set<string>();
-/** Counts a fight once when both arcdps and axidps saved a log of it. */
-const fightDedupe = new FightDedupe();
+/**
+ * Counts a fight once when several logs of it arrive (arcdps and axidps, or
+ * other recorders). Replaced by `initFightDedupeFromDisk` once the data folder
+ * is settled, so finished fights are remembered across restarts.
+ */
+let fightDedupe = new FightDedupe();
 
 /**
  * Latest slim log list pushed by the renderer, held in memory so it can outlive
@@ -726,7 +762,7 @@ type ProcessLogOptions = {
 
 /**
  * Whether `filePath` is another copy of a fight already claimed
- * this session (see `FightDedupe`). A duplicate is skipped before the hash,
+ * this session, or finished before a restart (see `FightDedupe`). A duplicate is skipped before the hash,
  * cache, parse, upload and Discord post; a row the renderer already shows for
  * it is finished so it never sits pending.
  */
@@ -1307,6 +1343,7 @@ const processLogFile = async (filePath: string, options?: ProcessLogOptions) => 
         // A failed run gives up its fight claim so a retry (or the other
         // logger's copy of the fight) is not skipped as a duplicate.
         if (!succeeded) fightDedupe.release(filePath);
+        else fightDedupe.confirm(filePath);
         activeUploads.delete(filePath);
     }
 };
@@ -1831,6 +1868,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
     isQuitting = true;
+    flushFightClaims();
     // autoInstallOnAppQuit runs the same doInstall that unlinks $APPIMAGE
     // first, so a session whose AppImage file has gone from disk would fail its
     // install silently on the way out. Same guard as the explicit restart path.
@@ -1906,6 +1944,7 @@ if (!gotTheLock) {
         migrateArcBridgeInstallName();
         bootTimeline.mark('settings migrated');
         initSkillNameCacheFromDisk();
+        initFightDedupeFromDisk();
         bootTimeline.mark('skill-name cache loaded');
         if (cliFlags.headless) {
             log.info('[Main] Starting in headless mode — watcher/uploader/publisher only.');

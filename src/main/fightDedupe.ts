@@ -19,6 +19,29 @@ export const AXIDPS_GRACE_MS = 15000;
 
 const DEFAULT_MAX_CLAIMS = 2000;
 
+/** How long a finished fight is remembered across restarts. */
+export const KEEP_ACROSS_RESTARTS_S = 30 * 24 * 3600;
+
+/** A claim as saved between runs. */
+export interface StoredClaim {
+    path: string;
+    identity: FightIdentity;
+}
+
+/** Where finished claims are kept between runs (a JSON file in the app's data folder). */
+export interface FightClaimStore {
+    read(): unknown;
+    write(entries: StoredClaim[]): void;
+}
+
+const isIdentity = (v: any): v is FightIdentity =>
+    !!v && typeof v === 'object'
+    && (v.pov === null || typeof v.pov === 'string')
+    && (v.mapId === null || typeof v.mapId === 'number')
+    && typeof v.bossId === 'number'
+    && (v.startUnix === null || typeof v.startUnix === 'number')
+    && Array.isArray(v.players) && v.players.every((p: unknown) => typeof p === 'string');
+
 const baseName = (filePath: string) => filePath.split(/[\\/]/).pop() ?? filePath;
 
 /** axidps's own names: `<stem>_axidps.zevtc` or `<stem>_axidps_<n>.zevtc`. */
@@ -58,12 +81,62 @@ const sameFight = (
 export class FightDedupe {
     /** Insertion-ordered, so the first key is the oldest claim. */
     private readonly claims = new Map<string, FightIdentity>();
+    /** Claims whose run finished: the only ones saved for the next start. */
+    private readonly finished = new Set<string>();
 
-    constructor(private readonly maxClaims = DEFAULT_MAX_CLAIMS) {}
+    /**
+     * `store` keeps finished claims across restarts, so the other copy of a
+     * fight processed before a restart is still skipped after it. Only
+     * finished runs are saved: a run that dies halfway must not block the
+     * other copy forever. Fights older than {@link KEEP_ACROSS_RESTARTS_S}
+     * are dropped on load, and a damaged file is ignored.
+     */
+    constructor(
+        private readonly maxClaims = DEFAULT_MAX_CLAIMS,
+        private readonly store?: FightClaimStore,
+        now: () => number = Date.now,
+    ) {
+        if (!store) return;
+        let saved: unknown;
+        try {
+            saved = store.read();
+        } catch {
+            return;
+        }
+        if (!Array.isArray(saved)) return;
+        const oldest = Math.floor(now() / 1000) - KEEP_ACROSS_RESTARTS_S;
+        for (const entry of saved.slice(-maxClaims)) {
+            if (!entry || typeof entry.path !== 'string' || !isIdentity(entry.identity)) continue;
+            if (entry.identity.startUnix === null || entry.identity.startUnix < oldest) continue;
+            this.claims.set(entry.path, entry.identity);
+            this.finished.add(entry.path);
+        }
+    }
 
     /** Forget `filePath`'s claim, e.g. because its run failed and may be retried. */
     release(filePath: string): void {
         this.claims.delete(filePath);
+        if (this.finished.delete(filePath)) this.save();
+    }
+
+    /** `filePath`'s run finished: remember its claim across restarts. */
+    confirm(filePath: string): void {
+        if (!this.claims.has(filePath) || this.finished.has(filePath)) return;
+        this.finished.add(filePath);
+        this.save();
+    }
+
+    private save(): void {
+        if (!this.store) return;
+        const entries: StoredClaim[] = [];
+        for (const [path, identity] of this.claims) {
+            if (this.finished.has(path)) entries.push({ path, identity });
+        }
+        try {
+            this.store.write(entries);
+        } catch {
+            // Losing the file only means a duplicate may be counted after a restart.
+        }
     }
 
     /**
@@ -84,6 +157,7 @@ export class FightDedupe {
             const oldest = this.claims.keys().next().value;
             if (oldest === undefined) break;
             this.claims.delete(oldest);
+            this.finished.delete(oldest);
         }
         return { duplicateOf: null };
     }
