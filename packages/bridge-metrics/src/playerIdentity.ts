@@ -142,6 +142,22 @@ const getActiveTime = (player: any): number => {
 };
 
 /**
+ * Merge key for {@link partitionSquadPlayers}: the account when known; else
+ * the instance id. A non-squad player in WvW has a blank account and is
+ * anonymised to their rank title, so their "name" is shared by unrelated
+ * people; axilog's `dedupe_players` and GW2EI regroup those rows by instance
+ * id instead. Entries with neither fall back to the name key (older details
+ * without `instanceID`).
+ */
+const getPartitionKey = (player: any): string | null => {
+    const key = getPlayerAccountKey(player);
+    if (key === null || key.startsWith('acct:')) return key;
+    const inst = player?.instanceID;
+    if (typeof inst === 'number' && Number.isFinite(inst)) return `inst:${inst}`;
+    return key;
+};
+
+/**
  * Collapse EI player entries to distinct people. Membership is
  * union-over-the-log: any in-squad entry makes the person a squad member,
  * and any active entry makes the person active (one entry per agent
@@ -164,7 +180,7 @@ export const partitionSquadPlayers = (players: any): SquadPartition => {
             inSquad: !p.notInSquad,
             active: !isCombatInactiveEntry(p),
         };
-        const key = getPlayerAccountKey(p);
+        const key = getPartitionKey(p);
         if (key === null) {
             keyless.push(bucket);
             return;

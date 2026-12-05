@@ -55,6 +55,24 @@ describe('partitionSquadPlayers', () => {
         expect(squadPrimaries).toHaveLength(0);
         expect(pugPrimaries).toHaveLength(1);
     });
+    it('does not merge blank-account allies who only share a name', () => {
+        // A non-squad player in WvW is anonymised to their rank title with a
+        // blank account, so the "name" is shared by unrelated people. Like
+        // axilog's dedupe_players and GW2EI, regroup them by instance id.
+        const { pugPrimaries } = partitionSquadPlayers([
+            entry({ account: '', name: 'Druid', notInSquad: true, instanceID: 9 }),
+            entry({ account: '', name: 'Druid', notInSquad: true, instanceID: 10, profession: 'Druid' }),
+            entry({ account: '', name: 'Druid', notInSquad: true, instanceID: 9, activeTimes: [5] }),
+        ]);
+        expect(pugPrimaries).toHaveLength(2);
+    });
+    it('falls back to the name key when a blank-account entry has no instance id', () => {
+        const { pugPrimaries } = partitionSquadPlayers([
+            entry({ account: '', name: 'Druid', notInSquad: true }),
+            entry({ account: '', name: 'Druid', notInSquad: true }),
+        ]);
+        expect(pugPrimaries).toHaveLength(1);
+    });
     it('counts a person seen both in and out of squad once, as squad', () => {
         const { squadPrimaries, pugPrimaries } = partitionSquadPlayers([
             entry({ notInSquad: true, activeTimes: [900] }),
