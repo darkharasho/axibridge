@@ -1,17 +1,9 @@
 import { getEncounterZone } from '@axiapps/bridge-metrics';
 
-export { buildFightLabelV2, computeFightAvgPosition } from '../../../shared/mapUtils';
-export type { FightLabelInputs } from '../../../shared/mapUtils';
+import { sanitizeWvwLabel } from '../../../shared/mapUtils';
 
-/**
- * Strips common WvW prefix noise from a map/fight label.
- */
-export const sanitizeWvwLabel = (value: any): string =>
-    String(value || '')
-        .replace(/^Detailed\s*WvW\s*-\s*/i, '')
-        .replace(/^World\s*vs\s*World\s*-\s*/i, '')
-        .replace(/^WvW\s*-\s*/i, '')
-        .trim();
+export { buildFightLabelV2, computeFightAvgPosition, sanitizeWvwLabel } from '../../../shared/mapUtils';
+export type { FightLabelInputs } from '../../../shared/mapUtils';
 
 export const normalizeMapLabel = (value: any): string => {
     if (!value) return 'Unknown';

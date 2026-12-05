@@ -8,6 +8,7 @@ import { resolveBuffIcon } from '../../buffIconUtils';
 import { Gw2BoonIcon } from '../../ui/Gw2BoonIcon';
 import { getProfessionColor } from '../../../shared/professionUtils';
 import { ChartTooltipBox } from '../ui/ChartTooltip';
+import { sanitizeWvwLabel } from '../utils/labelUtils';
 
 type BoonScope = 'selfBuffs' | 'groupBuffs' | 'squadBuffs' | 'totalBuffs';
 
@@ -59,12 +60,6 @@ const SCOPE_OPTIONS = [
     { value: 'selfBuffs', label: 'Self' },
     { value: 'totalBuffs', label: 'All' },
 ] as const;
-
-const sanitizeLabel = (value: string) => String(value || '')
-    .replace(/^Detailed\s*WvW\s*-\s*/i, '')
-    .replace(/^World\s*vs\s*World\s*-\s*/i, '')
-    .replace(/^WvW\s*-\s*/i, '')
-    .trim();
 
 const formatBoonValue = (value: number): string => {
     // Boon generation is in ms, display divided by 1000 (matches boon timeline)
@@ -352,7 +347,7 @@ export const AllBoonsSection = ({
                                     if (!data) return null;
                                     return (
                                         <ChartTooltipBox>
-                                            <div className="axi-ink-plain font-medium mb-1">{sanitizeLabel(data.fullLabel)}</div>
+                                            <div className="axi-ink-plain font-medium mb-1">{sanitizeWvwLabel(data.fullLabel)}</div>
                                             <div className="axi-ink-meta">
                                                 Total Generation: <strong>{formatWithCommas(data.value / 1000, 0)}</strong>
                                             </div>
@@ -402,7 +397,7 @@ export const AllBoonsSection = ({
                             <div className="flex items-center justify-between mb-2">
                                 <div className="flex items-center gap-3">
                                     <span className="text-[10px] uppercase tracking-wider axi-ink-faint">
-                                        Fight Breakdown — {sanitizeLabel(selectedFight.fullLabel)}
+                                        Fight Breakdown — {sanitizeWvwLabel(selectedFight.fullLabel)}
                                     </span>
                                     <PillToggleGroup
                                         options={[

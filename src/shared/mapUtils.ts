@@ -4,14 +4,17 @@ import {
 } from '@axiapps/bridge-metrics/nativePositioning';
 import { squadEntities, enemyPlayerEntities } from '@axiapps/bridge-metrics/nativeRoster';
 
-const ZONE_PREFIXES = ['Detailed WvW - ', 'World vs World - ', 'WvW - '];
-
-function stripPrefix(zone: string): string {
-    for (const prefix of ZONE_PREFIXES) {
-        if (zone.startsWith(prefix)) return zone.slice(prefix.length);
-    }
-    return zone;
-}
+/**
+ * Strips the WvW prefix from a map or fight label: `"Detailed WvW - Eternal
+ * Battlegrounds"` -> `"Eternal Battlegrounds"`. EI's names (dps.report uploads)
+ * and axilog's both carry one, so this stays the single place that removes it.
+ */
+export const sanitizeWvwLabel = (value: unknown): string =>
+    String(value || '')
+        .replace(/^Detailed\s*WvW\s*-\s*/i, '')
+        .replace(/^World\s*vs\s*World\s*-\s*/i, '')
+        .replace(/^WvW\s*-\s*/i, '')
+        .trim();
 
 /**
  * `CBTS_MAPID` -> map key, for the maps whose NAME is not enough.
@@ -40,7 +43,7 @@ const hasWord = (clean: string, word: string) => new RegExp(`\\b${word}\\b`).tes
 const isEdgeOfTheMists = (clean: string) => clean.includes('edge of the mists') || clean === 'eotm';
 
 export function resolveMapFromZone(zone: string): WvwMap | null {
-    const clean = stripPrefix(zone).toLowerCase();
+    const clean = sanitizeWvwLabel(zone).toLowerCase();
     if (hasWord(clean, 'eternal') || clean === 'ebg') return WvwMap.EternalBattlegrounds;
     if (hasWord(clean, 'obsidian') || hasWord(clean, 'sanctum') || clean === 'os') return WvwMap.ObsidianSanctum;
     if (isEdgeOfTheMists(clean)) return WvwMap.EdgeOfTheMists;
@@ -65,25 +68,25 @@ export function resolveMapFromDetails(details: any, zone: string): WvwMap | null
 }
 
 export function normalizeMapName(zone: string): string {
-    const clean = stripPrefix(zone).toLowerCase();
+    const clean = sanitizeWvwLabel(zone).toLowerCase();
     if (hasWord(clean, 'eternal')) return 'Eternal Battlegrounds';
     if (hasWord(clean, 'obsidian') || hasWord(clean, 'sanctum')) return 'Obsidian Sanctum';
     if (isEdgeOfTheMists(clean)) return 'Edge of the Mists';
     if (hasWord(clean, 'green')) return 'Green Borderlands';
     if (hasWord(clean, 'blue')) return 'Blue Borderlands';
     if (hasWord(clean, 'red')) return 'Red Borderlands';
-    return stripPrefix(zone);
+    return sanitizeWvwLabel(zone);
 }
 
 export function normalizeMapNameShort(zone: string): string {
-    const clean = stripPrefix(zone).toLowerCase();
+    const clean = sanitizeWvwLabel(zone).toLowerCase();
     if (hasWord(clean, 'eternal') || clean === 'ebg') return 'EBG';
     if (hasWord(clean, 'obsidian') || hasWord(clean, 'sanctum')) return 'OS';
     if (isEdgeOfTheMists(clean)) return 'EotM';
     if (hasWord(clean, 'green')) return 'Green BL';
     if (hasWord(clean, 'blue')) return 'Blue BL';
     if (hasWord(clean, 'red')) return 'Red BL';
-    return stripPrefix(zone);
+    return sanitizeWvwLabel(zone);
 }
 
 export function formatDuration(ms: number): string {
@@ -177,7 +180,7 @@ export interface FightLabelInputs {
 
 export function buildFightLabelV2(inputs: FightLabelInputs): string {
     const zoneRaw = inputs.zone ?? '';
-    const clean = stripPrefix(String(zoneRaw)).trim();
+    const clean = sanitizeWvwLabel(String(zoneRaw)).trim();
     const map = resolveMapFromZone(zoneRaw);
 
     let baseName: string;

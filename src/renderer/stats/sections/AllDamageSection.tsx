@@ -7,6 +7,7 @@ import { useStatsSharedContext } from '../StatsViewContext';
 import { getProfessionColor } from '../../../shared/professionUtils';
 import type { AllDamageFight, AllDamagePlayerBucket } from '../computeAllDamageData';
 import { ChartTooltipBox } from '../ui/ChartTooltip';
+import { sanitizeWvwLabel } from '../utils/labelUtils';
 
 type AllDamageSectionProps = {
     fights: AllDamageFight[];
@@ -22,12 +23,6 @@ const MODES = [
     { value: 'damage', label: 'All Damage' },
     { value: 'downContribution', label: 'Down Contribution' },
 ] as const;
-
-const sanitizeLabel = (value: string) => String(value || '')
-    .replace(/^Detailed\s*WvW\s*-\s*/i, '')
-    .replace(/^World\s*vs\s*World\s*-\s*/i, '')
-    .replace(/^WvW\s*-\s*/i, '')
-    .trim();
 
 const formatDamageValue = (value: number): string => {
     if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -236,7 +231,7 @@ export const AllDamageSection = ({
                                     if (!data) return null;
                                     return (
                                         <ChartTooltipBox>
-                                            <div className="axi-ink-plain font-medium mb-1">{sanitizeLabel(data.fullLabel)}</div>
+                                            <div className="axi-ink-plain font-medium mb-1">{sanitizeWvwLabel(data.fullLabel)}</div>
                                             <div className="axi-ink-meta">
                                                 {mode === 'damage' ? 'Total Damage' : 'Down Contribution'}: <strong>{formatWithCommas(data.value, 0)}</strong>
                                             </div>
@@ -286,7 +281,7 @@ export const AllDamageSection = ({
                             <div className="flex items-center justify-between mb-2">
                                 <div className="flex items-center gap-3">
                                     <span className="text-[10px] uppercase tracking-wider axi-ink-faint">
-                                        Fight Breakdown — {sanitizeLabel(selectedFight.fullLabel)}
+                                        Fight Breakdown — {sanitizeWvwLabel(selectedFight.fullLabel)}
                                     </span>
                                     <PillToggleGroup
                                         options={[
