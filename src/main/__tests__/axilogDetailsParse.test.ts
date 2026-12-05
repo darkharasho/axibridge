@@ -10,7 +10,7 @@ const nativeReport = () => ({
     encounter: { map: 'Green Alpine Borderlands' },
     entities: [{ id: 0, role: 'squad' }],
     coverage: { damage: 'present' },
-    catalogs: { skills: { 1: 's' }, buffs: { 2: 'b' }, minions: { 3: 'm' } },
+    catalogs: { skills: { 1: 's' }, buffs: { 2: 'b' }, minions: { 3: 'm' }, damage_mods: { 4: 'd' } },
     warnings: ['w'],
     blocks: { replay: { tracks: [1] }, damage: { by_entity: {} }, cc: { squad: {}, taken_events: [7] } },
 });
@@ -20,7 +20,7 @@ const expectedCarry = {
     encounter: { map: 'Green Alpine Borderlands' },
     entities: [{ id: 0, role: 'squad' }],
     coverage: { damage: 'present' },
-    catalogs: { skills: { 1: 's' }, buffs: { 2: 'b' } },
+    catalogs: { skills: { 1: 's' }, buffs: { 2: 'b' }, minions: { 3: 'm' } },
     blocks: { replay: { tracks: [1] }, damage: { by_entity: {} }, cc: { taken_events: [7] } },
 };
 

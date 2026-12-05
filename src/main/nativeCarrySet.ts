@@ -88,6 +88,12 @@
  * `catalogs.skills`, already carried for unit 4. A row without `casts` (the
  * cast gate never ran) is carried as-is: absence is the gate record.
  *
+ * Unit 8a (player aggregation) adds `blocks.minions` (61.7 KB on
+ * `wvw-small.anon.zevtc`) and `catalogs.minions` (1.0 KB) for the Minion
+ * Damage Taken defense column: rows are keyed by `minion_id`, which only the
+ * catalog can name. Everything else unit 8a's per-player totals read was
+ * already carried. `blocks.hit_stats` and `blocks.damage_mods` are not.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -111,6 +117,8 @@ export const CARRIED_PATHS = [
     'blocks.focus',
     'blocks.rotation',
     'blocks.squad_buffs',
+    'blocks.minions',
+    'catalogs.minions',
     'squad',
     'revives',
 ] as const;
