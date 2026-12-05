@@ -1641,6 +1641,84 @@ Corpus-check measurement on the fixture: `unit9.meta` 10/10, `primaryCommander` 
 
 (`computePrimaryCommander.ts` left the no-owner row: it fed the published meta, so it moved here.)
 
+
+### Unit 10 — Discord (2026-12-05)
+
+`src/main/discord.ts` builds its rich embed from the native report. The roster is the native squad
+(`getFightSquadMembers`, one active entity per person) plus the non-squad allies
+(`getFightFriendlyMembers`); both are new exports beside `getFightSquadCount`. Every stat, the enemy
+summary, the per-team split, the recorder, duration, title and colour read native through the unit
+6-9 readers. `computeEnemyTeamBreakdown` now takes the native details. Entity team colours resolve to
+team ids through `encounter.teams`, enemy damage is the enemy's own `damage.total`, and downs/kills
+come from curated `per_target.detail`. A log without a native squad gets the simple "Log Uploaded"
+embed. Oracle: `src/test/__tests__/unit10Discord.oracle.test.ts` (11 tests) against the frozen
+`src/test/legacy/discordEi.ts`. It compares the exact JSON body posted to Discord, under a fake clock,
+across `off`/`short`/`emoji` class display, webhook and bridge, and the per-team split. Corpus checks:
+`scripts/corpus-oracle/checks/unit10.ts`; checks may now return a Promise, and field values are
+redacted because they carry player names. No carry-set change.
+
+**Field map:**
+
+| EI read | Native source |
+|---|---|
+| `players[]`, `partitionSquadPlayers` squad / pug primaries | `getFightSquadMembers` / `getFightFriendlyMembers` |
+| `dpsAll[0].{dps,damage,breakbarDamage}` | `getEntityOutgoingDamage`; `dps` rounded per player, as EI's integer |
+| `defenses[0]` downs, deaths, damage taken, missed, blocked, evaded, invulned, dodges | `getEntityDefenseTotals` + `getEntityVindicatorDodgeCasts` |
+| incoming CC / strips | `computeEntityIncomingDisruptions` |
+| `statsTargets` downed/killed; `targets[]` count, classes and team split | curated `per_target.detail`; `curatedTargetEntities`, `elite_spec`, `team` → `encounter.teams` |
+| down contribution, healing, barrier, cleanses, strips, CC | unit 6/8a entity twins |
+| `stabGeneration` (`applySquadStabilityGeneration` over `buffMap`) | `computeSquadStabilityGenerationNative` |
+| distance to tag | `buildNativeDistanceLookup` |
+| `recordedBy` / `encounterDuration` / `durationMS` | `encounter.recorded_by` → entity account / `formatEncounterDuration(duration_ms)` |
+| `timeStartStd` / `fightName` / `success` (title, colour) | `started_at_unix` / `Detailed WvW - <map>` or `encounter_name` / `encounter.success`, else true for WvW (axilog's EI marked every WvW fight successful) |
+
+**Measured on the fixture.** The posted embed is byte-identical to the EI notifier in every
+configuration except the Stability board. Corpus checks: `unit10.header` 4/4, `unit10.fields` 39/39,
+`unit10.teamSplit` 39/39; the excluded `stability` twin is 1/2 (the board itself differs).
+
+**Allowlist — two reviewed entries.**
+- *Stability board (native is right).* This is unit 6's 3-dp rounding: EI rounds boon generation to
+  3 dp, and stability is an intensity buff, so the error scales with duration × squad size (≤ 0.886 s
+  per player here). The board shows whole numbers: 3 of 10 values move by 1, and two players EI showed
+  tied at 504 are now ordered by their real values. The oracle asserts the same players, each within
+  1 of EI.
+- *Top-list tie order (neither wrong).* EI listed equal values in `players[]` order (arcdps agent
+  order), which native does not carry. Native breaks ties on the display name. The anonymized
+  fixture's names were numbered in EI order, so the two coincide there and every other board is
+  byte-identical. On real logs, equal-value rows (and a tied last row at the cut-off) can swap.
+
+**What users will see.**
+- Stability values can move by 1, and near-ties on that board can reorder.
+- Ties on every top list are now alphabetical by name.
+- A log whose details carry no native data (an old cache entry) posts the simple "Log Uploaded"
+  embed instead of a rich embed of zeros.
+
+**Findings.**
+- *The Distance to Tag board has never excluded the commander.* Its filter tests `p.isCommander`, a
+  field no roster row ever had (EI's flag is `hasCommanderTag`). Kept as is so the embed stays
+  identical; the owner should decide.
+- *"No rows" is not "inactive".* `isEntityCombatInactive` now counts an entity with no rows at all as
+  active. EI's `isCombatInactiveEntry` did the same for a row with no combat surface, which is what
+  left a stat-less test player counted in the squad. The unit 8b sentinel is updated: all-zero rows
+  are inactive, no rows are not.
+
+**Remaining EI reads in `discord.ts`.**
+- `deriveReviveLogSummary(jsonDetails)` (Revives board) walks EI rows inside `reviveDerivation.ts`,
+  which no unit owns yet. The embed keys its result natively.
+- `teamMapFromLog(jsonDetails)` still falls back to EI `wvWMapData` when the native encounter has no
+  teams (`src/shared/wvwTeams.ts`).
+
+Nothing else in the file reads EI fields.
+
+**Remaining EI JSON reads** (updated):
+
+| Owner | Reads |
+|---|---|
+| Units 9 and 10 | none left in their files, except `discord.ts`'s two calls above into unowned helpers |
+| Step N | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts`, `src/main/access.ts`, `useDetailsHydration.ts`, `useUploadListeners.ts`, `useStatsAggregationWorker.ts`, `frameCache/frameKey.ts` |
+| Unit 8 leftovers outside the aggregators | the special-buff output half (no native source); `src/shared/commanderMetrics/*`; `src/renderer/ExpandableLogCard.tsx` |
+| No owner | `reviveDerivation.ts` + `computeReviveDetail.ts`; `computeIncomingSkillsByPlayer.ts`; `computeControlTimeline.ts`; `computeStabPerformance.ts`; `computeTagDistanceDeaths.ts`; `computeFightBreakdown.ts`; `movementData.ts`; `squadGuilds.ts`; `wvwTeams.teamMapFromLog`'s `wvWMapData` fallback; the `skillMap` fallbacks in `nativeBoons`/`skillCanonicalId`; `StatsView.tsx` drill-downs |
+
 ---
 
 ## 6. Test evidence
@@ -1786,3 +1864,5 @@ Gates:
     save (EI `statsAll[0].saved`, native `aftercast.saved_count`), not revives (unit 8c finding).
 19. **Migrate the remaining EI readers** listed under §5, Unit 8c, owner by owner, before the EI JSON
     can be dropped.
+20. **Decide the Discord "Distance to Tag" commander filter** — it tests `isCommander`, which no
+    roster row carries, so the commander was never excluded (unit 10 finding).

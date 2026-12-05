@@ -28,3 +28,13 @@
 1. Freeze `src/test/legacy/discordEi.ts`; oracle `src/test/__tests__/unit10Discord.oracle.test.ts` comparing the exact posted JSON (fake clock) across class displays, webhook/bridge and the team split; sentinels (no native → simple embed; no `blocks.defenses`); profession trap (class tokens are elite specs).
 2. Rewrite the embed body, `computeEnemyTeamBreakdown` (native signature) and the title/colour helpers; restate EI-shaped discord tests through `withPlayerStatsNative`.
 3. Corpus check `unit10.ts`, cutover report, viewer rebuild (bridge-metrics changed).
+
+---
+
+## Execution notes (2026-12-05)
+
+- All three tasks shipped. Allowlist: the Stability board (unit 6 rounding) and top-list tie order
+  (EI agent order vs name). Everything else in the posted embed is byte-identical on the fixture.
+- `isEntityCombatInactive` was aligned with EI's "no surface counts as active" rule; the unit 8b
+  sentinel was updated with it.
+- The corpus runner now awaits a check's `run`, so the embed capture can await the notifier.
