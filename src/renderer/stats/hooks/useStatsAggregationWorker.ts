@@ -409,6 +409,21 @@ export const useStatsAggregationWorker = ({ logs, precomputedStats, mvpWeights, 
                             });
                         }
                         if (tokenMatches && logCount >= expectedCount) {
+                            if (expectedCount > 0) {
+                                const settledDiagnostics = event.data?.diagnostics || {};
+                                const settledCompletedAt = typeof event.data.completedAt === 'number' ? event.data.completedAt : Date.now();
+                                const settledStartedAt = workerAggregationStartedAtRef.current > 0
+                                    ? workerAggregationStartedAtRef.current
+                                    : settledCompletedAt;
+                                // One line per settle, read by the bulk e2e harness
+                                // (tests/e2e/electron/bulk-corpus.spec.ts) and by humans.
+                                console.log(
+                                    `[Stats] aggregation settled: ${logCount} logs, `
+                                    + `totalMs=${Math.max(0, settledCompletedAt - settledStartedAt)}, `
+                                    + `computeMs=${Math.round(Math.max(0, Number(settledDiagnostics.computeMs || 0)))}, `
+                                    + `framesMerged=${Number(settledDiagnostics.framesMerged || 0)}`
+                                );
+                            }
                             lastSettledSettingsKeyRef.current = currentComputeInputsKeyRef.current;
                             setAggregationProgress((prev) => ({
                                 ...prev,

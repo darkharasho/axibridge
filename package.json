@@ -57,6 +57,7 @@
         "pretest:e2e:app": "npm run build:app:test",
         "test:e2e:app": "playwright test --config playwright.app.config.ts",
         "test:e2e:electron": "playwright test --config playwright.electron.config.ts",
+        "test:e2e:bulk": "npm run build:electron:test && playwright test --config playwright.electron.config.ts bulk-corpus",
         "test:all": "npm run test:unit && npm run test:e2e:web && npm run test:e2e:app && npm run test:e2e:electron",
         "ci:local": "npm run validate && npm run audit:boons && npm run audit:metrics && npm run audit:conditions && npm run audit:conditions:consistency && npm run test:unit && npm run test:e2e:web && npm run test:e2e:app && npm run test:e2e:electron",
         "worker:dev": "wrangler dev --config worker/wrangler.toml",
