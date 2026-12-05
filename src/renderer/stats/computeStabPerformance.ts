@@ -3,7 +3,7 @@
  *
  * Captures, per 5s bucket: each squad player's stab stacks (avg), deaths,
  * distance to commander, plus squad incoming damage. This must run during
- * aggregation (with full EI details available) so the web report — which
+ * aggregation (with the log's native report available) so the web report — which
  * has no log details at render time — can still draw party overlays.
  */
 
@@ -11,6 +11,8 @@ import { resolveCommanderDistance, getEntityBuffStates } from '@axiapps/bridge-m
 import { buildNativeMovement, positionAt, type PositionTrack } from '../../shared/movementData';
 import { getDistanceScalars } from '@axiapps/bridge-metrics/nativePositioning';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityDamageTakenSeries } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 
 export type StabPerfPlayerData = {
     group: number;
@@ -39,26 +41,6 @@ export function createStabPerformanceAccumulator(): StabPerfAccumulator {
 const round1 = (v: number) => Math.round(Number(v || 0) * 10) / 10;
 const round0 = (v: number) => Math.round(Number(v || 0));
 
-const normCum1D = (val: any): number[] => {
-    if (!Array.isArray(val) || val.length === 0) return [];
-    const f = val[0];
-    if (typeof f === 'number') return val.map((e: any) => Number(e || 0));
-    if (Array.isArray(f) && f.length > 0) {
-        if (typeof f[0] === 'number') return f.map((e: any) => Number(e || 0));
-        if (Array.isArray(f[0]) && Array.isArray((f[0] as any)[0])) {
-            const targets = f
-                .map((s: any) => Array.isArray(s) ? s.map((e: any) => Number(e || 0)) : null)
-                .filter((s: number[] | null): s is number[] => Array.isArray(s) && s.length > 0);
-            const len = targets.reduce((m: number, s: number[]) => Math.max(m, s.length), 0);
-            if (len <= 0) return [];
-            const out = new Array<number>(len).fill(0);
-            targets.forEach((s: number[]) => { for (let i = 0; i < len; i++) out[i] += Number(s[i] || 0); });
-            return out;
-        }
-    }
-    return [];
-};
-
 const cumToDeltas = (s: number[]): number[] => s.map((v, i) => Math.max(0, Number(v || 0) - Number(s[i - 1] || 0)));
 
 const sumTo5sBuckets = (perSecond: number[], bucketCount: number): number[] => {
@@ -70,9 +52,14 @@ const sumTo5sBuckets = (perSecond: number[], bucketCount: number): number[] => {
     return out;
 };
 
-const computeIncomingDamage = (squadPlayers: any[], bucketCount: number): number[] => {
-    const trySource = (field: string): number[] | null => {
-        const arrays = squadPlayers.map((p: any) => cumToDeltas(normCum1D(p?.[field]))).filter((a: number[]) => a.length > 0);
+/**
+ * Squad incoming damage per 5 s bucket, from each member's cumulative
+ * `blocks.series` `damage_taken` (EI's `damageTaken1S`), else
+ * `power_damage_taken` (EI's `powerDamageTaken1S`).
+ */
+const computeIncomingDamage = (details: any, squad: any[], bucketCount: number): number[] => {
+    const trySource = (power: boolean): number[] | null => {
+        const arrays = squad.map((e: any) => cumToDeltas(getEntityDamageTakenSeries(details, e.id, { power }))).filter((a: number[]) => a.length > 0);
         if (arrays.length === 0) return null;
         const maxLen = arrays.reduce((m: number, a: number[]) => Math.max(m, a.length), 0);
         const summed = new Array<number>(maxLen).fill(0);
@@ -80,7 +67,7 @@ const computeIncomingDamage = (squadPlayers: any[], bucketCount: number): number
         const buckets = sumTo5sBuckets(summed, bucketCount);
         return buckets.some((v) => v > 0) ? buckets : null;
     };
-    return trySource('damageTaken1S') || trySource('powerDamageTaken1S') || new Array<number>(bucketCount).fill(0);
+    return trySource(false) || trySource(true) || new Array<number>(bucketCount).fill(0);
 };
 
 /**
@@ -175,25 +162,19 @@ const computeStabStacks = (
 export function ingestLogStabPerformance(log: any, acc: StabPerfAccumulator): void {
     const details = log?.details;
     if (!details) return;
-    const players = Array.isArray(details.players) ? details.players : [];
-    const squadPlayers = players.filter((p: any) => !p?.notInSquad);
-    if (squadPlayers.length === 0) return;
+    // Unit 11b: every read is native, per squad entity (EI's `players[]`
+    // minus `notInSquad`). The pre-migration copy is
+    // src/test/legacy/computeStabPerformanceEi.ts.
+    const squadNative = squadEntities(details?.native ?? {});
+    if (squadNative.length === 0) return;
     const fightId = String(log?.filePath || log?.id || '');
     if (!fightId) return;
-    const durationMs = Math.max(0, Number(details?.durationMS || 0));
+    const durationMs = Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
     if (durationMs <= 0) return;
     const bucketCount = Math.max(1, Math.ceil(durationMs / 5000));
 
-    // Positions, stab stacks and deaths come from native; damage still reads
-    // the EI player rows (units 4 and 5). The two are joined by ACCOUNT, which is
-    // the only key both surfaces share.
     const movement = buildNativeMovement(details);
     const scalars = getDistanceScalars(details);
-    const squadNative = squadEntities(details?.native ?? {});
-    const entityByAccount = new Map<string, number>();
-    for (const e of squadNative) {
-        if (e.account) entityByAccount.set(e.account, e.id);
-    }
     const commanderEntity = squadNative.find((e: any) => {
         const c = e?.commander;
         return !!c && typeof c === 'object' && Array.isArray(c.segments) && c.segments.length > 0;
@@ -202,19 +183,19 @@ export function ingestLogStabPerformance(log: any, acc: StabPerfAccumulator): vo
         ? movement.tracks.get(commanderEntity.id) ?? null
         : null;
 
-    const incomingDamage = computeIncomingDamage(squadPlayers, bucketCount).map(round0);
+    const incomingDamage = computeIncomingDamage(details, squadNative, bucketCount).map(round0);
     const playersOut: Record<string, StabPerfPlayerData> = {};
-    squadPlayers.forEach((player: any) => {
-        const playerAccount = String(player?.account || player?.name || 'Unknown');
-        const group = Number(player?.group || 0);
+    squadNative.forEach((entity: any) => {
+        const playerAccount = String(entity?.account || entity?.character || 'Unknown');
+        const group = Number(entity?.subgroup || 0);
         // Coarse fallback: axilog's in-core scalars, already world inches.
-        const entityId = entityByAccount.get(playerAccount);
-        const scalar = entityId === undefined ? undefined : scalars.get(entityId);
+        const entityId: number = entity.id;
+        const scalar = scalars.get(entityId);
         const cmdDist = resolveCommanderDistance(scalar?.distToCom ?? undefined);
         const fallbackDist = cmdDist !== null ? cmdDist : Number(scalar?.stackDist || 0);
         const stacks = computeStabStacks(details, entityId, bucketCount).map(round1);
         const deaths = computeDeaths(details, entityId, bucketCount);
-        const track = entityId === undefined || !movement ? null : movement.tracks.get(entityId) ?? null;
+        const track = !movement ? null : movement.tracks.get(entityId) ?? null;
         const distances = computeDistances(track, tagTrack, fallbackDist, bucketCount).map(round0);
         const hasAny = stacks.some((v) => v > 0) || deaths.some((v) => v > 0) || distances.some((v) => v > 0);
         if (!hasAny && group === 0) return;

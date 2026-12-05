@@ -1,4 +1,5 @@
 import { buildFightLabelV2 } from '../utils/labelUtils';
+import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 
 /**
  * Slice-only label plumbing.
@@ -36,6 +37,14 @@ export interface FrameLabelSeed {
     logId: string;
     /** `Number(details.durationMS || 0)` */
     durationMs: number;
+    /**
+     * `getEncounterLabel(details)`: the native zone the unit-11b modules
+     * (fight breakdown, tag-distance deaths, CC/strip timeline) label with.
+     * Optional so a frame written before it existed still resolves.
+     */
+    encounterLabel?: string;
+    /** `getEncounterDurationMs(details)`, the duration those modules read. */
+    nativeDurationMs?: number;
 }
 
 /**
@@ -55,17 +64,20 @@ export interface FrameFightLabels {
     fightId: string;
     /** `log.filePath || \`fight-${index}\`` — the file-path-only chain. */
     filePathFightId: string;
-    /** zone chain `details.fightName || log.fightName` (the eight modules, heal effectiveness). */
+    /** zone chain `details.fightName || log.fightName` (the EI-zone modules, heal effectiveness). */
     fullLabel: string | null;
+    /** zone chain `getEncounterLabel(details) || log.fightName`, native duration (the CC/strip timeline). */
+    controlTimelineLabel: string | null;
     /** zone chain `details.fightName || log.fightName || log.encounterName` (commander stats). */
     fullLabelWithEncounter: string | null;
     /**
      * Same zone chain as `fullLabelWithEncounter`, but built WITHOUT a duration:
      * `ingestLogFightBreakdown` is the one caller that omits `durationMs`, so its
-     * label has no ` (m:ss)` suffix.
+     * label has no ` (m:ss)` suffix. Zone: `getEncounterLabel(details) ||
+     * log.fightName || log.encounterName` (unit 11b).
      */
     breakdownFullLabel: string | null;
-    /** zone chain `details.fightName || log.encounterName` (tag-distance deaths). */
+    /** zone chain `getEncounterLabel(details) || log.encounterName`, native duration (tag-distance deaths). */
     fullLabelEncounterOnly: string | null;
     /** fight breakdown's `label`: `log.encounterName || \`Fight ${index + 1}\`` */
     breakdownLabel: string | null;
@@ -80,6 +92,8 @@ export function buildFrameLabelSeed(log: any): FrameLabelSeed {
         filePath: String(log?.filePath || ''),
         logId: String(log?.id || ''),
         durationMs: Number(details?.durationMS || 0),
+        encounterLabel: String(getEncounterLabel(details) || ''),
+        nativeDurationMs: Number(getEncounterDurationMs(details) ?? 0),
     };
 }
 
@@ -96,6 +110,9 @@ export function resolveFrameFightLabels(seed: FrameLabelSeed | null | undefined,
      */
     const ordinalLabel = () => buildFightLabelV2({ zone: ordinalZone, durationMs: seed.durationMs, avgPosition: null });
     const zoned = (...chain: string[]) => (chain.some(Boolean) ? null : ordinalLabel());
+    const nativeZone = seed.encounterLabel || '';
+    const nativeOrdinalLabel = () => buildFightLabelV2({ zone: ordinalZone, durationMs: seed.nativeDurationMs || undefined, avgPosition: null });
+    const nativeZoned = (...chain: string[]) => (chain.some(Boolean) ? null : nativeOrdinalLabel());
 
     return {
         index,
@@ -103,11 +120,12 @@ export function resolveFrameFightLabels(seed: FrameLabelSeed | null | undefined,
         fightId: seed.filePath || seed.logId || `fight-${index + 1}`,
         filePathFightId: seed.filePath || `fight-${index}`,
         fullLabel: zoned(seed.fightName, seed.logFightName),
+        controlTimelineLabel: nativeZoned(nativeZone, seed.logFightName),
         fullLabelWithEncounter: zoned(seed.fightName, seed.logFightName, seed.encounterName),
-        breakdownFullLabel: (seed.fightName || seed.logFightName || seed.encounterName)
+        breakdownFullLabel: (nativeZone || seed.logFightName || seed.encounterName)
             ? null
             : buildFightLabelV2({ zone: ordinalZone, avgPosition: null }),
-        fullLabelEncounterOnly: zoned(seed.fightName, seed.encounterName),
+        fullLabelEncounterOnly: nativeZoned(nativeZone, seed.encounterName),
         breakdownLabel: seed.encounterName ? null : ordinalZone,
     };
 }

@@ -1,5 +1,6 @@
 import { buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
-import { getFightOutcome } from './computePlayerAggregation';
+import { getFightOutcome, hasNativeSquad } from './computePlayerAggregation';
+import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 import { buildNativeMovement, positionAtOrBefore } from '../../shared/movementData';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
 
@@ -38,9 +39,13 @@ const deadIntervals = (details: any, entityId: number): Array<[number, number]> 
     return raw.filter((e: any) => Array.isArray(e) && Number.isFinite(Number(e[0]))) as Array<[number, number]>;
 };
 
+/**
+ * Unit 11b: the roster gate is the native squad (the old `players.length > 0`),
+ * and the label reads the native encounter. The pre-migration copy is
+ * src/test/legacy/computeTagDistanceDeathsEi.ts.
+ */
 const resolveFightOutcome = (details: any, log: any): boolean | null => {
-    const players = Array.isArray(details?.players) ? details.players : [];
-    if (players.length > 0) return getFightOutcome(details);
+    if (hasNativeSquad(details)) return getFightOutcome(details);
     if (typeof details?.success === 'boolean') return details.success;
     const summary = log?.dashboardSummary;
     if (summary && typeof summary === 'object') {
@@ -55,8 +60,8 @@ export function ingestLogTagDistanceDeaths(log: any, fightIndex: number): TagDis
     const fightId = log?.filePath || `fight-${fightIndex}`;
     const shortLabel = `F${fightIndex + 1}`;
     const fullLabel = buildFightLabelV2({
-        zone: details?.fightName || log?.encounterName || `Fight ${fightIndex + 1}`,
-        durationMs: details?.durationMS,
+        zone: getEncounterLabel(details) || log?.encounterName || `Fight ${fightIndex + 1}`,
+        durationMs: getEncounterDurationMs(details) ?? undefined,
         avgPosition: computeFightAvgPosition(details),
     });
     const isWin = resolveFightOutcome(details, log);

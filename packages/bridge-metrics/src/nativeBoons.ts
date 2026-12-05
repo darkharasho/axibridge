@@ -132,6 +132,49 @@ export const getEntityBuffStatesPerSource = (
     return out;
 };
 
+/** Value of a step timeline at `t`: the last entry at or before `t`, else 0. */
+const stepValueAt = (timeline: Array<[number, number]>, t: number): number => {
+    let lo = 0, hi = timeline.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (timeline[mid][0] <= t) lo = mid + 1; else hi = mid;
+    }
+    return lo === 0 ? 0 : timeline[lo - 1][1];
+};
+
+/**
+ * How many boons the entity GAINED over the fight: the positive steps of its
+ * "number of boons present" timeline, summed. That timeline is EI's
+ * `boonsStates`, which axilog folds from these same `blocks.boons` rows: each
+ * row's `states` clamped to presence (25 Might stacks count once), the
+ * timelines summed at every transition time, consecutive equal values
+ * dropped, starting from `[0, 0]` (axilog `boon_count_states` /
+ * `merge_step_timelines`). The first value is the baseline, not a gain — the
+ * same reduction `countBoonApplications` applies to EI's array
+ * (`src/main/detailsProcessing.ts`). 0 when no row carries states.
+ */
+export const countEntityBoonApplications = (details: any, entityId: number): number => {
+    const rows = nativeOf(details)?.blocks?.boons?.by_entity?.[String(entityId)];
+    if (!rows || typeof rows !== 'object') return 0;
+    const timelines: Array<Array<[number, number]>> = [];
+    for (const row of Object.values<any>(rows)) {
+        const states = toStates(row?.states);
+        if (states.length === 0) continue;
+        timelines.push(states.map(([t, v]) => [t, Math.min(v, 1)] as [number, number]));
+    }
+    if (timelines.length === 0) return 0;
+    const times = [...new Set([0, ...timelines.flatMap((tl) => tl.map(([t]) => t))])].sort((a, b) => a - b);
+    let applied = 0;
+    let prev: number | null = null;
+    for (const t of times) {
+        let value = 0;
+        for (const tl of timelines) value += stepValueAt(tl, t);
+        if (prev !== null && value > prev) applied += value - prev;
+        prev = value;
+    }
+    return applied;
+};
+
 /**
  * The entity's active time from `blocks.replay`. `fallbackMs` only when there
  * is no recorded value: a recorded 0 stays 0, as EI's `activeTimes` kept it.

@@ -3,10 +3,14 @@ import {
     ingestLogIncomingSkillsByPlayer,
     finalizeIncomingSkillsByPlayer,
 } from '../computeIncomingSkillsByPlayer';
+import { GENERIC_SKILL_ICON } from '@axiapps/bridge-metrics/nativeSkills';
 
 /**
- * An EI-shaped log whose squad took damage from `taken`, with a native focus
- * block carrying `castsBySkill` per entity.
+ * A log whose squad took damage from `taken`, with a native focus block
+ * carrying `castsBySkill` per entity. Unit 11b: the damage is read from the
+ * native `blocks.damage.by_entity[].by_skill_taken` rows (`total`, attempt
+ * hits in `outcomes.attempt_hits`) and names from `catalogs.skills`, so both
+ * are written natively; the EI fields stay as the app still carries them.
  */
 const makeLog = (opts: {
     build?: string;
@@ -32,8 +36,21 @@ const makeLog = (opts: {
             native: {
                 encounter: { build: opts.build ?? '20260816' },
                 entities: accounts.map((account, i) => ({ id: i + 1, role: 'squad', account, elite_spec: 'Firebrand' })),
-                catalogs: { skills: opts.catalogSkills ?? {} },
-                blocks: opts.focus === false ? {} : {
+                catalogs: {
+                    skills: {
+                        ...Object.fromEntries(Object.entries(opts.skillMap ?? {}).map(([k, v]) => [k.replace(/^s/, ''), v])),
+                        ...(opts.catalogSkills ?? {}),
+                    },
+                },
+                blocks: {
+                    damage: {
+                        by_entity: Object.fromEntries(accounts.map((account, i) => [String(i + 1), {
+                            by_skill_taken: Object.fromEntries((taken[account] ?? []).map((r) => [
+                                String(r.id), { total: r.totalDamage, hits: r.hits, outcomes: { attempt_hits: r.hits } },
+                            ])),
+                        }])),
+                    },
+                    ...(opts.focus === false ? {} : {
                     focus: {
                         squad_size: accounts.length,
                         total_casts: 0,
@@ -48,6 +65,7 @@ const makeLog = (opts: {
                             }];
                         })),
                     },
+                    }),
                 },
             },
         },
@@ -98,6 +116,7 @@ describe('ingestLogIncomingSkillsByPlayer', () => {
     it('skips non-squad players', () => {
         const log = makeLog({ taken: { 'A.1': [{ id: 10, totalDamage: 1, hits: 1 }], 'Pug.9': [{ id: 10, totalDamage: 7, hits: 1 }] } });
         (log.details.players[1] as any).notInSquad = true;
+        (log.details.native.entities[1] as any).role = 'friendly_player';
         const ingest = ingestLogIncomingSkillsByPlayer(log);
         expect(ingest.players.map(p => p.account)).toEqual(['A.1']);
     });
@@ -123,7 +142,9 @@ describe('finalizeIncomingSkillsByPlayer', () => {
         expect(a.castFightCount).toBe(1);
         expect(a.totalDamage).toBe(1500);
         expect(a.totalCasts).toBe(4);
-        expect(a.skills).toEqual([{ id: 10, name: 'Meteor Shower', icon: undefined, damage: 1500, hits: 3, casts: 4 }]);
+        // A catalogued skill with no art gets EI's generic placeholder, as the
+        // shimmed skillMap carried (unit 11b).
+        expect(a.skills).toEqual([{ id: 10, name: 'Meteor Shower', icon: GENERIC_SKILL_ICON, damage: 1500, hits: 3, casts: 4 }]);
     });
 
     it('keeps the top skills by casts even when they fall outside the top by damage', () => {

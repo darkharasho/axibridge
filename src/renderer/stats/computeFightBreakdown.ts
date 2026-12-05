@@ -1,13 +1,17 @@
-import { getFightDownsDeaths, getFightOutcome, resolveProfessionLabel, resolveEnemyClassLabel } from './computePlayerAggregation';
+import {
+    getFightDownsDeaths, getFightOutcome, hasNativeSquad, resolveProfessionLabel,
+    getFightSquadMembers, getFightFriendlyMembers, getFightEnemyClassLabels,
+} from './computePlayerAggregation';
 import { resolveFightTimestamp } from './utils/timestampUtils';
 import { resolveMapName, buildFightLabelV2, computeFightAvgPosition } from './utils/labelUtils';
 import { formatDurationMs } from './utils/dashboardUtils';
-import { getWvwTeamColor, teamMapFromLog } from '../../shared/wvwTeams';
-import { partitionSquadPlayers } from '../../shared/playerIdentity';
+import { teamMapFromLog, type WvwTeamColor } from '../../shared/wvwTeams';
 import { shareIdentity } from '../../shared/shareIdentity';
 import {
-    getEncounterDurationMs, parseEncounterDurationMs, squadEntities, getEntityStrips, getEntityStripsTaken,
-    getEntityBarrierAbsorbed, getEntityBarrierOut, computeEntitySquadBarrier,
+    getEncounterDurationMs, getEncounterLabel, parseEncounterDurationMs, squadEntities, getEntityStrips, getEntityStripsTaken,
+    getEntityBarrierAbsorbed, getEntityBarrierOut, computeEntitySquadBarrier, getEntityProfession,
+    curatedTargetEntities, getEntityOutgoingDamage, getEntityDefenseTotals, getEntityDamageTakenTotal,
+    countEntityBoonApplications,
 } from '@axiapps/bridge-metrics';
 
 const firstUploadLink = (details: any): string => {
@@ -61,8 +65,6 @@ const resolveFightDurationLabel = (details: any, log: any): string => {
     // encounter must not fall through to the EI value or to the placeholder.
     const nativeMs = getEncounterDurationMs(details);
     if (nativeMs !== null) return formatDurationMs(nativeMs);
-    const durationMs = Number(details?.durationMS || 0);
-    if (durationMs > 0) return formatDurationMs(durationMs);
     // Details-less log: `encounterDuration` is persisted on the log itself, but
     // in EI's "0m 22s 205ms" spelling. Reformat rather than render it raw — a
     // row in a different format is how this fault first reached a user.
@@ -73,8 +75,7 @@ const resolveFightDurationLabel = (details: any, log: any): string => {
 };
 
 const resolveFightOutcomeForDisplay = (details: any, log: any): boolean | null => {
-    const players = Array.isArray(details?.players) ? details.players : [];
-    if (players.length > 0) return getFightOutcome(details);
+    if (hasNativeSquad(details)) return getFightOutcome(details);
     if (typeof details?.success === 'boolean') return details.success;
     const summary = log?.dashboardSummary;
     if (summary && typeof summary === 'object') {
@@ -84,80 +85,83 @@ const resolveFightOutcomeForDisplay = (details: any, log: any): boolean | null =
     return null;
 };
 
+/**
+ * An entity's WvW team colour as the team-colour columns key it: its native
+ * `team` (`red`/`green`/`blue`, else `unknown`).
+ */
+const teamColorOf = (entity: any): WvwTeamColor => {
+    const color = typeof entity?.team === 'string' ? entity.team : '';
+    return color === 'red' || color === 'green' || color === 'blue' ? color : 'unknown';
+};
+
+/**
+ * Unit 11b: every read is native. The roster is the native squad (EI's
+ * `players[]` minus `notInSquad`), the head counts are the shared helpers'
+ * distinct active members, the enemies are the curated targets (EI's
+ * `targets[]` minus fakes and NPCs), and the team columns group enemies by
+ * their native team colour. The pre-migration copy is
+ * src/test/legacy/computeFightBreakdownEi.ts.
+ */
 export function ingestLogFightBreakdown(log: any, fightIndex: number) {
     const details = log?.details;
-    const players = Array.isArray(details?.players) ? details.players : [];
-    const squadPlayers = players.filter((p: any) => !p.notInSquad);
     // Strips and barrier (unit 6) come from native squad entities.
     const members = squadEntities(details?.native ?? {});
     const sumMembers = (f: (id: number) => number) => members.reduce((sum, m) => sum + f(m.id), 0);
-    const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(players);
-    const targets = Array.isArray(details?.targets) ? details.targets : [];
-    const wvwTeamMap = teamMapFromLog(details);
-    // Enemy players only. `isFake` drops EI's synthetic agents; `enemyPlayer === false`
-    // drops WvW NPCs (guards, lords, sentries, dolyaks, siege) that arcdps logs as
-    // targets. Without the second filter the headline enemyCount counts NPCs while
-    // teamBreakdown below (which applies it) does not, so the columns stop summing to
-    // the total whenever a fight happens near objectives.
-    const enemyTargets = targets.filter((t: any) => !t.isFake && t.enemyPlayer !== false);
+    const squadPrimaries = getFightSquadMembers(details);
+    const pugPrimaries = getFightFriendlyMembers(details);
+    const enemyTargets = curatedTargetEntities(details);
     const summary = log?.dashboardSummary && typeof log.dashboardSummary === 'object'
         ? log.dashboardSummary
         : null;
-    const totalOutgoing = squadPlayers.reduce((sum: number, p: any) => sum + (p.dpsAll?.[0]?.damage || 0), 0);
-    const totalIncoming = squadPlayers.reduce((sum: number, p: any) => sum + (p.defenses?.[0]?.damageTaken || 0), 0);
+    const totalOutgoing = sumMembers((id) => getEntityOutgoingDamage(details, id)?.damage ?? 0);
+    const totalIncoming = sumMembers((id) => getEntityDamageTakenTotal(details, id));
     const { enemyDeaths, enemyDownsDeaths } = getFightDownsDeaths(details);
     const isWin = resolveFightOutcomeForDisplay(details, log);
     const timestamp = resolveFightTimestamp(details, log);
     const mapName = resolveMapName(details, log);
-    const getTeamValue = (entity: any) => {
-        if (!entity || typeof entity !== 'object') return undefined;
-        const direct = entity.teamID ?? entity.teamId ?? entity.team ?? entity.teamColor ?? entity.team_color;
-        if (direct !== undefined && direct !== null) return direct;
-        const key = Object.keys(entity).find((k) => /^team/i.test(k));
-        return key ? entity[key] : undefined;
-    };
-    const countProfessions = (entries: any[], getRaw: (entry: any) => string | undefined) => {
+    const countProfessions = (labels: string[]) => {
         const counts: Record<string, number> = {};
-        entries.forEach((entry: any) => {
-            const rawName = getRaw(entry);
+        labels.forEach((rawName) => {
             const name = resolveProfessionLabel(rawName);
             if (!name) return;
             counts[name] = (counts[name] || 0) + 1;
         });
         return counts;
     };
-    const squadClassCountsFight = countProfessions(squadPrimaries, (p) => p?.profession || p?.name);
-    const allyClassCountsFight = countProfessions(pugPrimaries, (p) => p?.profession || p?.name);
-    // Enemies group by PROFESSION only -- `name` is the WvW rank title
-    // ("Gold Invader"), which reads as a class but is not one.
-    const enemyClassCounts = countProfessions(enemyTargets, (t) => resolveEnemyClassLabel(t));
-    const alliedTeamIds = new Set<string>();
-    squadPlayers.forEach((player: any) => {
-        const value = getTeamValue(player);
-        if (value === undefined || value === null) return;
-        alliedTeamIds.add(String(value));
-    });
-    const enemyTeamCounts = new Map<string, number>();
+    const squadClassCountsFight = countProfessions(squadPrimaries.map((e: any) => getEntityProfession(e)));
+    const allyClassCountsFight = countProfessions(pugPrimaries.map((e: any) => getEntityProfession(e)));
+    // Enemies group by PROFESSION only -- the WvW rank title ("Gold Invader")
+    // reads as a class but is not one.
+    const enemyClassCounts = countProfessions(getFightEnemyClassLabels(details));
+    // Enemy team columns, by native team colour. A colour the squad shares is
+    // allied, not an enemy column. An `unknown` colour is a team the WvW team
+    // table cannot colour, or no team (arcdps team 0): native cannot tell the
+    // two apart, so they share one `unknown` row (EI split them by raw id;
+    // the UI sums rows by colour, so the column is the same).
+    const alliedColors = new Set<string>(members.map((m: any) => teamColorOf(m)));
+    const wvwTeamMap = teamMapFromLog(details);
+    const teamIdOf = (color: WvwTeamColor): string => {
+        if (color === 'unknown') return '0';
+        const id = wvwTeamMap ? Number((wvwTeamMap as any)[color] || 0) : 0;
+        return String(id);
+    };
+    const enemyTeamCounts = new Map<WvwTeamColor, number>();
     enemyTargets.forEach((target: any) => {
-        if (target?.enemyPlayer === false) return;
-        const value = getTeamValue(target);
-        if (value === undefined || value === null) return;
-        const key = String(value);
-        // Allied IDs should not be included in enemy team columns.
-        if (alliedTeamIds.has(key)) return;
-        enemyTeamCounts.set(key, (enemyTeamCounts.get(key) || 0) + 1);
+        const color = teamColorOf(target);
+        if (alliedColors.has(color)) return;
+        enemyTeamCounts.set(color, (enemyTeamCounts.get(color) || 0) + 1);
     });
     const teamBreakdown = Array.from(enemyTeamCounts.entries())
+        .map(([color, count]) => ({ teamId: teamIdOf(color), count, color }))
         .sort((a, b) => {
-            const countDelta = b[1] - a[1];
+            const countDelta = b.count - a.count;
             if (countDelta !== 0) return countDelta;
-            return a[0].localeCompare(b[0], undefined, { numeric: true });
+            return a.teamId.localeCompare(b.teamId, undefined, { numeric: true });
         })
-        .slice(0, 3)
-        .map(([teamId, count]) => ({ teamId, count, color: getWvwTeamColor(Number(teamId), wvwTeamMap) }));
+        .slice(0, 3);
 
     const fullLabel = buildFightLabelV2({
-        zone: details?.fightName || log?.fightName || log?.encounterName || `Fight ${fightIndex + 1}`,
+        zone: getEncounterLabel(details) || log?.fightName || log?.encounterName || `Fight ${fightIndex + 1}`,
         avgPosition: computeFightAvgPosition(details),
     });
 
@@ -177,16 +181,18 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
         allyCount: pugPrimaries.length,
         enemyCount: enemyTargets.length > 0 ? enemyTargets.length : Math.max(0, Number(summary?.enemyCount || 0)),
         teamBreakdown,
-        alliesDown: squadPlayers.reduce((sum: number, p: any) => sum + (p.defenses?.[0]?.downCount || 0), 0),
-        alliesDead: squadPlayers.length > 0
-            ? squadPlayers.reduce((sum: number, p: any) => sum + (p.defenses?.[0]?.deadCount || 0), 0)
+        alliesDown: sumMembers((id) => getEntityDefenseTotals(details, id)?.downCount ?? 0),
+        alliesDead: members.length > 0
+            ? sumMembers((id) => getEntityDefenseTotals(details, id)?.deadCount ?? 0)
             : Math.max(0, Number(summary?.squadDeaths || 0)),
-        // Number of distinct allied players who were revived at least once (not total revive events).
-        alliesRevived: squadPlayers.reduce((sum: number, p: any) => (
-            Number(p.statsAll?.[0]?.saved || 0) > 0 ? sum + 1 : sum
+        // Labelled "revived", but EI's `statsAll[0].saved` was the aftercast-save
+        // count (follow-up 18); native's equal is `rotation.aftercast.saved_count`.
+        // Kept as it was: members with at least one.
+        alliesRevived: members.reduce((sum: number, m: any) => (
+            Number(details?.native?.blocks?.rotation?.by_entity?.[String(m.id)]?.aftercast?.saved_count ?? 0) > 0 ? sum + 1 : sum
         ), 0),
         rallies: 0,
-        enemyDeaths: enemyTargets.length > 0 || squadPlayers.length > 0
+        enemyDeaths: enemyTargets.length > 0 || members.length > 0
             ? enemyDeaths
             : Math.max(0, Number(summary?.enemyDeaths || 0)),
         enemyDowns: Math.max(0, enemyDownsDeaths - enemyDeaths),
@@ -194,9 +200,10 @@ export function ingestLogFightBreakdown(log: any, fightIndex: number) {
         totalIncomingDamage: totalIncoming,
         totalOutgoingStrips: sumMembers((id) => getEntityStrips(details, id)?.count ?? 0),
         totalIncomingStrips: sumMembers((id) => getEntityStripsTaken(details, id)?.count ?? 0),
-        // Raw count of boons applied to the squad this fight (precomputed per
-        // player by pruneDetailsForStats from the boonsStates timeline).
-        totalBoonsApplied: squadPlayers.reduce((sum: number, p: any) => sum + (Number(p.boonsAppliedCount) || 0), 0),
+        // Raw count of boons the squad gained this fight: the positive steps of
+        // each member's boons-present timeline (EI's `boonsStates`, which
+        // pruneDetailsForStats reduced to `boonsAppliedCount`).
+        totalBoonsApplied: sumMembers((id) => countEntityBoonApplications(details, id)),
         // Damage the squad's own barrier actually absorbed.
         incomingBarrierAbsorbed: sumMembers((id) => getEntityBarrierAbsorbed(details, id)),
         // Barrier the squad put onto allies (detail.by_ally: squad + friendly
