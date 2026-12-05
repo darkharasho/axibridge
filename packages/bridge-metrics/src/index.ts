@@ -24,6 +24,7 @@ export * from './nativeDamage';
 export * from './nativeBoons';
 export * from './nativeConditions';
 export * from './nativeSupport';
+export * from './nativeHealing';
 export * from './nativeFocus';
 export {
     deriveReviveLogSummary,
