@@ -44,8 +44,10 @@
  *
  * Attributed incoming CC adds `blocks.cc.taken_events` — the individual rows
  * behind the `cc_taken` series lane, which the replay draws per-member marks
- * from. Carried NARROWLY: `blocks.cc`'s `squad` and `by_entity` halves restate
- * what `blocks.series` already carries, so only the rows are taken. Measured
+ * from. Carried NARROWLY: `blocks.cc.squad` restates what `blocks.series`
+ * already carries, so it is not taken. (`by_entity` does NOT restate the
+ * series — the series has no per-entity applied count/duration — and is
+ * carried for unit 6, below.) Measured
  * on a 39-player WvW fight: 908 rows, 57.6 KB raw / 5.7 KB gzipped — small
  * against `blocks.replay`, which dominates `report.json`.
  *
@@ -71,6 +73,13 @@
  * credit a hand revive only to channels on the player who stood up. It is one
  * small row per channel, and `parse({ blocks })` keeps it like `squad`.
  *
+ * Unit 6 (defense, support, healing) adds `blocks.defenses` (20.0 KB on
+ * `wvw-small.anon.zevtc`), `blocks.support` (10.6 KB), `blocks.healing`
+ * (48.2 KB — whole, because heal effectiveness reads `detail.by_skill`;
+ * 30.4 KB without it) and `blocks.cc.by_entity` (3.8 KB, narrowly —
+ * `cc.squad` is still not read). `blocks.contribution` and `blocks.damage`
+ * (`taken`, `by_skill_taken`) were already carried.
+ *
  * When a unit migrates, add its path and re-measure.
  */
 export const CARRIED_PATHS = [
@@ -87,6 +96,10 @@ export const CARRIED_PATHS = [
     'catalogs.buffs',
     'blocks.conditions',
     'blocks.cc.taken_events',
+    'blocks.cc.by_entity',
+    'blocks.defenses',
+    'blocks.support',
+    'blocks.healing',
     'blocks.focus',
     'squad',
     'revives',
