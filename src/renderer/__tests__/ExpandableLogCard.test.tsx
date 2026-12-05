@@ -1,19 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExpandableLogCard } from '../ExpandableLogCard';
 import { DetailsCacheProvider } from '../cache/DetailsCacheContext';
 import { DetailsCache } from '../cache/DetailsCache';
-// Real EI export with 55 raw players[] entries: 40 raw squad entries (one
-// account relogged 3x -> 38 distinct people) + 15 raw ally entries (15
-// distinct people, no dupes) -> 53 distinct people total. Read at runtime
-// rather than `import`ed: a static import hands `tsc --noEmit` a ~38 MB
-// structural literal to infer and blows the typecheck heap budget.
-const fixture = JSON.parse(
-    readFileSync(resolve(process.cwd(), 'test-fixtures/boon/20260128-190427.json'), 'utf8'),
-);
-
 function cacheWith(logId: string, details: unknown): DetailsCache {
     const cache = new DetailsCache({ fetchDetails: async () => null });
     cache.putMemoryOnly(logId, details);
@@ -23,7 +12,13 @@ function cacheWith(logId: string, details: unknown): DetailsCache {
 describe('ExpandableLogCard headline player count', () => {
     it('sums distinct squad+pug primaries, not raw players[] entries, once details are loaded', () => {
         const log = { id: 'log-1', status: 'success', playerCount: 999 };
-        const cache = cacheWith('log-1', fixture);
+        // Unit 11d: the card reads the native roster. 40 squad entities (one
+        // account relogged 3x -> 38 distinct people) + 15 non-squad allies.
+        const squad = Array.from({ length: 40 }, (_, i) => ({
+            id: i + 1, role: 'squad', account: i < 3 ? 'Relog.0001' : `S${i}.0001`, elite_spec: 'Firebrand',
+        }));
+        const allies = Array.from({ length: 15 }, (_, i) => ({ id: 100 + i, role: 'friendly_player', account: `A${i}.0001`, elite_spec: 'Scrapper' }));
+        const cache = cacheWith('log-1', { native: { encounter: { duration_ms: 60000 }, entities: [...squad, ...allies], blocks: {} } });
         render(
             <DetailsCacheProvider cache={cache}>
                 <ExpandableLogCard
