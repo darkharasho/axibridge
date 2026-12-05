@@ -22,6 +22,9 @@ describe('buildMovementData', () => {
                 },
             },
         ], { buffMap: { b740: { name: 'Might', icon: '/might.png' } } });
+        // Unit 11c: boons and health are read from the native report.
+        details.native.blocks.boons = { by_entity: { 1: { 740: { states: [[0, 1], [30_000, 0]] } } } };
+        details.native.blocks.series = { by_entity: { 1: { health_percents: [[0, 100], [1000, 90]] } } };
 
         const movement = buildMovementData(details, { trackedBuffIds: trackedBuffs })!;
         expect(movement.members).toHaveLength(1);
@@ -33,6 +36,7 @@ describe('buildMovementData', () => {
         expect(member.inSquad).toBe(true);
         expect(member.positions).toEqual([[100, 100], [110, 110]]);
         expect(member.boonStates?.[740]).toEqual([[0, 1], [30_000, 0]]);
+        expect(member.healthPercents).toEqual([[0, 100], [1000, 90]]);
         expect(movement.boonIcons[740]?.name).toBe('Might');
     });
 

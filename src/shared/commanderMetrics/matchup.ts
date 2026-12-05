@@ -1,15 +1,28 @@
 // src/shared/commanderMetrics/matchup.ts
 
-import type { DPSReportJSON, Player } from '../dpsReportTypes';
 import type { CommanderFightData } from '../commanderTypes';
 import type { PositionTrack } from '../movementData';
-import { KNOWN_PROFESSIONS, squadPosAt, tagPosAt, dist2d, centroid, type SquadTrack } from './shared';
-import { getWvwTeamColor, teamMapFromLog } from '../wvwTeams';
-import { partitionSquadPlayers } from '../playerIdentity';
+import { KNOWN_PROFESSIONS, squadPosAt, tagPosAt, dist2d, centroid, type SquadTrack, type CommanderMember } from './shared';
+import { teamMapFromLog, type WvwTeamColor } from '../wvwTeams';
+import { getFightSquadMembers, getFightFriendlyMembers } from '@axiapps/bridge-metrics/computePlayerAggregation';
+import { getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
 
+/** An entity's native team colour (`red`/`green`/`blue`, else `unknown`). */
+const teamColorOf = (entity: any): WvwTeamColor => {
+  const color = typeof entity?.team === 'string' ? entity.team : '';
+  return color === 'red' || color === 'green' || color === 'blue' ? color : 'unknown';
+};
+
+/**
+ * Unit 11c: native. Head counts are the shared distinct-person helpers, the
+ * enemies are `enemyEntities` (EI's `targets[]` with `enemyPlayer`), and teams
+ * are each entity's native team COLOUR, with the id from `encounter.teams`.
+ */
 export function computeMatchup(
-  json: DPSReportJSON,
-  squadPlayers: Player[],
+  details: any,
+  enemyEntities: any[],
+  squadPlayers: CommanderMember[],
+  allyPlayers: CommanderMember[],
   squadTracks: SquadTrack[],
   pollMs: number,
   durationSec: number,
@@ -21,16 +34,11 @@ export function computeMatchup(
   // itself is left untouched below — every downstream series/sum computation
   // (alive-time, positions, stab uptime, etc.) must keep iterating every entry,
   // since each entry is a real, disjoint time-slice of that player's fight.
-  const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(json.players);
-  const squadCount = squadPrimaries.length;
-  const alliesCount = pugPrimaries.length;
+  const squadCount = getFightSquadMembers(details).length;
+  const alliesCount = getFightFriendlyMembers(details).length;
 
-  // Enemy players appear as individual Target entries where enemyPlayer === true.
-  // NPC bosses/structures are filtered out by this flag.
-  // If no enemies are tracked (e.g. older EI WvW logs that lump enemies into a single
-  // fake "Enemy Players" target with isFake=true), enemyCount will be 0.
-  const enemyTargets = json.targets.filter(t => t.enemyPlayer === true);
-  const enemyCount = enemyTargets.length;
+  // Enemy players are the native `enemy_player` entities; NPCs are not counted.
+  const enemyCount = enemyEntities.length;
 
   // TODO: enemyPeak should be the maximum number of enemy players alive at any one second.
   // No per-second alive time-series for enemy targets is available in v1; leave equal to
@@ -39,11 +47,11 @@ export function computeMatchup(
 
   const effectiveRatio = (squadCount + alliesCount) / Math.max(1, enemyPeak);
 
-  // Extract profession from enemy target name ("Tempest pl-2421" → "Tempest").
-  // Validate against known profession list to guard against unexpected name formats.
+  // The enemy's elite spec (EI's target name "Tempest pl-2421" began with it),
+  // validated against the known profession list.
   const profMap = new Map<string, number>();
-  for (const t of enemyTargets) {
-    const profCandidate = t.name.split(' ')[0] ?? '';
+  for (const t of enemyEntities) {
+    const profCandidate = getEntityProfession(t);
     const prof = KNOWN_PROFESSIONS.has(profCandidate) ? profCandidate : 'Unknown';
     profMap.set(prof, (profMap.get(prof) ?? 0) + 1);
   }
@@ -51,40 +59,45 @@ export function computeMatchup(
     .map(([profession, count]) => ({ profession, count }))
     .sort((a, b) => b.count - a.count);
 
-  // Enemy split by teamID, resolved to real Red/Green/Blue colors. Prefer EI's
-  // authoritative wvWMapData; fall back to the fixed id-table for older logs.
-  const wvwMap = teamMapFromLog(json);
-  const teamMap = new Map<number, number>();
-  for (const t of enemyTargets) {
-    if (typeof t.teamID === 'number') {
-      teamMap.set(t.teamID, (teamMap.get(t.teamID) ?? 0) + 1);
-    }
+  // Enemy split by native team colour. Native entities carry a colour, not a
+  // team id: an id the WvW team table cannot colour reads `unknown`, like no
+  // team, so all of those share one row (team id 0). The id of a coloured
+  // team comes from `encounter.teams`.
+  const wvwMap = teamMapFromLog(details);
+  const colorCounts = new Map<WvwTeamColor, number>();
+  for (const t of enemyEntities) {
+    const color = teamColorOf(t);
+    colorCounts.set(color, (colorCounts.get(color) ?? 0) + 1);
   }
-  const enemyByTeam = Array.from(teamMap.entries())
-    .map(([teamID, count]) => ({ teamID, count, color: getWvwTeamColor(teamID, wvwMap) }))
+  const enemyByTeam = Array.from(colorCounts.entries())
+    .map(([color, count]) => ({
+      teamID: color === 'unknown' ? 0 : Number(wvwMap?.[color] || 0),
+      count,
+      color,
+    }))
     // Kept in body-count order (largest first) so the proportional bar reads naturally;
     // the Discord and per-log surfaces order teams by fixed color instead.
     .sort((a, b) => b.count - a.count);
 
-  // Squad's own team color (from the first squad player that has a teamID).
-  const squadTeamId = squadPlayers.map((p) => p.teamID).find((id) => typeof id === 'number' && id > 0);
-  const squadColorResolved = squadTeamId !== undefined ? getWvwTeamColor(squadTeamId, wvwMap) : 'unknown';
+  // Squad's own team color (from the first squad entity with a colour).
+  const squadEntityColors = squadPlayers.map((p) => teamColorOf(p.entity));
+  const squadColorResolved = squadEntityColors.find((c) => c !== 'unknown') ?? 'unknown';
   const squadColor = squadColorResolved === 'unknown' ? null : squadColorResolved;
 
   // ---- timeOutnumberedSec ----
   // If there are no enemy targets, we cannot compute outnumbered status → 0.
   // With real enemies, count seconds where (alive squad + alive allies) < alive enemies.
-  // For now we only have squad alive-status from combatReplayData.dead ranges.
+  // For now we only have squad alive-status from the replay dead ranges.
   let timeOutnumberedSec = 0;
   if (enemyCount > 0) {
-    const alliesPlayers = json.players.filter(p => p.notInSquad === true);
+    const alliesPlayers = allyPlayers;
     const seriesLen = Math.ceil(durationSec);
 
     // Precompute per-player alive[t] arrays once, then per second it's just a sum.
     // alive[t] = no dead range overlaps second t (in ms).
-    const buildAliveArr = (p: Player): Uint8Array => {
+    const buildAliveArr = (p: CommanderMember): Uint8Array => {
       const arr = new Uint8Array(seriesLen).fill(1);
-      const dead = p.combatReplayData?.dead ?? [];
+      const dead = p.dead;
       for (const [s, e] of dead) {
         const tStart = Math.max(0, Math.floor(s / 1000));
         const tEnd = Math.min(seriesLen - 1, Math.ceil(e / 1000) - 1);

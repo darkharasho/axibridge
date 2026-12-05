@@ -1,7 +1,7 @@
 // src/shared/commanderMetrics/survival.ts
 
-import type { DPSReportJSON } from '../dpsReportTypes';
 import type { CommanderFightData, DeathEvent, CommanderComputeOptions } from '../commanderTypes';
+import type { CommanderMember } from './shared';
 
 /**
  * Build the deathsTimeline: one DeathEvent per squad player who died at least
@@ -11,16 +11,15 @@ import type { CommanderFightData, DeathEvent, CommanderComputeOptions } from '..
  * fields at these entries afterwards so both surfaces share one object.
  */
 export function buildDeathsTimeline(
-  json: DPSReportJSON,
+  squad: CommanderMember[],
   options?: CommanderComputeOptions,
 ): DeathEvent[] {
   const events: DeathEvent[] = [];
-  for (const p of json.players) {
-    if (p.notInSquad) continue;
-    const dead = p.combatReplayData?.dead;
-    if (!dead || dead.length === 0) continue;
+  for (const p of squad) {
+    const dead = p.dead;
+    if (dead.length === 0) continue;
     const firstDeadMs = dead[0][0];
-    const account = p.account ?? p.name;
+    const account = p.account;
     const role = options?.classifyRole ? options.classifyRole(account) : 'unknown';
     events.push({
       tSec: firstDeadMs / 1000,
@@ -37,17 +36,17 @@ export function buildDeathsTimeline(
 /**
  * Compute all survival metrics for a fight.
  *
- * Down/death state changes come from player.combatReplayData.dead and .down,
+ * Down/death state changes come from each member's native replay row
+ * (`blocks.replay.by_entity[id].dead` and `.down`, EI's `combatReplayData`),
  * each as arrays of [startMs, endMs] pairs.
  *
  * A "rally" is a down event where the player recovered — i.e. no dead event
  * begins within 50 ms of the down's end time.
  */
 export function computeSurvival(
-  json: DPSReportJSON,
+  squadPlayers: CommanderMember[],
   options?: CommanderComputeOptions,
 ): CommanderFightData['survival'] {
-  const squadPlayers = json.players.filter(p => !p.notInSquad);
   const squadTotal = squadPlayers.length;
 
   let squadAliveAtEnd = 0;
@@ -64,9 +63,9 @@ export function computeSurvival(
   let firstSupportDeathMs = Infinity;
 
   for (const p of squadPlayers) {
-    const dead = p.combatReplayData?.dead ?? [];
-    const downEvents = p.combatReplayData?.down ?? [];
-    const account = p.account ?? p.name;
+    const dead = p.dead;
+    const downEvents = p.down;
+    const account = p.account;
     const role = options?.classifyRole ? options.classifyRole(account) : 'unknown';
 
     // squadAliveAtEnd: player never entered a dead state

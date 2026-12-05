@@ -1,7 +1,10 @@
 // src/shared/__tests__/commanderMetrics.test.ts
 import { describe, it, expect, beforeAll } from 'vitest';
 import { computeCommanderFightData } from '../commanderMetrics';
-import { commanderTestFixture } from './commander.fixtures';
+import { commanderNativeFixture } from './commander.fixtures';
+
+// Unit 11c: a fixture carrying the native report (see commander.fixtures.ts).
+const commanderTestFixture = commanderNativeFixture();
 import type { CommanderFightData } from '../commanderTypes';
 
 describe('computeCommanderFightData', () => {

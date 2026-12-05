@@ -12,6 +12,11 @@ import {
 import {
     squadEntities, friendlyPlayerEntities, enemyPlayerEntities,
 } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
+import { getEntityBuffStates } from '@axiapps/bridge-metrics/nativeBoons';
+import { getEntityCasts, type NativeCast } from '@axiapps/bridge-metrics/nativeSkills';
+import { getEntityDamageTakenSeries } from '@axiapps/bridge-metrics/nativeDamage';
+import { getEntityHealthPercents } from '@axiapps/bridge-metrics/nativeSeries';
 
 export type { ArenaProjection, PositionTrack };
 export { positionAt };
@@ -286,28 +291,18 @@ export function positionAtTime(
     return [pt[0], pt[1]];
 }
 
-/** Flatten a possibly-nested EI cumulative series to a flat number[]. */
-function normalizeCumulative(val: any): number[] {
-    if (!Array.isArray(val) || val.length === 0) return [];
-    const first = val[0];
-    if (typeof first === 'number') return val.map((v: any) => Number(v || 0));
-    if (Array.isArray(first)) {
-        // [phase][time] — use phase 0
-        const phase0 = first;
-        if (typeof phase0[0] === 'number') return phase0.map((v: any) => Number(v || 0));
-        // [phase][target][time] — sum targets in phase 0
-        if (Array.isArray(phase0[0])) {
-            const maxLen = phase0.reduce((m: number, s: any) => Math.max(m, Array.isArray(s) ? s.length : 0), 0);
-            const out = new Array<number>(maxLen).fill(0);
-            for (const s of phase0) {
-                if (!Array.isArray(s)) continue;
-                for (let i = 0; i < s.length; i++) out[i] += Number(s[i] || 0);
-            }
-            return out;
-        }
+/**
+ * Native casts in EI's rotation order: grouped by skill id in first-cast
+ * order, each group in time. The cast strip sorts by time, so this only
+ * decides the order of casts that share a timestamp — kept as EI listed them.
+ */
+const castsInRotationOrder = (casts: NativeCast[]): NativeCast[] => {
+    const bySkill = new Map<number, NativeCast[]>();
+    for (const cast of casts) {
+        (bySkill.get(cast.skillId) ?? bySkill.set(cast.skillId, []).get(cast.skillId)!).push(cast);
     }
-    return [];
-}
+    return [...bySkill.values()].flat();
+};
 
 /**
  * `encounter.ground_markers[]` projected onto the render canvas and rebased
@@ -349,7 +344,7 @@ export function buildMovementData(details: any, options: BuildMovementDataOption
         ? (pt: any): [number, number] => [pt[0], pt[1]]
         : (pt: any): [number, number] => [Math.round(pt[0]), Math.round(pt[1])];
     const pollingRate = getPollMs(details) ?? 300;
-    const durationMs = details?.durationMS ?? 0;
+    const durationMs = getEncounterDurationMs(details) ?? 0;
     const arena = getArena(details);
     const tracks = getPositionTracks(details);
     if (!arena || tracks.size === 0) return null;
@@ -394,41 +389,37 @@ export function buildMovementData(details: any, options: BuildMovementDataOption
         ...friendlyPlayerEntities(nativeReport).map(e => ({ e, inSquad: false })),
     ];
 
-    // Boons, casts, health and damage series still come from EI — those blocks
-    // belong to units 4-6. Account is the only stable join EI still offers.
-    const eiByAccount = new Map<string, any>();
-    for (const p of (Array.isArray(details?.players) ? details.players : [])) {
-        if (p?.isFake || !p?.account) continue;
-        if (!eiByAccount.has(p.account)) eiByAccount.set(p.account, p);
-    }
-
     for (const { e, inSquad } of allies) {
         const track = tracks.get(e.id);
         if (!track) continue;
         const dense = denseTrack(track, pollingRate, arena, canvas, roundPos);
         if (!dense) continue;
-        const p = (e.account ? eiByAccount.get(e.account) : null) ?? {};
-
+        // Unit 11c: boons, casts, health and damage taken are the entity's own
+        // native rows (`blocks.boons` states, `blocks.rotation` casts,
+        // `blocks.series` health_percents / damage_taken). The EI path joined
+        // `players[]` by account, so an ally without one (a WvW pug) had none.
+        const boonRows = details?.native?.blocks?.boons?.by_entity?.[String(e.id)];
         let boonStates: Record<number, [number, number][]> | undefined;
-        if (Array.isArray(p.buffUptimes)) {
+        if (boonRows && typeof boonRows === 'object') {
             boonStates = {};
-            for (const buff of p.buffUptimes) {
-                if (!trackedBuffIds.has(buff.id) || !buff.states?.length) continue;
-                boonStates[buff.id] = buff.states;
+            for (const key of Object.keys(boonRows)) {
+                const buffId = Number(key);
+                if (!trackedBuffIds.has(buffId)) continue;
+                const states = getEntityBuffStates(details, e.id, buffId);
+                if (!states.length) continue;
+                boonStates[buffId] = states;
             }
         }
 
         let skillCasts: { id: number; time: number; duration: number }[] | undefined;
-        if (Array.isArray(p.rotation) && p.rotation.length) {
+        const nativeCasts = getEntityCasts(details, e.id);
+        if (nativeCasts && nativeCasts.length) {
             skillCasts = [];
-            for (const entry of p.rotation) {
-                if (!skillIcons[entry.id]) continue;
-                const casts = Array.isArray(entry.skills) ? entry.skills : [];
-                for (const cast of casts) {
-                    // Trait procs are instant (duration 0). Keep user-pressed casts and negative IDs (dodge, weapon swap).
-                    if (entry.id > 0 && cast.duration <= 0) continue;
-                    skillCasts.push({ id: entry.id, time: cast.castTime, duration: cast.duration });
-                }
+            for (const cast of castsInRotationOrder(nativeCasts)) {
+                if (!skillIcons[cast.skillId]) continue;
+                // Trait procs are instant (duration 0). Keep user-pressed casts and negative IDs (dodge, weapon swap).
+                if (cast.skillId > 0 && cast.durationMs <= 0) continue;
+                skillCasts.push({ id: cast.skillId, time: cast.castTimeMs, duration: cast.durationMs });
             }
             skillCasts.sort((a, b) => a.time - b.time);
         }
@@ -437,17 +428,16 @@ export function buildMovementData(details: any, options: BuildMovementDataOption
         const isLocal = (!!localAccount && e.account === localAccount)
             || (!!localName && character === localName);
 
-        // Extract per-second damage-taken deltas from the cumulative EI series.
-        // EI outputs damageTaken1S / powerDamageTaken1S as cumulative arrays; we
-        // take deltas so each index is the damage taken in that 1-second bucket.
+        // Per-second damage-taken deltas from the cumulative native series
+        // (`damage_taken`, else `power_damage_taken`; EI's `damageTaken1S` /
+        // `powerDamageTaken1S`), so each index is that 1-second bucket's damage.
         let damageTaken1SPerSec: number[] | undefined;
-        const rawDmgTaken = p.damageTaken1S ?? p.powerDamageTaken1S;
-        if (rawDmgTaken != null) {
-            const flat = normalizeCumulative(rawDmgTaken);
-            if (flat.length) {
-                damageTaken1SPerSec = flat.map((v, i) => Math.max(0, v - (i > 0 ? flat[i - 1] : 0)));
-            }
+        let flat = getEntityDamageTakenSeries(details, e.id);
+        if (!flat.length) flat = getEntityDamageTakenSeries(details, e.id, { power: true });
+        if (flat.length) {
+            damageTaken1SPerSec = flat.map((v, i) => Math.max(0, v - (i > 0 ? flat[i - 1] : 0)));
         }
+        const health = getEntityHealthPercents(details, e.id);
 
         members.push({
             id: e.id,
@@ -468,7 +458,7 @@ export function buildMovementData(details: any, options: BuildMovementDataOption
             deadRanges: track.dead,
             dcRanges: track.dc,
             boonStates,
-            healthPercents: p.healthPercents?.map((pt: any) => [pt[0], precisePositions ? pt[1] : Math.round(pt[1])] as [number, number]),
+            healthPercents: health?.map((pt) => [pt[0], precisePositions ? pt[1] : Math.round(pt[1])] as [number, number]),
             damageTaken1SPerSec: precisePositions ? damageTaken1SPerSec : damageTaken1SPerSec?.map(Math.round),
             skillCasts,
         });

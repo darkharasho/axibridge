@@ -246,14 +246,12 @@ describe('computeCohesion excludes detached members', () => {
 });
 
 describe('computeCommanderFightData end to end', () => {
-    it('joins EI-sourced deaths to native tracks by account', () => {
-        // The deaths timeline is still built from EI `combatReplayData.dead`
-        // (a later migration unit owns survival), so this pins the account join
-        // between the two surfaces.
+    it('joins deaths to native tracks by account', () => {
+        // Unit 11c: deaths come from the native replay row (`replay.by_entity[].dead`).
         const log = buildNativeLog([
             parked(1, 'A.1', 0, 0),
             parked(2, 'B.2', 0, 0),
-            parked(3, 'C.3', 1500, 0, { combatReplayData: { dead: [[2000, 3000]], down: [] } }),
+            { ...parked(3, 'C.3', 1500, 0), dead: [[2000, 3000]] as Array<[number, number]> },
         ], { durationMs: 4000, details: { fightName: 'Test', uploadTime: 1, targets: [] } });
 
         const data = computeCommanderFightData(log as any);
@@ -269,7 +267,7 @@ describe('computeCommanderFightData end to end', () => {
         // equality, is the assertion — equal-but-separate is what regressed.
         const log = buildNativeLog([
             parked(1, 'A.1', 0, 0),
-            parked(2, 'B.2', 3000, 0, { combatReplayData: { dead: [[2000, 3000]], down: [] } }),
+            { ...parked(2, 'B.2', 3000, 0), dead: [[2000, 3000]] as Array<[number, number]> },
         ], { durationMs: 4000, details: { fightName: 'Test', uploadTime: 1, targets: [] } });
 
         const data = computeCommanderFightData(log as any);

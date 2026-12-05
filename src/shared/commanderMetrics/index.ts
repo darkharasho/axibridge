@@ -8,13 +8,21 @@ import { buildSeries, computeBurst } from './burstAndSeries';
 import { computeCohesion } from './cohesion';
 import { buildStabUptimeSeries, computeSustain, computeEngage } from './sustainAndEngage';
 import { computeOutcome } from './outcome';
-import { buildSquadTracks } from './shared';
+import { buildSquadTracks, squadMembers, allyMembers } from './shared';
 import { computeFocus } from './focus';
+import { getEncounterDurationMs, getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
+import { enemyPlayerEntities } from '@axiapps/bridge-metrics/nativeRoster';
 
+/**
+ * Unit 11c: every section reads the native report (`json.native`). The
+ * pre-migration copy is src/test/legacy/commanderMetricsEi/.
+ */
 export const computeCommanderFightData: ComputeCommanderFightData = (json, options) => {
+  const details = json as any;
   // --- root fields -------------------------------------------------------
-  const duration = json.durationMS / 1000;
-  const map = json.fightName ?? '';
+  const duration = (getEncounterDurationMs(details) ?? 0) / 1000;
+  // EI's `fightName` spelling ("Detailed WvW - <map>"), which `fightId` keys on.
+  const map = getEncounterEiFightName(details);
   const startedAt = json.uploadTime ?? 0;
   const fightId = `${map}|${startedAt}`;
 
@@ -24,19 +32,21 @@ export const computeCommanderFightData: ComputeCommanderFightData = (json, optio
   // `combatReplayMetaData` any more — not its pollingRate, not its pixel space.
   const { tracks: squadTracks, pollMs, tagTrack } = buildSquadTracks(json);
 
-  // Build squad players list early — shared across many sub-computations
-  const squadPlayers = json.players.filter(p => !p.notInSquad);
+  // Build the squad, ally and enemy lists early — shared across many sub-computations
+  const squadPlayers = squadMembers(details);
+  const allyPlayers = allyMembers(details);
+  const enemies = enemyPlayerEntities(details?.native ?? {});
 
-  const matchup = computeMatchup(json, squadPlayers, squadTracks, pollMs, duration, tagTrack);
+  const matchup = computeMatchup(details, enemies, squadPlayers, allyPlayers, squadTracks, pollMs, duration, tagTrack);
 
-  const survival = computeSurvival(json, options);
+  const survival = computeSurvival(squadPlayers, options);
 
   // Build the deathsTimeline early so burst and cohesion can reference it.
   // distFromTag fields are 0 at this point and will be filled by computeCohesion.
-  const deathsTimeline = buildDeathsTimeline(json, options);
+  const deathsTimeline = buildDeathsTimeline(squadPlayers, options);
 
   // Build per-second series for burst computation
-  const { incomingDps, healingThroughput } = buildSeries(squadPlayers, seriesLen);
+  const { incomingDps, healingThroughput } = buildSeries(details, squadPlayers, seriesLen);
 
   const burst = computeBurst(
     incomingDps,
@@ -80,6 +90,7 @@ export const computeCommanderFightData: ComputeCommanderFightData = (json, optio
     : 0;
 
   const sustain = computeSustain(
+    details,
     squadPlayers,
     stabUptime,
     burst.bombWindows,
@@ -88,15 +99,17 @@ export const computeCommanderFightData: ComputeCommanderFightData = (json, optio
   );
 
   const engage = computeEngage(
+    details,
     squadPlayers,
-    json.skillMap,
     stabUptime,
     seriesLen,
   );
 
   const { outcome, verdictChips } = computeOutcome(
-    json,
+    details,
+    enemies,
     squadPlayers,
+    allyPlayers,
     survival,
     matchup,
     cohesion,

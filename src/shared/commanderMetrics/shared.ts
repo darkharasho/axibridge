@@ -1,10 +1,10 @@
 // src/shared/commanderMetrics/shared.ts
 // Shared helpers used across multiple commanderMetrics sections.
 
-import type { Player } from '../dpsReportTypes';
 import { PROFESSION_COLORS } from '../professionUtils';
 import { buildNativeMovement, positionAtOrBefore, type PositionTrack } from '../movementData';
-import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
+import { squadEntities, friendlyPlayerEntities, getEntityProfession } from '@axiapps/bridge-metrics/nativeRoster';
+import { getEntityBuffStates } from '@axiapps/bridge-metrics/nativeBoons';
 
 // ---------------------------------------------------------------------------
 // Buff IDs
@@ -23,20 +23,71 @@ export const AEGIS_BUFF_ID = 743;
 export const KNOWN_PROFESSIONS = new Set(Object.keys(PROFESSION_COLORS).filter(k => k !== 'Unknown'));
 
 // ---------------------------------------------------------------------------
+// Members (unit 11c: the native roster)
+// ---------------------------------------------------------------------------
+
+/**
+ * One player entity, as every commander section reads it. Unit 11c: built from
+ * the native report — `squadEntities` / `friendlyPlayerEntities` (EI's
+ * `players[]` split on `notInSquad`), the down/dead intervals of
+ * `blocks.replay.by_entity[id]` (EI's `combatReplayData`), and buff states from
+ * `blocks.boons` (EI's `buffUptimes[].states`), fetched once per buff.
+ */
+export interface CommanderMember {
+  /** The native entity. */
+  entity: any;
+  id: number;
+  /** `account`, else `character` — EI's `account ?? name`. */
+  account: string;
+  /** The elite spec (EI's `profession`). */
+  profession: string;
+  down: Array<[number, number]>;
+  dead: Array<[number, number]>;
+  buffStates: (buffId: number) => Array<[number, number]>;
+}
+
+const intervalsOf = (raw: unknown): Array<[number, number]> =>
+  (Array.isArray(raw) ? raw : [])
+    .filter((e: unknown): e is [number, number] => Array.isArray(e) && e.length >= 2)
+    .map(([a, b]) => [Number(a), Number(b)] as [number, number]);
+
+const memberOf = (details: any, entity: any): CommanderMember => {
+  const replay = details?.native?.blocks?.replay?.by_entity?.[String(entity.id)];
+  const cache = new Map<number, Array<[number, number]>>();
+  return {
+    entity,
+    id: entity.id,
+    account: String(entity.account ?? entity.character ?? ''),
+    profession: getEntityProfession(entity),
+    down: intervalsOf(replay?.down),
+    dead: intervalsOf(replay?.dead),
+    buffStates: (buffId: number) => {
+      let states = cache.get(buffId);
+      if (!states) { states = getEntityBuffStates(details, entity.id, buffId); cache.set(buffId, states); }
+      return states;
+    },
+  };
+};
+
+/** The squad, one member per native squad entity. */
+export const squadMembers = (details: any): CommanderMember[] =>
+  squadEntities(details?.native ?? {}).map((e) => memberOf(details, e));
+
+/** The non-squad allies (EI's `notInSquad` players). */
+export const allyMembers = (details: any): CommanderMember[] =>
+  friendlyPlayerEntities(details?.native ?? {}).map((e) => memberOf(details, e));
+
+// ---------------------------------------------------------------------------
 // Buff-state helpers
 // ---------------------------------------------------------------------------
 
 /**
- * Given a player's `buffUptimes` array and a buff id, return the stack count
- * of that buff at `tMs` milliseconds into the fight (or 0 if not found).
- *
- * EI `states` is a sorted array of `[timeMs, stackCount]` state-change pairs.
- * The effective stack count at `tMs` is the last entry whose `timeMs ≤ tMs`.
+ * A member's stack count of a buff at `tMs` milliseconds into the fight (0 if
+ * it never had it). `states` is a sorted step function of `[timeMs, stacks]`
+ * pairs; the count at `tMs` is the last entry whose `timeMs <= tMs`.
  */
-export function buffStackAtMs(player: Player, buffId: number, tMs: number): number {
-  const entry = player.buffUptimes?.find(b => b.id === buffId);
-  if (!entry) return 0;
-  const states = (entry as { states?: Array<[number, number]> }).states;
+export function buffStackAtMs(member: CommanderMember, buffId: number, tMs: number): number {
+  const states = member.buffStates(buffId);
   if (!states || states.length === 0) return 0;
   let stackCount = 0;
   for (const [stateMs, count] of states) {
@@ -50,28 +101,28 @@ export function buffStackAtMs(player: Player, buffId: number, tMs: number): numb
 }
 
 /**
- * Return 1 if the given buff was active (stack > 0) for a player at second `t`,
+ * Return 1 if the given buff was active (stack > 0) for a member at second `t`,
  * or 0 otherwise.
  */
-export function buffActiveAtSec(player: Player, buffId: number, t: number): number {
-  return buffStackAtMs(player, buffId, t * 1000) > 0 ? 1 : 0;
+export function buffActiveAtSec(member: CommanderMember, buffId: number, t: number): number {
+  return buffStackAtMs(member, buffId, t * 1000) > 0 ? 1 : 0;
 }
 
 /**
- * Compute the mean uptime (0..1) of a given buff across all `squadPlayers`
+ * Compute the mean uptime (0..1) of a given buff across all `squad` members
  * at the given second `t`.
  */
 export function squadBuffUptimeAtSec(
-  squadPlayers: Player[],
+  squad: CommanderMember[],
   buffId: number,
   t: number,
 ): number {
-  if (squadPlayers.length === 0) return 0;
+  if (squad.length === 0) return 0;
   let active = 0;
-  for (const p of squadPlayers) {
-    active += buffActiveAtSec(p, buffId, t);
+  for (const m of squad) {
+    active += buffActiveAtSec(m, buffId, t);
   }
-  return active / squadPlayers.length;
+  return active / squad.length;
 }
 
 // ---------------------------------------------------------------------------
