@@ -1398,6 +1398,12 @@ minion rows); and the roster iteration itself (identity, commander tag, the dist
 `characterNames`, fight timestamps, the revive-summary key). The special-buff `statesPerSource`
 output half still has no native source (follow-up 12).
 
+**Correction (found by the unit 10 full-corpus run).** `breakbar_damage_dealt` is arcdps's raw
+TENTHS of a breakbar point, not EI's points: on every player of the 184-fight corpus EI's
+`dpsAll[0].breakbarDamage` equals native / 10. The anonymized fixture deals no breakbar, so 8a's
+37/37 above only proved field presence (as §1.2 warned). `getEntityOutgoingDamage` now divides by 10,
+which fixes the Breakbar Damage board and the aggregator's `breakbar` sum; a unit test pins it.
+
 
 ### Unit 8b — fight-level results, commander stats, incremental aggregation (2026-12-04)
 
@@ -1489,6 +1495,23 @@ the `durationMS` fallback in the boon-table projection. The private fight-outcom
 `computeFightDiffMode.ts` and `computeTimelineAndMapData.ts` were outside this unit's scope and still
 read EI. Unit 8a's remaining slices (skill damage maps, mitigation, roster iteration/identity) are
 unchanged (follow-up 16).
+
+**Correction (found by the unit 10 full-corpus run).** Two roster rules were wrong on real logs, and
+the fixture could not show either. Fixed in `computePlayerAggregation.ts`, with a sentinel each:
+- *Squad size.* `isEntityCombatInactive` counted self-only boon generation as activity. EI's
+  `isCombatInactiveEntry` surface never included `selfBuffs`, only `squadBuffs`/`groupBuffs`, and it
+  counted per-skill damage rows only for damage or a connected hit, per-target rows only on EI's
+  curated targets. Native now uses the same surface.
+- *Friendly count.* Non-squad allies without an account were keyed by character name, and in WvW
+  those are rank titles that unrelated people share, so they collapsed into one. They are now one
+  each, keyed by entity.
+
+Before the fix, on the 184-fight corpus: `unit8b.fight` (squad and friendly counts),
+`unit8b.aggregatorFight` (`totalSquadSizeAccum`), `unit8b.commander` (`squadCount`) and
+`unit8c.timeline` (`squadCount`/`friendlyCount`) all mismatched. After it, all four are 100%.
+`unit8b.replayDamage` also mismatched, but that was the check: with no arena projection for the map
+(128 of 184 fights) neither side builds a replay payload, which the check now records as such instead
+of comparing against null. `unit8b.excluded.spikeOrder` skips those fights too.
 
 
 ### Unit 8c — the aggregators' last EI reads (2026-12-04)
@@ -1641,6 +1664,123 @@ Corpus-check measurement on the fixture: `unit9.meta` 10/10, `primaryCommander` 
 
 (`computePrimaryCommander.ts` left the no-owner row: it fed the published meta, so it moved here.)
 
+
+### Unit 10 — Discord (2026-12-05)
+
+`src/main/discord.ts` builds its rich embed from the native report. The roster is the native squad
+(`getFightSquadMembers`, one active entity per person) plus the non-squad allies
+(`getFightFriendlyMembers`); both are new exports beside `getFightSquadCount`. Every stat, the enemy
+summary, the per-team split, the recorder, duration, title and colour read native through the unit
+6-9 readers. `computeEnemyTeamBreakdown` now takes the native details. Entity team colours resolve to
+team ids through `encounter.teams`, enemy damage is the enemy's own `damage.total`, and downs/kills
+come from curated `per_target.detail`. A log without a native squad gets the simple "Log Uploaded"
+embed. Oracle: `src/test/__tests__/unit10Discord.oracle.test.ts` (11 tests) against the frozen
+`src/test/legacy/discordEi.ts`. It compares the exact JSON body posted to Discord, under a fake clock,
+across `off`/`short`/`emoji` class display, webhook and bridge, and the per-team split. Corpus checks:
+`scripts/corpus-oracle/checks/unit10.ts`; checks may now return a Promise, and field values are
+redacted because they carry player names. No carry-set change.
+
+**Field map:**
+
+| EI read | Native source |
+|---|---|
+| `players[]`, `partitionSquadPlayers` squad / pug primaries | `getFightSquadMembers` / `getFightFriendlyMembers` |
+| `dpsAll[0].{dps,damage,breakbarDamage}` | `getEntityOutgoingDamage`; `dps` rounded per player, as EI's integer |
+| `defenses[0]` downs, deaths, damage taken, missed, blocked, evaded, invulned, dodges | `getEntityDefenseTotals` + `getEntityVindicatorDodgeCasts` |
+| incoming CC / strips | `computeEntityIncomingDisruptions` |
+| `statsTargets` downed/killed; `targets[]` count, classes and team split | curated `per_target.detail`; `curatedTargetEntities`, `elite_spec`, `team` → `encounter.teams` |
+| down contribution, healing, barrier, cleanses, strips, CC | unit 6/8a entity twins |
+| `stabGeneration` (`applySquadStabilityGeneration` over `buffMap`) | `computeSquadStabilityGenerationNative` |
+| distance to tag | `buildNativeDistanceLookup` |
+| `recordedBy` / `encounterDuration` / `durationMS` | `encounter.recorded_by` → entity account / `formatEncounterDuration(duration_ms)` |
+| `timeStartStd` / `fightName` / `success` (title, colour) | `started_at_unix` / `Detailed WvW - <map>` or `encounter_name` / `encounter.success`, else true for WvW (axilog's EI marked every WvW fight successful) |
+
+**Measured on the fixture.** The posted embed is byte-identical to the EI notifier in every
+configuration except the Stability board. Corpus checks: `unit10.header` 4/4, `unit10.fields` 39/39,
+`unit10.teamSplit` 39/39; the excluded `stability` twin is 1/2 (the board itself differs).
+
+**Measured on the full corpus (184 fights).** The first run found gaps the fixture could not show.
+Two were unit 8a/8b bugs, fixed in their own commits (see the corrections under those units): the
+Breakbar Damage board was 10× too large, and squad/ally head counts were off. One was this unit's:
+the top lists and totals iterated only the active members, while EI iterated every squad entity
+(idle ones included), which moved the Distance to Tag board and its line count. They now iterate
+every squad and non-squad entity; the head counts and class summaries keep the active primaries.
+After the fixes:
+
+| Check | Result |
+|---|---|
+| `unit10.header` | 736/736 |
+| `unit10.fields` (strict, every field but Stability and Damage Mitigation; top lists compared as a tie-insensitive multiset) | 6992/6992 |
+| `unit10.teamSplit` (strict) | 1423/1423 |
+| `unit10.excluded.tieOrder` (exact top-list text) | 3019/3496, 139 fights |
+| `unit10.excluded.stability` | 283/368, 85 fights |
+| `unit10.excluded.mitigation` | 365/368, 3 fights |
+| `unit10.excluded.unknownTeam` | 5714/5738, 12 fights |
+
+Every strict check of units 8b, 8c and 10 is at 100% on the corpus.
+
+**Allowlist — two reviewed entries.**
+- *Stability board (native is right).* This is unit 6's 3-dp rounding: EI rounds boon generation to
+  3 dp, and stability is an intensity buff, so the error scales with duration × squad size (≤ 0.886 s
+  per player here). The board shows whole numbers: 3 of 10 values move by 1, and two players EI showed
+  tied at 504 are now ordered by their real values. The oracle asserts the same players, each within
+  1 of EI.
+- *Top-list tie order (neither wrong).* EI listed equal values in `players[]` order (arcdps agent
+  order), which native does not carry. Native breaks ties on the display name. The anonymized
+  fixture's names were numbered in EI order, so the two coincide there and every other board is
+  byte-identical. On real logs, equal-value rows (and a tied last row at the cut-off) can swap. On
+  the corpus that is 139 fights. The strict check compares each list as a multiset of values plus
+  the names above the cut-off value, and that is 100%.
+
+**Corpus-only excluded checks.**
+- *Damage Mitigation, 3 fights (native is right).* A squad member with neither an account nor a
+  character name. The aggregator files them as "Unknown"; EI looked them up by an undefined name,
+  dropped them, and showed the board without them. Native lists them.
+- *Unknown enemy team, 12 fights (a native limitation).* Native gives each entity a team colour
+  only. An enemy team id that the WvW team table cannot colour reads `unknown`, which is also how
+  arcdps's team 0 (no team) reads, so native cannot tell an unresolved team from no team. The split
+  then shows the combined Enemy Summary (the existing untagged-enemy rule). EI split those enemies
+  into an "Unknown team" by raw id. Mapping `unknown` to a team would also capture real no-team
+  enemies, and in these fights `encounter.teams` lists several `unknown` ids anyway. Fixing it needs
+  axilog to put the team id on each entity (follow-up 21).
+
+**What users will see.**
+- Stability values can move by 1, and near-ties on that board can reorder.
+- Ties on every top list are now alphabetical by name.
+- The Breakbar Damage board shows points again, not tenths (a unit 8a regression, fixed here).
+- A squad member with no account or character name now appears on the Damage Mitigation board as
+  "Unknown".
+- In a fight where an enemy team has no known colour, the split-by-team embed shows one combined
+  Enemy Summary instead of an "Unknown team" field.
+- A log whose details carry no native data (an old cache entry) posts the simple "Log Uploaded"
+  embed instead of a rich embed of zeros.
+
+**Findings.**
+- *The Distance to Tag board has never excluded the commander.* Its filter tests `p.isCommander`, a
+  field no roster row ever had (EI's flag is `hasCommanderTag`). Kept as is so the embed stays
+  identical; the owner should decide.
+- *"No rows" is not "inactive".* `isEntityCombatInactive` now counts an entity with no rows at all as
+  active. EI's `isCombatInactiveEntry` did the same for a row with no combat surface, which is what
+  left a stat-less test player counted in the squad. The unit 8b sentinel is updated: all-zero rows
+  are inactive, no rows are not.
+
+**Remaining EI reads in `discord.ts`.**
+- `deriveReviveLogSummary(jsonDetails)` (Revives board) walks EI rows inside `reviveDerivation.ts`,
+  which no unit owns yet. The embed keys its result natively.
+- `teamMapFromLog(jsonDetails)` still falls back to EI `wvWMapData` when the native encounter has no
+  teams (`src/shared/wvwTeams.ts`).
+
+Nothing else in the file reads EI fields.
+
+**Remaining EI JSON reads** (updated):
+
+| Owner | Reads |
+|---|---|
+| Units 9 and 10 | none left in their files, except `discord.ts`'s two calls above into unowned helpers |
+| Step N | `src/main/axilogParser.ts`, `src/main/detailsProcessing.ts`, `src/main/skillNameCache.ts`, `src/main/index.ts`, `src/main/access.ts`, `useDetailsHydration.ts`, `useUploadListeners.ts`, `useStatsAggregationWorker.ts`, `frameCache/frameKey.ts` |
+| Unit 8 leftovers outside the aggregators | the special-buff output half (no native source); `src/shared/commanderMetrics/*`; `src/renderer/ExpandableLogCard.tsx` |
+| No owner | `reviveDerivation.ts` + `computeReviveDetail.ts`; `computeIncomingSkillsByPlayer.ts`; `computeControlTimeline.ts`; `computeStabPerformance.ts`; `computeTagDistanceDeaths.ts`; `computeFightBreakdown.ts`; `movementData.ts`; `squadGuilds.ts`; `wvwTeams.teamMapFromLog`'s `wvWMapData` fallback; the `skillMap` fallbacks in `nativeBoons`/`skillCanonicalId`; `StatsView.tsx` drill-downs |
+
 ---
 
 ## 6. Test evidence
@@ -1786,3 +1926,9 @@ Gates:
     save (EI `statsAll[0].saved`, native `aftercast.saved_count`), not revives (unit 8c finding).
 19. **Migrate the remaining EI readers** listed under §5, Unit 8c, owner by owner, before the EI JSON
     can be dropped.
+20. **Decide the Discord "Distance to Tag" commander filter** — it tests `isCommander`, which no
+    roster row carries, so the commander was never excluded (unit 10 finding).
+21. **Ask axilog for each entity's team id**, not only its colour. An enemy team the WvW team table
+    cannot colour reads `unknown`, the same as no team, so the Discord split-by-team embed falls
+    back to the combined summary where EI showed an "Unknown team" (12 of 184 corpus fights; unit
+    10).

@@ -13,7 +13,7 @@ import { getEntityProfession, getEntityAccountKey, squadEntities, friendlyPlayer
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
 import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
 import { getEncounterDurationMs } from './nativeEncounter';
-import { getEntityDamageTakenTotal, curatedTargetEntities } from './nativeDamage';
+import { getEntityDamageTakenTotal, curatedTargetEntities, curatedTargetPredicate } from './nativeDamage';
 import {
     getEntityDefenseTotals,
     getEntitySupportTotals,
@@ -192,42 +192,90 @@ const isEntityCombatInactive = (details: any, entityId: number): boolean => {
         return false;
     };
     const key = String(entityId);
-    const damage = blocks.damage?.by_entity?.[key];
-    if (damage && (Number(damage.total) || Number(damage.taken))) return false;
-    for (const block of ['defenses', 'support', 'cc']) {
-        if (anyNonZero(blocks[block]?.by_entity?.[key])) return false;
+    // As EI's `isCombatInactiveEntry`: inactive only when the entity HAS rows
+    // and every one is zero. An entity with no rows at all is "not measured",
+    // which EI also counted as active.
+    const rows = [
+        blocks.damage?.by_entity?.[key], blocks.defenses?.by_entity?.[key], blocks.support?.by_entity?.[key],
+        blocks.cc?.by_entity?.[key], blocks.healing?.by_entity?.[key], blocks.boons?.by_entity?.[key],
+    ];
+    if (!rows.some((row) => row != null)) return false;
+    // EI's surface was dpsAll / statsAll / statsTargets (the whole damage row,
+    // per-target detail included), defenses, support, the healing extension and
+    // squadBuffs / groupBuffs — the boons generated for OTHERS. selfBuffs was
+    // never part of it, so self generation does not make a member active.
+    // The damage row stands in for dpsAll / statsAll / statsTargets: its
+    // scalars and incoming rows count whole, but outgoing per-skill rows count
+    // only for damage or a connected hit (statsAll has no miss/block columns),
+    // and per-target rows only on EI's curated targets (statsTargets).
+    const damage = rows[0];
+    if (damage) {
+        const { by_skill: bySkill, per_target: perTarget, ...rest } = damage;
+        if (anyNonZero(rest)) return false;
+        if (Object.values<any>(bySkill ?? {}).some((r) => anyNonZero(r?.total) || anyNonZero(r?.connected_hits))) return false;
+        const isCurated = curatedTargetPredicate(details);
+        if (Object.entries<any>(perTarget ?? {}).some(([t, r]) => isCurated(t) && anyNonZero(r?.detail))) return false;
     }
-    const healing = blocks.healing?.by_entity?.[key];
+    for (const row of rows.slice(1, 4)) {
+        if (anyNonZero(row)) return false;
+    }
+    const healing = rows[4];
     if (healing && (Number(healing.outgoing_total) || Number(healing.barrier_out))) return false;
-    for (const row of Object.values<any>(blocks.boons?.by_entity?.[key] ?? {})) {
-        if (anyNonZero(row?.generation)) return false;
+    for (const row of Object.values<any>(rows[5] ?? {})) {
+        const gen = row?.generation ?? {};
+        if ([gen.group_pct, gen.squad_pct, gen.group_wasted, gen.squad_wasted].some(anyNonZero)) return false;
     }
     return true;
 };
 
 /**
- * Distinct squad members who fought — native counterpart of
- * `partitionSquadPlayers(players).squadPrimaries.length`. Native already folds
- * relogs into one entity; entities are still keyed by account so two rows for
- * one person count once.
+ * One key per person, as `partitionSquadPlayers` keys EI rows: the account
+ * when there is one, else the entity itself. Never the character name — a
+ * non-squad player in WvW has no account and is named after their rank title
+ * ("Gold Invader"), which unrelated people share.
  */
-export const getFightSquadCount = (details: any): number => {
-    const keys = new Set<string>();
-    for (const entity of squadEntities(details?.native ?? {})) {
-        if (isEntityCombatInactive(details, entity.id)) continue;
-        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
-    }
-    return keys.size;
+const memberKeyOf = (entity: any): string => {
+    const key = getEntityAccountKey(entity);
+    return key !== null && key.startsWith('acct:') ? key : `id:${entity.id}`;
 };
 
-/** Distinct non-squad players on the squad's team (EI's `pugPrimaries`). */
-export const getFightFriendlyCount = (details: any): number => {
-    const keys = new Set<string>();
-    for (const entity of friendlyPlayerEntities(details?.native ?? {})) {
-        keys.add(getEntityAccountKey(entity) ?? `id:${entity.id}`);
+/**
+ * The squad members who fought, one entity per person — the native
+ * `partitionSquadPlayers(players).squadPrimaries`. Native already folds relogs
+ * into one entity; entities are still keyed by account so two rows for one
+ * person count once (first in entity order wins).
+ */
+export const getFightSquadMembers = (details: any): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const entity of squadEntities(details?.native ?? {})) {
+        if (isEntityCombatInactive(details, entity.id)) continue;
+        const key = memberKeyOf(entity);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(entity);
     }
-    return keys.size;
+    return out;
 };
+
+/** Distinct squad members who fought (see {@link getFightSquadMembers}). */
+export const getFightSquadCount = (details: any): number => getFightSquadMembers(details).length;
+
+/** Distinct non-squad players on the squad's team (EI's `pugPrimaries`). */
+export const getFightFriendlyMembers = (details: any): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const entity of friendlyPlayerEntities(details?.native ?? {})) {
+        const key = memberKeyOf(entity);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(entity);
+    }
+    return out;
+};
+
+/** Distinct non-squad players on the squad's team (EI's `pugPrimaries.length`). */
+export const getFightFriendlyCount = (details: any): number => getFightFriendlyMembers(details).length;
 
 /** EI's `targets.filter(!isFake).length`: the curated enemy roster. */
 export const getFightEnemyCount = (details: any): number => curatedTargetEntities(details).length;

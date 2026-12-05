@@ -4,6 +4,10 @@ import util from 'node:util';
 vi.mock('axios');
 import axios from 'axios';
 import { DiscordNotifier } from '../discord';
+import { withPlayerStatsNative } from '../../test/nativePlayerStubs';
+
+/** The rich embed reads the native report since unit 10: EI fixtures are restated as native rows. */
+const nat = (d: any) => withPlayerStatsNative(structuredClone(d));
 
 const logData = {
     permalink: 'https://dps.report/abcd',
@@ -55,7 +59,7 @@ describe('DiscordNotifier destination dispatch', () => {
     it('posts to the webhook URL for a webhook destination', async () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'w4', kind: 'webhook', url: 'https://discord.com/api/webhooks/1/x' }]);
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
 
         const [url, body] = vi.mocked(axios.post).mock.calls[0];
         expect(url).toBe('https://discord.com/api/webhooks/1/x');
@@ -69,7 +73,7 @@ describe('DiscordNotifier destination dispatch', () => {
             relayUrl: 'https://bot.example.com',
             token: 'axb1.x.y',
         }]);
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
 
         const [url, body, config] = vi.mocked(axios.post).mock.calls[0];
         expect(url).toBe('https://bot.example.com/bridge/report');
@@ -84,7 +88,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setEmbedStatSettings({ classDisplay: 'emoji' } as never);
 
         notifier.setDestinations([{ id: 'w3', kind: 'webhook', url: 'https://discord.com/api/webhooks/1/x' }]);
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
         const webhookBody = JSON.stringify(vi.mocked(axios.post).mock.calls[0][1]);
 
         vi.mocked(axios.post).mockClear();
@@ -93,7 +97,7 @@ describe('DiscordNotifier destination dispatch', () => {
             relayUrl: 'https://bot.example.com',
             token: 'axb1.x.y',
         }]);
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
         const bridgeBody = JSON.stringify(vi.mocked(axios.post).mock.calls[0][1]);
 
         expect(bridgeBody).toContain('{{spec:firebrand}}');
@@ -113,7 +117,7 @@ describe('DiscordNotifier destination dispatch', () => {
         };
 
         notifier.setDestinations([{ id: 'w2', kind: 'webhook', url: 'https://discord.com/api/webhooks/1/x' }]);
-        await notifier.sendLog(logData, detailsWithDamage);
+        await notifier.sendLog(logData, nat(detailsWithDamage));
         const webhookDamageField = findDamageField();
 
         vi.mocked(axios.post).mockClear();
@@ -122,7 +126,7 @@ describe('DiscordNotifier destination dispatch', () => {
             relayUrl: 'https://bot.example.com',
             token: 'axb1.x.y',
         }]);
-        await notifier.sendLog(logData, detailsWithDamage);
+        await notifier.sendLog(logData, nat(detailsWithDamage));
         const bridgeDamageField = findDamageField();
 
         // Webhook keeps today's Ranger colour-collision hack (plain circle).
@@ -147,7 +151,7 @@ describe('DiscordNotifier destination dispatch', () => {
             token: 'axb1.x.y',
         }]);
 
-        await notifier.sendLog(logData, detailsWithDamage);
+        await notifier.sendLog(logData, nat(detailsWithDamage));
 
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds;
         const fields = embeds[0].fields as Array<{ name: string; value: string }>;
@@ -172,7 +176,7 @@ describe('DiscordNotifier destination dispatch', () => {
             token: 'axb1.x.y',
         }]);
 
-        await notifier.sendLog(logData, detailsWithDamage);
+        await notifier.sendLog(logData, nat(detailsWithDamage));
 
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds;
         const fields = embeds[0].fields as Array<{ name: string; value: string }>;
@@ -193,7 +197,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setEmbedStatSettings({ classDisplay: 'emoji' } as never);
         notifier.setDestinations([{ id: 'w1', kind: 'webhook', url: 'https://discord.com/api/webhooks/1/x' }]);
 
-        await notifier.sendLog(logData, detailsWithDamage);
+        await notifier.sendLog(logData, nat(detailsWithDamage));
 
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds;
         const fields = embeds[0].fields as Array<{ name: string; value: string }>;
@@ -214,7 +218,7 @@ describe('DiscordNotifier destination dispatch', () => {
             token: 'axb1.x.y',
         }]);
 
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
 
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds;
         const fields = embeds[0].fields as Array<{ name: string; value: string }>;
@@ -258,7 +262,7 @@ describe('DiscordNotifier destination dispatch', () => {
             token: 'axb1.x.y',
         }]);
 
-        await notifier.sendLog(logData, detailsWithManyEnemies);
+        await notifier.sendLog(logData, nat(detailsWithManyEnemies));
 
         const embeds = (vi.mocked(axios.post).mock.calls[0][1] as any).embeds;
         const fields = embeds[0].fields as Array<{ name: string; value: string }>;
@@ -275,7 +279,7 @@ describe('DiscordNotifier destination dispatch', () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'b8', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         expect(result[0]).toMatchObject({ ok: false, reason: 'revoked' });
         expect(vi.mocked(axios.post)).toHaveBeenCalledTimes(1);
     });
@@ -291,7 +295,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setDestinations([{ id: 'b7', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
         const start = Date.now();
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         const elapsed = Date.now() - start;
 
         expect(result[0]).toMatchObject({ ok: false, reason: 'rejected' });
@@ -306,7 +310,7 @@ describe('DiscordNotifier destination dispatch', () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'b6', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         expect(result[0]).toMatchObject({ ok: false, reason: 'forbidden' });
         expect((result[0] as any).message).toContain('paired channel');
     });
@@ -319,7 +323,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setDestinations([{ id: 'b5', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
         const start = Date.now();
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         const elapsed = Date.now() - start;
 
         expect(result).toEqual([{ ok: true, destinationId: 'b5' }]);
@@ -338,7 +342,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setDestinations([{ id: 'b4', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
         const start = Date.now();
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         const elapsed = Date.now() - start;
 
         expect(result).toEqual([{ ok: true, destinationId: 'b4' }]);
@@ -356,7 +360,7 @@ describe('DiscordNotifier destination dispatch', () => {
         notifier.setDestinations([{ id: 'b3', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
         const start = Date.now();
-        const result = await notifier.sendLog(logData, details);
+        const result = await notifier.sendLog(logData, nat(details));
         const elapsed = Date.now() - start;
 
         expect(result).toEqual([{ ok: true, destinationId: 'b3' }]);
@@ -372,7 +376,7 @@ describe('DiscordNotifier destination dispatch', () => {
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'b2', kind: 'bridge', relayUrl: 'https://b', token: 't' }]);
 
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
         for (const call of vi.mocked(axios.post).mock.calls) {
             expect(call[0]).toBe('https://b/bridge/report');
         }
@@ -396,7 +400,7 @@ describe('DiscordNotifier destination dispatch', () => {
 
         const notifier = new DiscordNotifier();
         notifier.setDestinations([{ id: 'b1', kind: 'bridge', relayUrl: 'https://b', token: secretToken }]);
-        await notifier.sendLog(logData, details);
+        await notifier.sendLog(logData, nat(details));
 
         for (const call of consoleErrorSpy.mock.calls) {
             const serialized = call.map((arg) => (typeof arg === 'string' ? arg : util.inspect(arg, { depth: 6 }))).join(' ');

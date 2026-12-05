@@ -208,7 +208,7 @@ const run = async () => {
             const agg = aggs.get(check.name)!;
             let rows: Row[];
             try {
-                rows = check.run(ctx);
+                rows = await check.run(ctx);
             } catch (err) {
                 agg.errors.push({ fight: index, message: scrub(String((err as Error)?.message ?? err)) });
                 continue;
