@@ -105,7 +105,7 @@ describe('duplicate player entries (same account)', () => {
         // the per-entry loop below must credit that merged total exactly once --
         // not once per `players[]` entry sharing the identity.
         const log = {
-            details: {
+            details: withPlayerStatsNative({
                 durationMS: 60000, success: true, targets: [], skillMap: {}, buffMap: {},
                 players: [
                     dupPlayer('Guardian', 45000, {
@@ -122,7 +122,7 @@ describe('duplicate player entries (same account)', () => {
                         combatReplayData: { down: [[1000, 5000]], dead: [] },
                     },
                 ],
-            },
+            }),
         };
         const result = computePlayerAggregation({
             validLogs: [log], method: 'count', skillDamageSource: 'target', splitPlayersByClass: false
@@ -198,7 +198,7 @@ describe('revivesCompleted', () => {
         const OPTIONS = { method: 'count' as const, skillDamageSource: 'target' as const, splitPlayersByClass: false };
         const soloAcc = (details: any) => {
             const acc = createPlayerAggregationAccumulators();
-            ingestLogPlayerData({ details }, acc, OPTIONS);
+            ingestLogPlayerData({ details: withPlayerStatsNative(details) }, acc, OPTIONS);
             return acc;
         };
 
@@ -229,11 +229,11 @@ describe('incoming skill damage: player-sourced split', () => {
         totalDamageTaken: [rows]
     });
     const logWith = (rows: any[]) => ({
-        details: {
+        details: withPlayerStatsNative({
             durationMS: 60000, success: true, targets: [], buffMap: {},
             skillMap: { s700: { name: 'Trebuchet', icon: 'treb.png' }, s701: { name: 'Meteor Shower', icon: 'meteor.png' } },
             players: [takenPlayer(rows)]
-        }
+        })
     });
     const agg = (logs: any[]) => computePlayerAggregation({
         validLogs: logs, method: 'count', skillDamageSource: 'target', splitPlayersByClass: false

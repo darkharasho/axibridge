@@ -96,6 +96,8 @@ export interface NativeLogOptions {
     groundMarkers?: Record<string, unknown>[];
     /** `native.encounter.log_start_ms` — the arcdps session-time origin. */
     logStartMs?: number;
+    /** `native.encounter.map` — the WvW map name the fight is labelled with. */
+    map?: string;
 }
 
 /**
@@ -196,6 +198,7 @@ export const buildNativeLog = (
             axilog: { schema: '1.0', version: 'test' },
             encounter: {
                 duration_ms: options.durationMs ?? 60_000,
+                ...(options.map ? { map: options.map } : {}),
                 markers: options.markers ?? [],
                 ground_markers: options.groundMarkers ?? [],
                 log_start_ms: options.logStartMs ?? 0,

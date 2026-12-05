@@ -153,6 +153,11 @@ describe('unit 7 sentinels — rotation timeline', () => {
 });
 
 const AGG_ALLOWLIST: DivergenceAllowlist = {
+    'specialTables.rosterOrder': {
+        reason: 'Neither is wrong. Since unit 8c the aggregator walks the native squad instead of EI players[], '
+            + 'so special-buff tables and their rows come out in entity order (Map insertion order; '
+            + 'computeSpecialTables does not sort them). Compared keyed by buff id and account.',
+    },
     'breakdown.tieOrder': {
         reason: 'Neither is wrong. computeSpecialTables sorts skills by damage then casts; rows tied on both '
             + '(cast-only skills with equal casts) keep Map insertion order, which was EI rotation-list order '
@@ -208,7 +213,8 @@ describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables input
     it('everything else the aggregator produces is untouched', () => {
         // playerStats and incomingCondiTotals moved to native in unit 8a and are
         // pinned, with their own allowlist, by unit8aPlayerAggregation.oracle.test.ts.
-        const strip = ({ playerSkillBreakdownMap: _a, healingBreakdownMap: _b, specialBuffAgg: _c, specialBuffMeta: _d, playerStats: _e, incomingCondiTotals: _f, ...rest }: any) => rest;
+        // skillDamageMap moved in unit 8c (pinned by unit8cAggregatorLeftovers.oracle.test.ts).
+        const strip = ({ playerSkillBreakdownMap: _a, healingBreakdownMap: _b, specialBuffAgg: _c, specialBuffMeta: _d, playerStats: _e, incomingCondiTotals: _f, skillDamageMap: _g, ...rest }: any) => rest;
         expect(strip(next)).toEqual(strip(prev));
     });
 
@@ -216,7 +222,13 @@ describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables input
         const run = (r: any) => computeSpecialTables(r.specialBuffAgg, r.specialBuffOutputAgg, r.specialBuffMeta, r.playerStats,
             r.playerSkillBreakdownMap, true, r.healingBreakdownMap);
         const n = run(next); const p = run(prev);
-        expect(n.specialTables).toEqual(p.specialTables);
+        expect(AGG_ALLOWLIST['specialTables.rosterOrder']).toBeDefined();
+        const keyed = (tables: any[]) => Object.fromEntries(tables.map((t: any) => [t.id, Object.fromEntries(
+            Object.entries(t).map(([k, v]) => [k, Array.isArray(v) && v.every((r: any) => r?.account)
+                ? Object.fromEntries(v.map((r: any) => [r.account, r])) : v]),
+        )]));
+        expect(keyed(n.specialTables)).toEqual(keyed(p.specialTables));
+        expect(n.specialTables).toHaveLength(p.specialTables.length);
         const noIcon = (rows: any[]) => JSON.parse(JSON.stringify(rows, (k, v) => (k === 'icon' ? undefined : v)));
         // breakdown.tieOrder: break damage/casts ties by id on both sides.
         expect(AGG_ALLOWLIST['breakdown.tieOrder']).toBeDefined();

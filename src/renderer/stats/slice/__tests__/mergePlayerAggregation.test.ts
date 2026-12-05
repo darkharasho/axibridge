@@ -190,14 +190,17 @@ describe('player aggregation merge equivalence', () => {
         const acc = ingestAll(LOGS);
         expect(acc.playerStats.size).toBeGreaterThan(5);
         expect([...acc.playerStats.values()].reduce((t, p) => t + p.damage, 0)).toBeGreaterThan(0);
-        expect(Object.keys(acc.skillDamageMap).length).toBeGreaterThan(10);
         expect(acc.playerSkillBreakdownMap.size).toBeGreaterThan(5);
         expect(acc.healingBreakdownMap.size).toBeGreaterThan(5);
         const anon = ingestAll(ANON_LOGS);
-        expect(acc.globalEnemySkillStats.size).toBeGreaterThan(0);
-        expect(acc.mitigationCumulativeCounts.size).toBeGreaterThan(100);
-        expect(acc.mitigationMinionCumulativeCounts.size).toBeGreaterThan(10);
-        expect(Object.keys(acc.incomingSkillDamageMap).length).toBeGreaterThan(10);
+        // The skill-damage maps and mitigation read native per-skill rows
+        // since unit 8c; the test-fixtures/native snapshots (axilog 1.10.2)
+        // carry none, so these slices are held non-vacuous by ANON_LOGS.
+        expect(Object.keys(anon.skillDamageMap).length).toBeGreaterThan(10);
+        expect(anon.globalEnemySkillStats.size).toBeGreaterThan(0);
+        expect(anon.mitigationCumulativeCounts.size).toBeGreaterThan(100);
+        expect(anon.mitigationMinionCumulativeCounts.size).toBeGreaterThan(10);
+        expect(Object.keys(anon.incomingSkillDamageMap).length).toBeGreaterThan(10);
         expect(Object.keys(acc.outgoingCondiTotals).length).toBeGreaterThan(0);
         expect(Object.keys(acc.incomingCondiTotals).length).toBeGreaterThan(0);
         expect(Object.keys(acc.enemyProfessionCounts).length).toBeGreaterThan(0);

@@ -14,6 +14,7 @@ export interface NativeEncounterLike {
     duration_ms?: unknown;
     started_at_unix?: unknown;
     kind?: unknown;
+    encounter_name?: unknown;
     teams?: Array<{ team_id?: unknown; color?: unknown }>;
 }
 
@@ -38,6 +39,19 @@ export const getEncounterZone = (details: any): string | null => {
     if (typeof map !== 'string') return null;
     const trimmed = map.trim();
     return trimmed.length > 0 ? trimmed : null;
+};
+
+/**
+ * What the fight is called, natively: a PvE encounter names itself
+ * (`encounter_name`, axilog >= 1.5.0); a WvW fight is named after its map
+ * (`encounter.map`, which names Obsidian Sanctum and Armistice Bastion since
+ * axilog 1.24.0). The source of EI's `fightName` minus its `Detailed WvW - `
+ * prefix. `null` when neither is present.
+ */
+export const getEncounterLabel = (details: any): string | null => {
+    const name = encounterOf(details)?.encounter_name;
+    if (typeof name === 'string' && name.trim()) return name.trim();
+    return getEncounterZone(details);
 };
 
 export const getEncounterStartMs = (details: any): number | null => {

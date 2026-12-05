@@ -70,7 +70,7 @@ import {
 import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { getEntityDamageSeries, getEntityDamageTakenSeries, getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage';
 import { getDamageModCatalog, getPersonalDamageMods } from '@axiapps/bridge-metrics/nativePlayerTotals';
-import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
+import { getEncounterDurationMs, getEncounterLabel } from '@axiapps/bridge-metrics/nativeEncounter';
 import { collectBoonSourceSkills } from '@axiapps/bridge-metrics/nativeBoons';
 import { resolveMapFromDetails, computeFightAvgPosition, buildFightLabelV2 } from '../../shared/mapUtils';
 import { findNearestLandmark } from '../../shared/wvwLandmarks';
@@ -225,7 +225,9 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
     if (!movement) return null;
 
     const avgPosition = computeFightAvgPosition(details);
-    const zone = details?.fightName || log?.encounterName || `Fight ${fightIndex + 1}`;
+    // Native encounter label (unit 8c): `encounter_name` for PvE, the map for
+    // WvW — what EI's `fightName` carried behind its `Detailed WvW - ` prefix.
+    const zone = getEncounterLabel(details) || log?.encounterName || `Fight ${fightIndex + 1}`;
     // By id, not by name: Obsidian Sanctum's zone string is the generic
     // "World vs World", and logs parsed before the naming shim landed still
     // carry that spelling for every map axilog cannot name.
@@ -989,13 +991,10 @@ export class IncrementalAggregator {
             }
             : undefined;
         this.boonTableLogs.push({
-            // Unit 8b dropped the EI `players` (selfBuffs/groupBuffs/squadBuffs)
-            // and `buffMap` this projection still copied: `buildBoonTables`
-            // has read only the native slices since unit 5a, so they were
-            // dead weight in every frame. `durationMS` stays only as the
-            // fallback `buildBoonTables` takes when `encounter` is missing.
+            // Native slices only: `buildBoonTables` has read nothing else since
+            // unit 5a (unit 8b dropped the EI players/buffMap, unit 8c the
+            // `durationMS` fallback — the duration is `encounter.duration_ms`).
             details: details ? {
-                durationMS: details.durationMS,
                 native: nativeForBoons,
                 // `skillMap`/`catalogs.skills` aren't carried, so the
                 // per-skill boon split's names are resolved here.

@@ -14,7 +14,7 @@ const basicFight = {
             pixels: [[180, 500], [185, 510]],
             ei: { damage1S: [[0, 0, 1000, 2000]] },
         },
-    ], { durationMs: 150_000, details: { fightName: 'Green Borderlands' } }),
+    ], { durationMs: 150_000, map: 'Green Borderlands' }),
 };
 
 describe('buildReplayFightPayload', () => {
@@ -108,7 +108,7 @@ describe('buildReplayFightPayload', () => {
                     profession: 'Warrior', elite_spec: 'Spellbreaker',
                     pixels: [[300, 300], [301, 301]],
                 },
-            ], { durationMs: 150_000, details: { fightName: 'Green Borderlands' } });
+            ], { durationMs: 150_000, map: 'Green Borderlands' });
             // Merge into the existing blocks: replacing them would drop
             // `blocks.replay`, and the payload would come back null.
             (log.native.blocks as any).series = { by_entity: series };

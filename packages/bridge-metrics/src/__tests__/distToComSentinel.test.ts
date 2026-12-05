@@ -1,93 +1,53 @@
 import { describe, it, expect } from 'vitest';
 import { computePlayerAggregation } from '../computePlayerAggregation';
 
-// EI v3.24 changed the "no commander in squad" sentinel for `statsAll[0].distToCom`
-// from the string "Infinity" to the number -1. Closest-to-Tag reads distToCom first
-// and only falls back to stackDist when distToCom is absent / non-positional. A raw
-// -1 must NOT be treated as a real distance — it should fall back to stackDist so the
-// metric keeps working for commander-less fights (and mixed log sets).
+// Closest to Tag reads native `blocks.replay.by_entity[id].dist_to_com`, falling
+// back to `stack_dist`. Native's sentinels: an ABSENT scalar means the position
+// pass never ran, `-1` means it ran and nothing qualified (no commander for
+// `dist_to_com`), and `>= 0` is a real measurement — `0` included, the
+// commander's own distance. (EI's "Infinity" / -1 `statsAll` sentinels this test
+// used to pin are no longer read: unit 8c.)
 
-const makePlayer = (overrides: any) => ({
-    name: overrides.name,
-    account: overrides.account,
-    group: 1,
-    profession: 'Guardian',
-    notInSquad: false,
-    activeTimes: [60000],
-    dpsAll: [{ dps: 0, damage: 0 }],
-    statsAll: [{}],
-    defenses: [{ damageTaken: 0, downCount: 0, deadCount: 0 }],
-    support: [{ condiCleanse: 0, condiCleanseSelf: 0, boonStrips: 0, resurrects: 0 }],
-    ...overrides,
-});
-
-const makeLog = (players: any[]) => ({
+const makeLog = (account: string, replayRow: Record<string, any>) => ({
     details: {
         durationMS: 60000,
-        timeStart: '2026-06-23T00:00:00Z',
         success: true,
-        players,
+        players: [],
         targets: [],
-        phases: [{ start: 0, end: 60000, name: 'All' }],
-        buffMap: {},
-        skillMap: {},
+        native: {
+            entities: [{ id: 7, account, character: account.split('.')[0], role: 'squad', subgroup: 1, profession: 'Guardian', elite_spec: 'Firebrand' }],
+            encounter: { duration_ms: 60000 },
+            blocks: { replay: { by_entity: { 7: replayRow } } },
+        },
     },
 });
 
-const aggregate = (players: any[]) =>
+const statOf = (account: string, replayRow: Record<string, any>) =>
     computePlayerAggregation({
-        validLogs: [makeLog(players)],
+        validLogs: [makeLog(account, replayRow)],
         method: 'count',
         skillDamageSource: 'target',
         splitPlayersByClass: false,
-    } as any);
+    } as any).playerStats.get(account)!;
 
-const statOf = (result: any, account: string) =>
-    [...result.playerStats.values()].find((p: any) => p.account === account);
-
-describe('distToCom -1 sentinel (EI v3.24 commander-less fights)', () => {
-    it('falls back to stackDist when distToCom is -1 (no commander)', () => {
-        const players = [
-            makePlayer({
-                name: 'NoCmdr',
-                account: 'NoCmdr.0001',
-                statsAll: [{ distToCom: -1, stackDist: 600 }],
-            }),
-        ];
-        const result = aggregate(players);
-        const s = statOf(result, 'NoCmdr.0001');
-        expect(s).toBeTruthy();
-        // distCount counted (distance was resolvable), and the resolved distance is the
-        // stackDist fallback (600) — never the -1 sentinel.
-        expect(s!.distCount).toBe(1);
-        expect(s!.totalDist).toBe(600);
+describe('native distance sentinels', () => {
+    it('falls back to stack_dist when dist_to_com is -1 (no commander)', () => {
+        const s = statOf('NoCmdr.0001', { dist_to_com: -1, stack_dist: 600 });
+        expect(s.distCount).toBe(1);
+        expect(s.totalDist).toBe(600);
     });
 
-    it('still uses distToCom when a commander is present (positive value)', () => {
-        const players = [
-            makePlayer({
-                name: 'NearTag',
-                account: 'NearTag.0002',
-                statsAll: [{ distToCom: 350, stackDist: 1200 }],
-            }),
-        ];
-        const result = aggregate(players);
-        const s = statOf(result, 'NearTag.0002');
-        expect(s).toBeTruthy();
-        expect(s!.totalDist).toBe(350);
+    it('uses dist_to_com when a commander is present', () => {
+        expect(statOf('NearTag.0002', { dist_to_com: 350, stack_dist: 1200 }).totalDist).toBe(350);
     });
 
-    it('falls back to stackDist for the legacy "Infinity" string sentinel', () => {
-        const players = [
-            makePlayer({
-                name: 'OldEi',
-                account: 'OldEi.0003',
-                statsAll: [{ distToCom: 'Infinity', stackDist: 480 }],
-            }),
-        ];
-        const result = aggregate(players);
-        const s = statOf(result, 'OldEi.0003');
-        expect(s).toBeTruthy();
-        expect(s!.totalDist).toBe(480);
+    it('keeps a measured 0 (the commander itself) as 0, not as "unknown"', () => {
+        const s = statOf('Tag.0003', { dist_to_com: 0, stack_dist: 480 });
+        expect(s.totalDist).toBe(0);
+        expect(s.stackedLogCount).toBe(1);
+    });
+
+    it('scores 0 when both scalars are the -1 sentinel', () => {
+        expect(statOf('Alone.0004', { dist_to_com: -1, stack_dist: -1 }).totalDist).toBe(0);
     });
 });

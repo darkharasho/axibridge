@@ -1,18 +1,15 @@
 
-import { createDistanceToTagResolver } from './dashboardMetrics';
 import { computeEntityDownContribution, computeEntitySquadHealing, computeEntitySquadBarrier, computeEntityOutgoingCrowdControl, computeSquadStabilityGenerationNative } from './combatMetrics';
-import { Player } from './dpsReportTypes';
 import { DisruptionMethod } from './metricsSettings';
-import { buildConditionIconMap, computeOutgoingConditions, getDefaultConditionIcon, normalizeConditionLabel, resolveBuffMetaById } from './conditionsMetrics';
+import { computeOutgoingConditions, getDefaultConditionIcon, normalizeConditionLabel } from './conditionsMetrics';
 import { NON_DAMAGING_CONDITIONS, OFFENSE_METRICS, DEFENSE_METRICS, SUPPORT_METRICS } from './statsMetrics';
 import { isResUtilitySkill } from './resUtility';
-import { canonicalSkillId } from './skillCanonicalId';
 import { PlayerSkillDamageEntry, PlayerHealingSkillEntry } from './aggregationTypes';
 import { PROFESSION_COLORS } from './professionUtils';
 import { resolveFightTimestamp } from './timestampUtils';
 import { PlayerRoleClassification } from './roles';
 import { normalizeAccountName } from './playerIdentity';
-import { getEntityProfession, getEntityAccountKey, squadEntities, friendlyPlayerEntities } from './nativeRoster';
+import { getEntityProfession, getEntityAccountKey, squadEntities, friendlyPlayerEntities, hasEntityCommanderTag } from './nativeRoster';
 import { getEntityConditionDamageTakenRows } from './nativeConditions';
 import { getBuffMeta, getEntityActiveMs } from './nativeBoons';
 import { getEncounterDurationMs } from './nativeEncounter';
@@ -29,9 +26,14 @@ import {
     getEntityTargetSkillHits,
     getEntityDamageModTotals,
     getEntitySelfEffectRows,
+    getEntityGlobalSkillRows,
+    getEntityIncomingSkillDetail,
+    listCuratedEnemySkillRows,
+    getEntityMinionTakenRows,
 } from './nativePlayerTotals';
 import { getEntityHealingBreakdown, getEntitySkillBreakdown, getEntitySpecialBuffRows } from './nativeSkillBreakdown';
-import { GENERIC_SKILL_ICON, getEntityCasts, getSkillInfo, toSignedSkillId } from './nativeSkills';
+import { GENERIC_SKILL_ICON, getEntityCasts, getSkillInfo, toSignedSkillId, canonicalNativeSkillId } from './nativeSkills';
+import { buildNativeDistanceLookup } from './nativePositioning';
 import { getEntityAllyRows } from './nativeHealing';
 import { deriveReviveLogSummary } from './reviveDerivation';
 
@@ -296,6 +298,20 @@ export const resolveEnemyClassLabel = (target?: any): string => {
 
 // --- Module-level constants and helper functions (moved from closure) ---
 
+/**
+ * Name and icon for a skill id in the skill-damage maps: the labelled catalog
+ * name and icon (`getSkillInfo`, what the shimmed `skillMap` showed); for an
+ * id the skill catalog does not know, the buff catalog's name and icon (EI's
+ * `buffMap` fallback).
+ */
+const resolveNativeSkillMeta = (details: any, skillId: number): { name: string; icon?: string } => {
+    const info = getSkillInfo(details, skillId);
+    if (info.known) return { name: info.name, icon: info.icon };
+    const buff = details?.native?.catalogs?.buffs?.[String(skillId)];
+    if (buff?.name) return { name: String(buff.name), icon: buff.icon || info.icon };
+    return { name: info.name, icon: info.icon };
+};
+
 /** Signed id of the first catalog skill with exactly this (unlabelled) name, else null. */
 const findCatalogSkillIdByName = (details: any, name: string): number | null => {
     const catalog = details?.native?.catalogs?.skills;
@@ -343,19 +359,6 @@ const createMitigationTotals = (): DamageMitigationTotals => ({
     minMitigation: 0
 });
 
-const readNumber = (value: any) => {
-    const numeric = Number(value);
-    return Number.isFinite(numeric) ? numeric : 0;
-};
-
-const parseMitigationKey = (rawKey: string) => {
-    const parts = String(rawKey).split('|');
-    const name = parts[0] || 'Unknown';
-    const profession = resolveProfessionLabel(parts[1] || 'Unknown');
-    const account = parts[2] || name || 'Unknown';
-    return { name, profession, account };
-};
-
 const ensureMitigationRow = (
     map: Map<string, DamageMitigationRow>,
     key: string,
@@ -401,18 +404,6 @@ const ensureMitigationMinionRow = (
     return row;
 };
 
-const addMitigationTotals = (totals: DamageMitigationTotals, entry: any) => {
-    totals.totalHits += readNumber(entry?.skill_hits ?? entry?.skillHits);
-    totals.blocked += readNumber(entry?.blocked);
-    totals.evaded += readNumber(entry?.evaded);
-    totals.glanced += readNumber(entry?.glanced);
-    totals.missed += readNumber(entry?.missed);
-    totals.invulned += readNumber(entry?.invulned);
-    totals.interrupted += readNumber(entry?.interrupted);
-    totals.totalMitigation += readNumber(entry?.avoided_damage ?? entry?.avoidedDamage);
-    totals.minMitigation += readNumber(entry?.min_avoided_damage ?? entry?.minAvoidedDamage);
-};
-
 const resolveGlobalEnemyStats = (globalEnemySkillStats: Map<number, { totalDamage: number; connectedHits: number; minTotal: number; minCount: number }>, skillId: number) => {
     const bucket = globalEnemySkillStats.get(skillId);
     if (!bucket) {
@@ -448,14 +439,6 @@ const getPlayerIdentity = (player: any, splitPlayersByClass: boolean) => {
     const key = isSplit ? `${baseAccount}::${profession}` : baseAccount;
     const accountLabel = baseAccount;
     return { key, baseAccount, profession, accountLabel, isSplit };
-};
-
-const getMitigationIdentity = (account: string, profession: string, splitPlayersByClass: boolean) => {
-    const resolvedProfession = resolveProfessionLabel(profession || 'Unknown');
-    const isSplit = splitPlayersByClass && resolvedProfession !== 'Unknown';
-    const key = isSplit ? `${account}::${resolvedProfession}` : account;
-    const accountLabel = account;
-    return { key, accountLabel, profession: resolvedProfession };
 };
 
 const normalizeStatePairs = (states: any): Array<[number, number]> => {
@@ -643,24 +626,23 @@ export interface PlayerAggregationOptions {
 
 // --- Extracted functions ---
 
+/**
+ * The curated enemies' per-skill damage (EI `targets[].totalDamageDist[0]`,
+ * natively each enemy's `damage.by_skill`, 323/323 rows on the fixture),
+ * summed across every log before any is ingested: mitigation values an
+ * avoided hit at the enemy skill's average and mean-of-mins.
+ */
 export const precomputeGlobalEnemySkillStats = (log: any, acc: PlayerAggregationAccumulators) => {
     const details = log.details;
     if (!details) return;
-    const targets = details.targets || [];
-    targets.forEach((target: any) => {
-        const dist = target?.totalDamageDist || [];
-        const list = Array.isArray(dist) ? dist[0] : null;
-        list?.forEach((entry: any) => {
-            if (!entry?.id) return;
-            const skillId = Number(entry.id);
-            const globalBucket = acc.globalEnemySkillStats.get(skillId) || { totalDamage: 0, connectedHits: 0, minTotal: 0, minCount: 0 };
-            globalBucket.totalDamage += Number(entry.totalDamage || 0);
-            globalBucket.connectedHits += Number(entry.connectedHits || 0);
-            const minValueGlobal = Number.isFinite(Number(entry.min)) ? Number(entry.min) : 0;
-            globalBucket.minTotal += minValueGlobal;
-            globalBucket.minCount += 1;
-            acc.globalEnemySkillStats.set(skillId, globalBucket);
-        });
+    listCuratedEnemySkillRows(details).forEach((entry) => {
+        if (!entry.skillId) return;
+        const globalBucket = acc.globalEnemySkillStats.get(entry.skillId) || { totalDamage: 0, connectedHits: 0, minTotal: 0, minCount: 0 };
+        globalBucket.totalDamage += entry.totalDamage;
+        globalBucket.connectedHits += entry.connectedHits;
+        globalBucket.minTotal += Number.isFinite(entry.min) ? entry.min : 0;
+        globalBucket.minCount += 1;
+        acc.globalEnemySkillStats.set(entry.skillId, globalBucket);
     });
 };
 
@@ -673,12 +655,37 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     // every player. Keyed with this module's own player identity (not
     // reviveePlayerKey's `account|profession`) so the derivation and this
     // accumulator's playerStats map can never drift onto two conventions.
+    //
+    // Unit 8c: the roster is `squadEntities(native)`, and identity comes from
+    // the entity (`account`, `character`, `elite_spec`). The revive
+    // derivation still walks EI rows of its own (it is not part of this
+    // module), so its key resolves the EI row to its native entity first —
+    // one identity convention for both.
+    const nativeEntityByInstid = new Map<number, any>();
+    for (const entity of (Array.isArray(details?.native?.entities) ? details.native.entities : [])) {
+        const instid = Number(entity?.instid);
+        if (Number.isFinite(instid) && !nativeEntityByInstid.has(instid)) nativeEntityByInstid.set(instid, entity);
+    }
+    const entityIdentity = (entity: any) => getPlayerIdentity(
+        { account: entity?.account, name: entity?.character, profession: getEntityProfession(entity) },
+        splitPlayersByClass,
+    );
     const reviveSummary = deriveReviveLogSummary(details, {
-        playerKey: (player: any) => getPlayerIdentity(player, splitPlayersByClass).key,
+        playerKey: (player: any) => {
+            const entity = nativeEntityByInstid.get(Number(player?.instanceID));
+            return entity ? entityIdentity(entity).key : getPlayerIdentity(player, splitPlayersByClass).key;
+        },
     });
-    const players = details.players as unknown as Player[];
-    const squadPlayers = players.filter((player: any) => !player?.notInSquad);
-    const allPlayers = Array.isArray(players) ? players : [];
+    const squad = squadEntities(details?.native ?? {});
+    // EI rows are read for ONE slice only: the special-buff `statesPerSource`
+    // output half below, which has no native source (unit 7 F3: `squad_buffs`
+    // carries no per-source states). It is empty on every axilog parse.
+    const allPlayers: any[] = Array.isArray(details.players) ? details.players : [];
+    const eiPlayerByInstid = new Map<number, any>();
+    for (const player of allPlayers) {
+        const instid = Number(player?.instanceID);
+        if (Number.isFinite(instid) && !eiPlayerByInstid.has(instid)) eiPlayerByInstid.set(instid, player);
+    }
     const specialBuffSourceIdentityByName = new Map<string, { key: string; accountLabel: string; profession: string }>();
     const specialBuffSourceIdentityByInstanceId = new Map<number, { key: string; accountLabel: string; profession: string }>();
     const specialBuffSourceActiveMsByKey = new Map<string, number>();
@@ -705,83 +712,16 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         });
     });
 
-    // Basic Setup (Commander Tag, Distance Util)
-    const replayMeta = (details as any).combatReplayMetaData || {};
-    const inchesToPixel = replayMeta?.inchToPixel > 0 ? replayMeta.inchToPixel : 1;
-    const pollingRate = replayMeta?.pollingRate > 0 ? replayMeta.pollingRate : 1;
+    // Distance to tag: native `dist_to_com` (else `stack_dist`), by account
+    // then character. Unit 8c deleted the EI combat-replay reconstruction that
+    // used to follow: it only ran when the native scalars were missing, and
+    // those runs are exactly the ones without positions to reconstruct from.
+    // Unknown reads as 0, as the reconstruction's own fallback did.
     const RUN_BACK_RANGE = 5000;
-
-    const toPairs = (value: any): Array<[number, number]> => {
-        if (!Array.isArray(value)) return [];
-        return value.map((entry: any) => (Array.isArray(entry) ? [Number(entry[0]), Number(entry[1])] as [number, number] : null))
-            .filter((entry: any): entry is [number, number] => !!entry && Number.isFinite(entry[0]));
-    };
-
-    let commanderTagPositions: Array<[number, number]> = [];
-    let deadTagMark = details.durationMS || 0;
-    let deadTag = false;
-    const commanderPlayer = players.find((player: any) => player?.hasCommanderTag && !player?.notInSquad);
-    if (commanderPlayer?.combatReplayData?.positions) {
-        commanderTagPositions = commanderPlayer.combatReplayData.positions as Array<[number, number]>;
-        const commanderDeaths = toPairs(commanderPlayer.combatReplayData.dead);
-        commanderDeaths.forEach(([deathTime]) => {
-            if (deathTime > 0) {
-                deadTag = true;
-                deadTagMark = Math.min(deadTagMark, deathTime);
-            }
-        });
-    }
-
-    /**
-     * `statsAll` first, then the native replay block's `dist_to_com`/`stack_dist`.
-     *
-     * axilog's ei-json emits NEITHER scalar in `statsAll` — verified against
-     * `wvw-small.anon.zevtc` on axilog 0.3.12 — so on a native parse every EI
-     * branch falls through to the combat-replay reconstruction below, which only
-     * ever assigns a distance inside its death/down loops. Players who never went
-     * down scored 0, which is why Closest to Tag read 0 for the whole squad. Real
-     * EI parses populate `statsAll` and are unaffected.
-     */
-    const resolveDistanceToTag = createDistanceToTagResolver(details);
-
-    const getDistanceToTag = (p: any) => {
-        const resolved = resolveDistanceToTag(p);
-        if (resolved !== null) return resolved;
-
-        if (p.hasCommanderTag) return 0;
-
-        const combatData = p.combatReplayData;
-        if (!combatData?.positions || !commanderTagPositions.length) return 0;
-
-        const playerPositions = combatData.positions as Array<[number, number]>;
-        const playerDeaths = toPairs(combatData.dead);
-        const playerDowns = toPairs(combatData.down);
-        const playerOffset = Math.floor((combatData.start || 0) / pollingRate);
-        let playerDistToTag = 0;
-
-        if (playerDeaths.length && playerDowns.length) {
-            for (const [deathKey] of playerDeaths) {
-                if (deathKey < 0) continue;
-                const positionMark = Math.max(0, Math.floor(deathKey / pollingRate)) - playerOffset;
-                for (const [downKey, downValue] of playerDowns) {
-                    if (deathKey !== downValue) continue;
-                    const playerDeadPoll = deadTag && downKey > deadTagMark
-                        ? Math.max(1, Math.floor(deadTagMark / pollingRate))
-                        : positionMark;
-
-                    const limit = Math.max(0, Math.min(playerDeadPoll, playerPositions.length, commanderTagPositions.length));
-                    if (limit <= 0) continue;
-                    let sum = 0;
-                    for (let i = 0; i < limit; i++) {
-                        const [px, py] = playerPositions[i];
-                        const [tx, ty] = commanderTagPositions[i];
-                        sum += Math.hypot(px - tx, py - ty);
-                    }
-                    playerDistToTag = Math.round((sum / limit) / inchesToPixel);
-                }
-            }
-        }
-        return playerDistToTag;
+    const nativeDistance = buildNativeDistanceLookup(details);
+    const getDistanceToTag = (entity: any): number => {
+        const native = nativeDistance({ account: entity?.account, name: entity?.character });
+        return native === null ? 0 : Math.round(native);
     };
 
     // Distinct people, not entries: relogs/build-swaps/subgroup moves emit a
@@ -813,15 +753,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         if (typeof entity?.id === 'number' && !entityById.has(entity.id)) entityById.set(entity.id, entity);
     }
 
-    // Unit 7: the three computeSpecialTables input slices (special buffs
-    // received, healing breakdown, player skill breakdown) read native. EI
-    // players join to native entities by instanceID <-> instid, never by id.
-    const nativeEntityByInstid = new Map<number, any>();
-    for (const entity of (Array.isArray(details?.native?.entities) ? details.native.entities : [])) {
-        const instid = Number(entity?.instid);
-        if (Number.isFinite(instid) && !nativeEntityByInstid.has(instid)) nativeEntityByInstid.set(instid, entity);
-    }
-
     // One increment per person per log: duplicate entries for the same
     // identity (relog / build swap / subgroup move) must not inflate attendance.
     const joinedIdentityKeys = new Set<string>();
@@ -840,11 +771,13 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
     // per-fight frame drifted from the direct aggregation in the last bit.
     const logIncomingUptimeSeconds = new Map<string, number>();
 
-    players.forEach((p) => {
-        if (p.notInSquad) return;
-        const identity = getPlayerIdentity(p, splitPlayersByClass);
+    squad.forEach((nativeEntity: any) => {
+        const identity = entityIdentity(nativeEntity);
         const key = identity.key;
-        const name = p.name || 'Unknown';
+        const name = String(nativeEntity?.character || 'Unknown');
+        // The EI row for the same agent — read ONLY by the special-buff output
+        // half (no native source). Null for a log without EI rows.
+        const p: any = eiPlayerByInstid.get(Number(nativeEntity?.instid)) ?? null;
 
         if (!acc.playerStats.has(key)) {
             acc.playerStats.set(key, {
@@ -858,11 +791,8 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
         const s = acc.playerStats.get(key)!;
-        // The joined native entity. With none, this player contributes no
-        // native-derived value (unit 7's rule): no fabricated zeros-as-data.
-        const nativeEntity = nativeEntityByInstid.get(Number((p as any).instanceID));
-        const entityId: number | null = nativeEntity ? Number(nativeEntity.id) : null;
-        if (p.hasCommanderTag) s.isCommander = true;
+        const entityId: number | null = Number(nativeEntity.id);
+        if (hasEntityCommanderTag(nativeEntity)) s.isCommander = true;
         if (name && name !== 'Unknown') s.characterNames.add(String(name));
         const activeMs = entityId !== null ? getEntityActiveMs(details, entityId, encounterDurationMs) : 0;
         const entityProfession = nativeEntity ? getEntityProfession(nativeEntity) : 'Unknown';
@@ -891,7 +821,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         }
         s.interrupts += targetStats?.totals.interrupts ?? 0;
 
-        const dist = getDistanceToTag(p);
+        const dist = getDistanceToTag(nativeEntity);
         if (dist <= RUN_BACK_RANGE) {
             s.totalDist += dist;
             s.distCount++;
@@ -915,7 +845,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         if (encounterDurationMs) s.totalFightMs += encounterDurationMs;
         s.squadActiveMs += activeMs;
         const fightTs = resolveFightTimestamp(details, log);
-        const fightDurationMs = Number(details?.durationMS || 0);
+        const fightDurationMs = encounterDurationMs;
         if (fightTs > 0) {
             if (s.firstSeenFightTs <= 0 || fightTs < s.firstSeenFightTs) {
                 s.firstSeenFightTs = fightTs;
@@ -937,7 +867,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         // Written first so its specialBuffMeta entries win the has-guarded
         // write in the EI loop.
         if (nativeEntity) {
-            const entityActiveMs = getEntityActiveMs(details, nativeEntity.id, details.durationMS || 0);
+            const entityActiveMs = getEntityActiveMs(details, nativeEntity.id, encounterDurationMs);
             getEntitySpecialBuffRows(details, nativeEntity.id)?.forEach((row) => {
                 const buffId = `b${row.buffId}`;
                 const { uptime, presence, stacking } = row;
@@ -1006,7 +936,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             });
         }
 
-        if (Array.isArray(p.buffUptimes) && p.buffUptimes.length > 0) {
+        if (p && Array.isArray(p.buffUptimes) && p.buffUptimes.length > 0) {
             const classifier = makeBuffClassifier(details);
             // OPTIMIZATION: Pre-filter to non-damaging buffs only to skip 30-40 of 50 buffs upfront
             const nonDamagingBuffs = p.buffUptimes.filter((buff: any) => {
@@ -1260,20 +1190,7 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             s.dps += outgoing.dps;
         }
 
-        // Skill Damage (Global + Player Breakdown)
-        const resolveSkillMeta = (entry: any) => {
-            let name = `Skill ${entry.id}`;
-            const mapped = details.skillMap?.[`s${entry.id}`] || details.skillMap?.[`${entry.id}`];
-            let icon = mapped?.icon;
-            if (mapped?.name) name = mapped.name;
-            const buffMeta = resolveBuffMetaById(details.buffMap, entry.id);
-            if (name.startsWith('Skill ') && buffMeta?.name) {
-                name = buffMeta.name;
-                icon = buffMeta.icon || icon;
-            }
-            return { name, icon };
-        };
-        const playerProfession = p.profession || 'Unknown';
+        const playerProfession = getEntityProfession(nativeEntity);
 
         // Healing Breakdown (per-skill) -- from blocks.healing (unit 7).
         const healingPlayerKey = identity.key;
@@ -1319,29 +1236,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             foldHealingSkills(nativeHealing.barrierSkills, healingBd.barrierSkills);
         }
 
-        const pushSkillDamageEntry = (entry: any) => {
-            if (!entry?.id) return;
-            const { name, icon } = resolveSkillMeta(entry);
-            const key = canonicalSkillId(details, entry.id);
-            if (!acc.skillDamageMap[key]) acc.skillDamageMap[key] = { name, icon, damage: 0, hits: 0, downContribution: 0 };
-            if (acc.skillDamageMap[key].name.startsWith('Skill ') && !name.startsWith('Skill ')) acc.skillDamageMap[key].name = name;
-            if (!acc.skillDamageMap[key].icon && icon) acc.skillDamageMap[key].icon = icon;
-            acc.skillDamageMap[key].damage += Number(entry.totalDamage || 0);
-            // `?? entry.hits`, and unguarded arithmetic was rendering "NaN hits".
-            //
-            // `targetDamageDist` rows carry no `connectedHits` -- axilog's
-            // per-target damage split has no connected-hits column at all
-            // (`per_target.by_skill` is crit/flank/hits/min/max/total) -- while
-            // `totalDamageDist` rows do. One `undefined` poisons the whole
-            // accumulator, and this was the only `+=` here without a guard.
-            //
-            // `hits` is the right fallback rather than 0: native `hits` counts
-            // LANDED hits, which is precisely what EI calls `connectedHits`
-            // (EI's own `hits` is the attempt count, native's `attempt_hits`).
-            // So a per-target row's `hits` already IS the value this wants.
-            acc.skillDamageMap[key].hits += Number(entry.connectedHits ?? entry.hits ?? 0);
-            acc.skillDamageMap[key].downContribution += Number(entry.downContribution || 0);
-        };
         const playerKey = identity.key;
         let playerBreakdown = acc.playerSkillBreakdownMap.get(playerKey);
         if (!playerBreakdown) {
@@ -1359,63 +1253,26 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         if (playerProfession && !playerBreakdown.professionList.includes(playerProfession)) {
             playerBreakdown.professionList.push(playerProfession);
         }
-        playerBreakdown.totalFightMs += details.durationMS || 0;
-        if (skillDamageSource === 'total') {
-            p.totalDamageDist?.forEach((list: any) => {
-                list?.forEach((entry: any) => {
-                    pushSkillDamageEntry(entry);
-                });
-            });
-        } else {
-            const targetSkillTotals = new Map<number, { damage: number; hits: number; downContribution: number }>();
-            p.targetDamageDist?.forEach((targetGroup: any) => {
-                targetGroup?.forEach((list: any) => {
-                    list?.forEach((entry: any) => {
-                        const skillId = Number(entry?.id);
-                        if (Number.isFinite(skillId)) {
-                            const existing = targetSkillTotals.get(skillId) || { damage: 0, hits: 0, downContribution: 0 };
-                            existing.damage += Number(entry?.totalDamage || 0);
-                            existing.hits += Number(entry?.connectedHits || 0);
-                            existing.downContribution += Number(entry?.downContribution || 0);
-                            targetSkillTotals.set(skillId, existing);
-                        }
-                        pushSkillDamageEntry(entry);
-                    });
-                });
-            });
-            const allowTotalSupplement = !details?.detailedWvW;
-            if (allowTotalSupplement) {
-                // Some logs under-report or omit entries in targetDamageDist; supplement from totalDamageDist.
-                p.totalDamageDist?.forEach((list: any) => {
-                    list?.forEach((entry: any) => {
-                        const skillId = Number(entry?.id);
-                        if (!Number.isFinite(skillId)) return;
-                        const target = targetSkillTotals.get(skillId);
-                        if (!target) {
-                            pushSkillDamageEntry(entry);
-                            return;
-                        }
-                        const totalDamage = Number(entry?.totalDamage || 0);
-                        const totalHits = Number(entry?.connectedHits || 0);
-                        const totalDownContribution = Number(entry?.downContribution || 0);
-                        const deltaDamage = totalDamage - Number(target.damage || 0);
-                        const deltaHits = totalHits - Number(target.hits || 0);
-                        const deltaDownContribution = totalDownContribution - Number(target.downContribution || 0);
-                        if (deltaDamage <= 0 && deltaHits <= 0 && deltaDownContribution <= 0) return;
-                        const reconciledEntry = {
-                            ...entry,
-                            totalDamage: Math.max(0, deltaDamage),
-                            connectedHits: Math.max(0, deltaHits),
-                            downContribution: Math.max(0, deltaDownContribution),
-                            hits: 0,
-                            min: 0,
-                            max: 0
-                        };
-                        pushSkillDamageEntry(reconciledEntry);
-                    });
-                });
-            }
-        }
+        playerBreakdown.totalFightMs += encounterDurationMs;
+        // Global skill damage map -- native per-skill rows (unit 8c), EI's
+        // totalDamageDist / targetDamageDist fold: see getEntityGlobalSkillRows.
+        getEntityGlobalSkillRows(details, nativeEntity.id, {
+            source: skillDamageSource === 'total' ? 'total' : 'target',
+            supplement: !details?.detailedWvW,
+        }).forEach((row) => {
+            if (!row.skillId) return;
+            // Named and drawn by the CANONICAL id (unit 7's merged-row rule), so a
+            // merged row's art does not depend on which member came first.
+            const skillKey = canonicalNativeSkillId(details, row.skillId);
+            const { name, icon } = resolveNativeSkillMeta(details, skillKey);
+            if (!acc.skillDamageMap[skillKey]) acc.skillDamageMap[skillKey] = { name, icon, damage: 0, hits: 0, downContribution: 0 };
+            const entry = acc.skillDamageMap[skillKey];
+            if (entry.name.startsWith('Skill ') && !name.startsWith('Skill ')) entry.name = name;
+            if (!entry.icon && icon) entry.icon = icon;
+            entry.damage += row.damage;
+            entry.hits += row.hits;
+            entry.downContribution += row.downContribution;
+        });
         // Player skill breakdown -- from blocks.damage / contribution /
         // rotation (unit 7; nativeSkillBreakdown holds the enemy-target, hits
         // and down-contribution rules). The global skillDamageMap above stays
@@ -1441,45 +1298,27 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
                 skillEntry.max = Math.max(skillEntry.max, row.max);
             });
         }
-        if (p.totalDamageTaken) {
-            p.totalDamageTaken.forEach((list: any) => {
-                list?.forEach((entry: any) => {
-                    if (!entry?.id) return;
-                    let name = `Skill ${entry.id}`;
-                    const mapped = details.skillMap?.[`s${entry.id}`] || details.skillMap?.[`${entry.id}`];
-                    let icon = mapped?.icon;
-                    if (mapped?.name) name = mapped.name;
-                    const buffMeta = resolveBuffMetaById(details.buffMap, entry.id);
-                    if (name.startsWith('Skill ') && buffMeta?.name) {
-                        name = buffMeta.name;
-                        icon = buffMeta.icon || icon;
-                    }
-                    const incomingKey = canonicalSkillId(details, entry.id);
-                    if (!acc.incomingSkillDamageMap[incomingKey]) acc.incomingSkillDamageMap[incomingKey] = { name, icon, damage: 0, hits: 0, playerDamage: 0, splitDamage: 0 };
-                    if (!acc.incomingSkillDamageMap[incomingKey].name.startsWith('Skill ') || name.startsWith('Skill ')) acc.incomingSkillDamageMap[incomingKey].name = name;
-                    if (!acc.incomingSkillDamageMap[incomingKey].icon && icon) acc.incomingSkillDamageMap[incomingKey].icon = icon;
-                    acc.incomingSkillDamageMap[incomingKey].damage += entry.totalDamage;
-                    acc.incomingSkillDamageMap[incomingKey].hits += entry.hits;
-                    // axilog >= 1.13.1 refines `totalDamage` with `playerTotal`:
-                    // the slice dealt by players and their minions, the rest
-                    // being siege, guards and NPCs. It is a REFINEMENT, not a
-                    // partition, so it is summed alongside `damage` rather than
-                    // subtracted from it.
-                    //
-                    // `splitDamage` tracks the `totalDamage` of the rows that
-                    // actually carried the field. Comparing it to `damage` is
-                    // how a consumer tells "no player damage" (0 with full
-                    // coverage) apart from "not measured" (a log parsed by an
-                    // axilog that predates the field). Anything short of full
-                    // coverage would silently understate the player total, so
-                    // the UI hides the view rather than showing a wrong number.
-                    if (typeof entry.playerTotal === 'number') {
-                        acc.incomingSkillDamageMap[incomingKey].playerDamage += entry.playerTotal;
-                        acc.incomingSkillDamageMap[incomingKey].splitDamage += entry.totalDamage;
-                    }
-                });
-            });
-        }
+        // Incoming skill damage map -- by_skill_taken (unit 8c).
+        getEntityIncomingSkillDetail(details, nativeEntity.id).forEach((row) => {
+            if (!row.skillId) return;
+            const { name, icon } = resolveNativeSkillMeta(details, row.skillId);
+            const incomingKey = canonicalNativeSkillId(details, row.skillId);
+            if (!acc.incomingSkillDamageMap[incomingKey]) acc.incomingSkillDamageMap[incomingKey] = { name, icon, damage: 0, hits: 0, playerDamage: 0, splitDamage: 0 };
+            const entry = acc.incomingSkillDamageMap[incomingKey];
+            if (!entry.name.startsWith('Skill ') || name.startsWith('Skill ')) entry.name = name;
+            if (!entry.icon && icon) entry.icon = icon;
+            entry.damage += row.total;
+            entry.hits += row.hits;
+            // axilog >= 1.13.1 refines `total` with `player_total`: the slice
+            // dealt by players and their minions. A REFINEMENT, not a
+            // partition; `splitDamage` tracks the `total` of the rows that
+            // carried it, so the UI can tell "no player damage" from "not
+            // measured" (see the accumulator type).
+            if (typeof row.playerTotal === 'number') {
+                entry.playerDamage += row.playerTotal;
+                entry.splitDamage += row.total;
+            }
+        });
 
         // Damage modifiers -- blocks.damage_mods overall rows, split by the
         // sign of the modifier id (negative = incoming), keyed `d<signed id>`.
@@ -1532,7 +1371,6 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
             splitPlayersByClass
         ).key
     });
-    const conditionIconMap = buildConditionIconMap(details.buffMap);
     Object.entries(conditionResult.playerConditions).forEach(([k, totals]) => {
         const ps = acc.playerStats.get(k);
         if (!ps) return;
@@ -1619,136 +1457,43 @@ export const ingestLogPlayerData = (log: any, acc: PlayerAggregationAccumulators
         }
     }
 
-    const mitigationSource = (details as any).player_damage_mitigation || (details as any).playerDamageMitigation;
-    const hasMitigationSource = mitigationSource && typeof mitigationSource === 'object' && Object.keys(mitigationSource).length > 0;
-    if (hasMitigationSource) {
-        Object.entries(mitigationSource).forEach(([rawKey, skillMap]) => {
-            if (!skillMap || typeof skillMap !== 'object') return;
-            const base = parseMitigationKey(rawKey);
-            const identity = getMitigationIdentity(base.account, base.profession, splitPlayersByClass);
-            const row = ensureMitigationRow(acc.damageMitigationPlayersMap, identity.key, { ...base, account: identity.accountLabel, profession: identity.profession });
-            Object.values(skillMap as any).forEach((entry: any) => {
-                const avoided = readNumber(entry?.avoided_damage ?? entry?.avoidedDamage);
-                if (avoided <= 0) return;
-                addMitigationTotals(row.mitigationTotals, entry);
-            });
-        });
-    }
-    const mitigationMinionSource = (details as any).player_minion_damage_mitigation || (details as any).playerMinionDamageMitigation;
-    const hasMitigationMinionSource = mitigationMinionSource && typeof mitigationMinionSource === 'object' && Object.keys(mitigationMinionSource).length > 0;
-    if (hasMitigationMinionSource) {
-        Object.entries(mitigationMinionSource).forEach(([rawKey, minionMap]) => {
-            if (!minionMap || typeof minionMap !== 'object') return;
-            const base = parseMitigationKey(rawKey);
-            const identity = getMitigationIdentity(base.account, base.profession, splitPlayersByClass);
-            Object.entries(minionMap as any).forEach(([minionName, skillMap]) => {
-                if (!skillMap || typeof skillMap !== 'object') return;
-                const rowKey = `${identity.key}::${minionName}`;
-                const row = ensureMitigationMinionRow(acc.damageMitigationMinionsMap, rowKey, {
-                    ...base,
-                    account: identity.accountLabel,
-                    profession: identity.profession,
-                    minion: String(minionName || 'Unknown')
-                });
-                Object.values(skillMap as any).forEach((entry: any) => {
-                    addMitigationTotals(row.mitigationTotals, entry);
-                });
-            });
-        });
-    }
-
-    if (!hasMitigationSource || !hasMitigationMinionSource) {
-
-        if (!hasMitigationSource) {
-            squadPlayers.forEach((player: any) => {
-                const entries = player?.totalDamageTaken || [];
-                if (!Array.isArray(entries) || entries.length === 0) return;
-                const identity = getPlayerIdentity(player, splitPlayersByClass);
-                const base = {
-                    account: identity.accountLabel,
-                    name: player.name || identity.accountLabel,
-                    profession: identity.profession
-                };
-                ensureMitigationRow(acc.damageMitigationPlayersMap, identity.key, base);
-                const list = Array.isArray(entries) ? entries[0] : null;
-                list?.forEach((entry: any) => {
-                    if (!entry?.id) return;
-                    const blocked = readNumber(entry.blocked);
-                    const evaded = readNumber(entry.evaded);
-                    const glanced = readNumber(entry.glance ?? entry.glanced);
-                    const missed = readNumber(entry.missed);
-                    const invulned = readNumber(entry.invulned);
-                    const interrupted = readNumber(entry.interrupted);
-                    const skillHits = readNumber(entry.hits ?? entry.connectedHits);
-                    const skillId = Number(entry.id);
-                    updateCumulativeCounts(
-                        acc.mitigationCumulativeCounts,
-                        `${identity.key}::${skillId}`,
-                        {
-                            totalHits: skillHits,
-                            blocked,
-                            evaded,
-                            glanced,
-                            missed,
-                            invulned,
-                            interrupted,
-                            totalMitigation: 0,
-                            minMitigation: 0
-                        }
-                    );
+    // Mitigation (unit 8c) -- per-skill outcome counts from native
+    // `by_skill_taken.outcomes` (players) and `blocks.minions` (minions),
+    // valued later against the curated enemies' per-skill damage
+    // (`precomputeGlobalEnemySkillStats`). The EI path also accepted a
+    // precomputed `player_damage_mitigation` map; no axilog parse ever
+    // carried one, and it is gone with the EI rows it sat beside.
+    squad.forEach((entity: any) => {
+        const identity = entityIdentity(entity);
+        const base = { account: identity.accountLabel, name: String(entity?.character || identity.accountLabel), profession: identity.profession };
+        if (rowOfDamage(details, entity.id)) {
+            ensureMitigationRow(acc.damageMitigationPlayersMap, identity.key, base);
+            getEntityIncomingSkillDetail(details, entity.id).forEach((row) => {
+                if (!row.skillId) return;
+                updateCumulativeCounts(acc.mitigationCumulativeCounts, `${identity.key}::${row.skillId}`, {
+                    totalHits: row.hits, blocked: row.blocked, evaded: row.evaded, glanced: row.glanced, missed: row.missed,
+                    invulned: row.invulned, interrupted: row.interrupted, totalMitigation: 0, minMitigation: 0,
                 });
             });
         }
-
-        if (!hasMitigationMinionSource) {
-            squadPlayers.forEach((player: any) => {
-                const minions = player?.minions || [];
-                if (!Array.isArray(minions) || minions.length === 0) return;
-                const identity = getPlayerIdentity(player, splitPlayersByClass);
-                const base = {
-                    account: identity.accountLabel,
-                    name: player.name || identity.accountLabel,
-                    profession: identity.profession
-                };
-                minions.forEach((minion: any) => {
-                    const minionEntries = minion?.totalDamageTakenDist || [];
-                    if (!Array.isArray(minionEntries) || minionEntries.length === 0) return;
-                    let minionName = String(minion?.name || 'Unknown').replace(/^Juvenile\s+/i, '') || 'Unknown';
-                    if (minionName.toUpperCase().includes('UNKNOWN')) minionName = 'Unknown';
-                    const rowKey = `${identity.key}::${minionName}`;
-                    ensureMitigationMinionRow(acc.damageMitigationMinionsMap, rowKey, { ...base, minion: minionName });
-                    const list = Array.isArray(minionEntries) ? minionEntries[0] : null;
-                    list?.forEach((entry: any) => {
-                        if (!entry?.id) return;
-                        const blocked = readNumber(entry.blocked);
-                        const evaded = readNumber(entry.evaded);
-                        const glanced = readNumber(entry.glance ?? entry.glanced);
-                        const missed = readNumber(entry.missed);
-                        const invulned = readNumber(entry.invulned);
-                        const interrupted = readNumber(entry.interrupted);
-                        const skillHits = readNumber(entry.hits ?? entry.connectedHits);
-                        const skillId = Number(entry.id);
-                        updateCumulativeCounts(
-                            acc.mitigationMinionCumulativeCounts,
-                            `${rowKey}::${skillId}`,
-                            {
-                                totalHits: skillHits,
-                                blocked,
-                                evaded,
-                                glanced,
-                                missed,
-                                invulned,
-                                interrupted,
-                                totalMitigation: 0,
-                                minMitigation: 0
-                            }
-                        );
-                    });
-                });
+        const minionRows = getEntityMinionTakenRows(details, entity.id);
+        const seenMinions = new Set<string>();
+        minionRows?.forEach((row) => {
+            const rowKey = `${identity.key}::${row.minion}`;
+            if (!seenMinions.has(rowKey)) {
+                seenMinions.add(rowKey);
+                ensureMitigationMinionRow(acc.damageMitigationMinionsMap, rowKey, { ...base, minion: row.minion });
+            }
+            if (!row.skillId) return;
+            updateCumulativeCounts(acc.mitigationMinionCumulativeCounts, `${rowKey}::${row.skillId}`, {
+                totalHits: row.hits, blocked: row.blocked, evaded: row.evaded, glanced: row.glanced, missed: row.missed,
+                invulned: row.invulned, interrupted: row.interrupted, totalMitigation: 0, minMitigation: 0,
             });
-        }
-    }
+        });
+    });
 };
+
+const rowOfDamage = (details: any, entityId: number): any => details?.native?.blocks?.damage?.by_entity?.[String(entityId)] ?? null;
 
 // --- Post-loop finalization ---
 

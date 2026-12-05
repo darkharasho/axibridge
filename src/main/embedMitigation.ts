@@ -3,6 +3,7 @@ import {
     precomputeGlobalEnemySkillStats,
     ingestLogPlayerData,
     finalizePlayerAggregation,
+    hasNativeSquad,
 } from '@axiapps/bridge-metrics';
 
 /**
@@ -15,7 +16,9 @@ import {
 export function buildFightMitigationByAccount(jsonDetails: any): Map<string, number> {
     const result = new Map<string, number>();
     if (!jsonDetails) return result;
-    if (!Array.isArray(jsonDetails.players)) return result;
+    // The aggregator reads the native squad since unit 8c; without one there
+    // is nothing to compute.
+    if (!hasNativeSquad(jsonDetails)) return result;
     try {
         const acc = createPlayerAggregationAccumulators();
         const log = { details: jsonDetails };

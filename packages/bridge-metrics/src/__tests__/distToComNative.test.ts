@@ -8,7 +8,8 @@ import { computePlayerAggregation } from '../computePlayerAggregation';
 // player who never went down scored 0 and Closest to Tag read 0 for the whole squad.
 //
 // The distances DO exist, on the native replay block as `dist_to_com`/`stack_dist`,
-// and `blocks.replay` is in the carry set. These tests pin the native fallback.
+// and `blocks.replay` is in the carry set. Since unit 8c the roster is the native
+// squad and the distance is native only; these tests pin that.
 
 const makePlayer = (overrides: any) => ({
     name: overrides.name,
@@ -90,18 +91,24 @@ describe('Closest to Tag on a native (axilog) parse', () => {
         expect(statOf(result, 'Colon.0003')!.totalDist).toBe(250);
     });
 
-    it('leaves a real EI parse alone — statsAll still wins over native', () => {
+    it('reads native even when an EI statsAll carries a distance (unit 8c: EI rows are not read)', () => {
         const result = aggregate(
             [makePlayer({ name: 'EiPlayer', account: 'EiPlayer.0004', statsAll: [{ distToCom: 300 }] })],
             { 7: { dist_to_com: 999 } },
             [entity(7, 'EiPlayer.0004')],
         );
-        expect(statOf(result, 'EiPlayer.0004')!.totalDist).toBe(300);
+        expect(statOf(result, 'EiPlayer.0004')!.totalDist).toBe(999);
     });
 
-    it('scores 0 rather than inventing a distance when the log carries no native block', () => {
-        const result = aggregate([makePlayer({ name: 'Bare', account: 'Bare.0005' })], {}, []);
+    it('scores 0 (unknown) when the replay block carries no distance for the member', () => {
+        const result = aggregate([makePlayer({ name: 'Bare', account: 'Bare.0005' })], { 7: {} }, [entity(7, 'Bare.0005')]);
         const s = statOf(result, 'Bare.0005');
         expect(s!.totalDist).toBe(0);
+        expect(s!.distCount).toBe(1);
+    });
+
+    it('aggregates nobody when the log carries no native roster', () => {
+        const result = aggregate([makePlayer({ name: 'Bare', account: 'Bare.0006' })], {}, []);
+        expect(statOf(result, 'Bare.0006')).toBeUndefined();
     });
 });
