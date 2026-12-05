@@ -162,18 +162,17 @@ describe('unit 11c sentinels — shared helpers', () => {
         expect(extractSquadGuilds(eiOnly)).toEqual(extractSquadGuildsEi(eiOnly));
     });
 
-    it('kills still read EI targets (native tracks drop deaths that end in a despawn; follow-up 22), native only as a fallback', () => {
+    it('kills read the native tracks only (follow-up 22): EI targets are ignored', () => {
         const enemy = ei.targets.find((t: any) => t.enemyPlayer === true);
         const withEiKill = {
             ...ei,
             targets: ei.targets.map((t: any) => (t === enemy ? { ...t, combatReplayData: { ...(t.combatReplayData ?? {}), dead: [[1000, 2000]] } } : t)),
         };
-        const base = computeCommanderFightData(ei).outcome.kills;
-        expect(computeCommanderFightData(withEiKill).outcome.kills).toBe(base + ((enemy.combatReplayData?.dead ?? []).length > 0 ? 0 : 1));
-        // Without EI targets: the native tracks' dead intervals.
-        const { targets: _t, ...noTargets } = ei;
         const tracks = native.blocks.replay.tracks.by_entity;
         const nativeKills = native.entities.filter((e: any) => e.role === 'enemy_player' && (tracks[e.id]?.dead_intervals ?? []).length > 0).length;
+        expect(computeCommanderFightData(ei).outcome.kills).toBe(nativeKills);
+        expect(computeCommanderFightData(withEiKill).outcome.kills).toBe(nativeKills);
+        const { targets: _t, ...noTargets } = ei;
         expect(computeCommanderFightData(noTargets).outcome.kills).toBe(nativeKills);
     });
 

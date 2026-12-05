@@ -7,19 +7,16 @@ import { getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage'
 import type { CommanderMember } from './shared';
 
 /**
- * Unit 11c: native, except `kills`. Damage out/in are each squad entity's
- * `damage.total` / `damage.taken` (EI's `dpsAll[0].damage` /
- * `defenses[0].damageTaken`); ally deaths are the friendly entities' replay
- * dead intervals.
+ * Native. Damage out/in are each squad entity's `damage.total` /
+ * `damage.taken` (EI's `dpsAll[0].damage` / `defenses[0].damageTaken`); ally
+ * deaths are the friendly entities' replay dead intervals; kills are enemy
+ * players with a dead interval on their native replay track.
  *
- * `kills` still reads EI `targets[].combatReplayData.dead` when the details
- * carry it. Native enemy tracks (`blocks.replay.tracks`) record a dead
- * interval only when the enemy gets back up, so a death that ends in a
- * despawn or at the end of the log is missing: on the 184-fight corpus that
- * undercounts kills in 58 fights. GW2EI (and axilog's EI output) close such
- * an interval at the despawn / log end. Until axilog's native tracks do the
- * same (cutover follow-up 22), the native tracks are only the fallback for
- * details without EI targets.
+ * Kills read EI `targets[].combatReplayData.dead` until follow-up 22: native
+ * tracks used to drop a death that ended in a despawn or at the end of the
+ * log. axilog 1.25.0 keeps those deaths, and on the 184-fight corpus the
+ * native count equals the EI one in every fight. The pre-migration copy is
+ * src/test/legacy/commanderMetricsEi/outcome.ts.
  */
 export function computeOutcome(
   details: any,
@@ -35,15 +32,8 @@ export function computeOutcome(
   verdictChips: CommanderFightData['verdictChips'];
 } {
   // kills: enemy players who have at least one dead interval
-  const eiTargets: any[] | null = Array.isArray(details?.targets) ? details.targets : null;
-  let kills: number;
-  if (eiTargets) {
-    kills = eiTargets.filter((t) => t?.enemyPlayer === true
-      && Array.isArray(t?.combatReplayData?.dead) && t.combatReplayData.dead.length > 0).length;
-  } else {
-    const tracks = getPositionTracks(details);
-    kills = enemyEntities.filter(e => (tracks.get(e.id)?.dead.length ?? 0) > 0).length;
-  }
+  const tracks = getPositionTracks(details);
+  const kills = enemyEntities.filter(e => (tracks.get(e.id)?.dead.length ?? 0) > 0).length;
 
   // squadDeaths = total squad members who died at least once
   const squadDeaths = survival.squadTotal - survival.squadAliveAtEnd;
