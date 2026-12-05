@@ -1981,13 +1981,10 @@ the entity's elite spec (`getEntityProfession`). The oracle asserts the same tot
 and that nothing else in the Commander view differs.
 
 **Kept on EI, and why.**
-- *Commander `kills` (follow-up 22).* This is enemies with a dead interval. Native enemy tracks
-  (`blocks.replay.tracks`) record a dead interval only when the enemy gets back up. A death that ends
-  in a despawn, or is still open at the end of the log, is missing. GW2EI, and axilog's EI output,
-  close those intervals. Reading the tracks would undercount kills in 58 of 184 corpus fights, and
-  none of the other native sources match (squad `killed` credit, or tracks plus down-then-despawn).
-  So `kills` still reads EI `targets[].combatReplayData.dead`, and the tracks are only the fallback
-  for details without EI targets. Every plain `.zevtc` parse carries both.
+- *Commander `kills` (follow-up 22, resolved).* Kept on EI when 11c merged: native enemy tracks
+  recorded a dead interval only when the enemy got back up, which undercounted kills in 58 of 184
+  corpus fights. axilog 1.25.0 closes those intervals the GW2EI way, and `kills` now reads the native
+  tracks only (see "Follow-up 22" below).
 - *`teamMapFromLog`'s `wvWMapData` fallback (Step N).* Native `encounter.teams` already wins, and all
   184 corpus fights have it. The fallback is reached only by details with no native report: old cache
   entries, and `ExpandableLogCard` (11d) colouring EI team ids for them.
@@ -2050,7 +2047,7 @@ until Step N.
 
 | Owner | Reads |
 |---|---|
-| Units 9-11c | none in their files, except Commander `kills` (follow-up 22) and the two Step N fallbacks above |
+| Units 9-11c | none in their files, except the two Step N fallbacks above (Commander `kills` moved in follow-up 22) |
 | 11d | `StatsView.tsx` drill-downs; `ExpandableLogCard.tsx` |
 | Not migrated | the special-buff output half (no native source) |
 | Step N | as above, plus `teamMapFromLog`'s `wvWMapData` and `extractSquadGuilds`' `players[]` fallbacks (details with no native report) |
@@ -2149,10 +2146,27 @@ nothing. Every other migrated surface already behaves this way.
 |---|---|
 | Step N: parser, cache and plumbing | `src/main/axilogParser.ts` (the EI compat shim); `detailsProcessing.ts` (pruning, `boonsAppliedCount`, the dashboard summary from `players`/`targets`/`success`, timestamps); `skillNameCache.ts` (`skillMap`/`buffMap`); `index.ts` (`fightName` for the main-process fight label, `combatReplayMetaData` cache check, `fightName`/`encounterDuration` on import); `access.ts` (`recordedBy`, `players`); `dpsReportCache.ts`; `shareReplayStrip.ts` (prunes `combatReplayData` in a share payload); `useUploadListeners.ts` (`players.length`); `useStatsAggregationWorker.ts` (prunes `players`); `frameCache/frameKey.ts`; `slice/frameLabels.ts` seed (`fightName`, `durationMS`) |
 | Step N: fallbacks for details with no native report | `teamMapFromLog`'s `wvWMapData`; `extractSquadGuilds`' `players[]`; `buildShareReport`'s `players` gate; `timestampUtils`' `timeStart*`/`timeEnd*` after the native start; `dashboardUtils`' `encounterDuration`/`durationMS`/`timeStart*` label fallbacks; `labelUtils.resolveMapName`'s `fightName` after the native zone; the `details.success` fallback after the native outcome in `getFightOutcome`, `computeFightBreakdown`, `computeTagDistanceDeaths`, `incrementalAggregation`, `computeTimelineAndMapData` |
-| Follow-up 22 | Commander `kills` (`commanderMetrics/outcome.ts`, EI `targets[].combatReplayData.dead`) |
 | No native source | the special-buff output half in `computePlayerAggregation` (`players`, `buffMap`, `activeTimes`, `durationMS`) |
 | Leftover in migrated modules (identical values natively; one mechanical cleanup) | The zone/duration label chain, `details.fightName \|\| log.fightName` and `details.durationMS`, in `computeSpikeDamageData`, `computeStripSpikesData`, `computeAllDamageData`, `computeIncomingStrikeDamageData`, `computeBoonTimeline`, `computeBoonUptimeTimeline`, `computeHealEffectivenessData`, `computeEnemyAttention`, `computeRotationTimeline`, `computeCommanderStats`, `computeFightDiffMode`, `computeSkillUsageData` (its `label`), plus the `durationMS` bucket counts in the spike, incoming-strike and all-damage modules. They share the frame-label seed's `fullLabel` chain, so they move together (proposed follow-up 23). |
 | Dead after 11d | The EI player-row helper libraries in bridge-metrics (`dashboardMetrics`' `getPlayer*`/`getTargetStatTotal`/`createDistanceToTagResolver`, `combatMetrics`' EI `compute*` and `applySquadStabilityGeneration`) have no production caller left; `partitionSquadPlayers` only `detailsProcessing` (Step N). Delete at Step N. |
+
+### Follow-up 22 — Commander kills from native (2026-12-05)
+
+**axilog 1.25.0.** `build_intervals` closed a dead interval only on the next "up". A death followed by
+a despawn, by the end of the log, or by another down or death was dropped. It now closes like GW2EI:
+at the next down or death, at the despawn (the death is kept), or at the last event in the log. Open
+downs and disconnects at the end are still dropped, as before. The fix is in the shared code, so it
+also changes squad and ally players: across the corpus 118 player deaths in 54 fights are now kept
+(they were missing from both the native report and axilog's EI output), and `active_ms` changes for
+71 players because dead time is no longer counted as active.
+
+**Corpus (184 fights), enemy kills.** Native tracks before: 719; after: 845; EI targets: 845. Fights
+where native and EI differ: 58 before, 0 after.
+
+**AxiBridge.** `commanderMetrics/outcome.ts` counts enemies with a native dead interval and no longer
+reads EI `targets`. The legacy copy stays in `src/test/legacy/commanderMetricsEi/outcome.ts`; the 11c
+oracle compares them on the full corpus: `unit11c.commander` is 15255/15255 at axilog 1.25.0, with
+no new allowlist entry. AxiBridge requires `@axiapps/axilog` 1.25.0.
 
 ---
 
@@ -2305,10 +2319,8 @@ Gates:
     cannot colour reads `unknown`, the same as no team, so the Discord split-by-team embed falls
     back to the combined summary where EI showed an "Unknown team" (12 of 184 corpus fights; unit
     10).
-22. **Ask axilog to close enemy dead intervals at a despawn / the end of the log** in
-    `blocks.replay.tracks` (GW2EI's `GetStatus` does; axilog's EI output follows it). Until then the
-    Commander view's `kills` reads EI `targets[].combatReplayData.dead` (unit 11c): the native tracks
-    miss deaths that never get back up, undercounting kills in 58 of 184 corpus fights.
+22. ~~**Ask axilog to close enemy dead intervals at a despawn / the end of the log.**~~ Done in
+    axilog 1.25.0; Commander `kills` reads native (see "Follow-up 22").
 23. **Move the zone/duration label chain to native** in the twelve aggregator modules listed under
     unit 11d (`details.fightName || log.fightName`, `details.durationMS`) together with the
     frame-label seed's `fullLabel` chain. Values are identical natively; it is the last EI read in
