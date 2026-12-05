@@ -3,21 +3,16 @@ import { useParticleEffect, PRESETS } from './particles';
 import { motion, AnimatePresence } from 'framer-motion';
 import { EASE, DURATION } from './motion';
 import { ChevronDown, ChevronUp, ExternalLink, Share2, Trash2 } from 'lucide-react';
-import { getPlayerDamage, getPlayerDps, getPlayerDownsTaken, getPlayerDeaths, getPlayerDamageTaken, getPlayerDodges, getPlayerMissed, getPlayerBlocked, getPlayerEvaded, getPlayerInvulned, getPlayerResurrects, createDistanceToTagResolver, getTargetStatTotal } from '../shared/dashboardMetrics';
-import { applySquadStabilityGeneration as applyStabilityGeneration, computeIncomingDisruptions as getIncomingDisruptions, computeDownContribution as getPlayerDownContribution, computeOutgoingCrowdControl as getPlayerOutgoingCrowdControl, computeSquadBarrier as getPlayerSquadBarrier, computeSquadHealing as getPlayerSquadHealing } from '../shared/combatMetrics';
-import { Player } from '../shared/dpsReportTypes';
 import { DEFAULT_DISRUPTION_METHOD, DEFAULT_EMBED_STATS, DisruptionMethod, IEmbedStatSettings } from './global.d';
 import { getProfessionAbbrev, getProfessionEmoji } from '../shared/professionUtils';
-import { partitionSquadPlayers } from '../shared/playerIdentity';
-import { resolveEnemyClassLabel } from '../shared/computePlayerAggregation';
 import { getProfessionIconPath } from './classIconUtils';
 import { TIMESTAMP_MS_THRESHOLD } from '../shared/constants';
 import { useLogDetails } from './cache/useLogDetails';
 import { buildFightLabelV2, computeFightAvgPosition } from '../shared/mapUtils';
-import { getWvwTeamColor, teamMapFromLog, WVW_TEAM_COLOR_META, WVW_TEAM_COLOR_ORDER, type WvwTeamColor } from '../shared/wvwTeams';
+import { WVW_TEAM_COLOR_META } from '../shared/wvwTeams';
 import { detailsHaveAxilogData } from './stats/utils/axilogCoverage';
 import { shareIdentity } from '../shared/shareIdentity';
-import { deriveReviveLogSummary, reviveePlayerKey, type ReviveLogSummary } from '@axiapps/bridge-metrics';
+import { buildLogCardData } from './logCardData';
 
 // Track which logs have already played their arrival/success animations (survives virtualization remounts)
 const seenArrivalIds = new Set<string>();
@@ -27,13 +22,6 @@ const seenSuccessIds = new Set<string>();
 // through the knob .axi-panel--tile reads, since a padding utility loses to it.
 const SUMMARY_TILE_STYLE = { '--axi-panel-pad': '14px 16px' } as CSSProperties;
 
-// `deriveReviveLogSummary` walks the whole roster's rotation/replay data --
-// skip it entirely when the Revives column is disabled.
-const EMPTY_REVIVE_SUMMARY: ReviveLogSummary = {
-    hasData: false, downs: 0, recovered: 0, died: 0,
-    byKind: { hand: 0, utility: 0, self: 0, unattributed: 0 },
-    players: new Map(), utilities: new Map(), iolRevives: [],
-};
 
 interface ExpandableLogCardProps {
     log: any;
@@ -62,32 +50,17 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
     );
     const details = cachedDetails || {};
     const shouldComputeDetails = isExpanded;
-    const allPlayers: Player[] = Array.isArray(details.players) ? details.players : [];
-    const allTargets = Array.isArray(details.targets) ? details.targets : [];
-    const { squadPrimaries, pugPrimaries } = partitionSquadPlayers(allPlayers);
-    const players: Player[] = shouldComputeDetails ? allPlayers : [];
-    const targets = shouldComputeDetails ? allTargets : [];
     const settings = embedStatSettings || DEFAULT_EMBED_STATS;
     const method = disruptionMethod || DEFAULT_DISRUPTION_METHOD;
-    const squadPlayers = shouldComputeDetails ? players.filter((p: any) => !p.notInSquad) : [];
-    const nonSquadPlayers = shouldComputeDetails ? players.filter((p: any) => p.notInSquad) : [];
     const splitEnemiesByTeam = Boolean((log as any)?.splitEnemiesByTeam);
-
-    const normalizeTeamId = (raw: any): number | null => {
-        const value = raw?.teamID ?? raw?.teamId ?? raw?.team;
-        const numeric = Number(value);
-        return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
-    };
-    const resolveTargetProfession = (target: any): string => {
-        const direct = String(target?.profession || '').trim();
-        if (direct) return direct;
-        const name = String(target?.name || '').trim();
-        if (!name) return '';
-        const match = name.match(/^(.+?)\s+pl-\d+$/i);
-        if (match?.[1]) return match[1].trim();
-        return '';
-    };
-
+    // Unit 11d: everything the card shows is shaped from the native report by
+    // `buildLogCardData` (a pure function the oracle and corpus compare against
+    // the pre-migration EI shaping, src/test/legacy/logCardDataEi.ts).
+    const cardData = buildLogCardData(details, log, {
+        method,
+        showResurrects: Boolean(settings.showResurrects),
+        compute: shouldComputeDetails,
+    });
     const isQueued = log.status === 'queued';
     const isPending = log.status === 'pending';
     const isParsing = log.status === 'parsing';
@@ -103,7 +76,7 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
     const isCalculating = log.status === 'calculating' || (log.status === 'success' && detailsLoading);
     // Headline total must be distinct people, not raw players[] entries (one
     // person can appear as several entries via relog/build swap/subgroup move).
-    const playerCount = allPlayers.length > 0 ? (squadPrimaries.length + pugPrimaries.length) : (log.playerCount ?? 0);
+    const playerCount = cardData.playerCount;
     const statusLabel = isQueued ? 'Queued'
         : isPending ? 'Pending'
             : isParsing ? 'Parsing log locally'
@@ -123,8 +96,8 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
                                     : 'success';
     const isCancellable = Boolean(detailsNotReady && !isExpanded && onCancel && (isQueued || isPending || isParsing || isUploading || isRetrying));
     const canRemove = Boolean(onRemove && !isCancellable);
-    const squadDisplayCount = squadPrimaries.length;
-    const nonSquadDisplayCount = pugPrimaries.length;
+    const squadDisplayCount = cardData.squadCount;
+    const nonSquadDisplayCount = cardData.nonSquadCount;
     const [relativeNow, setRelativeNow] = useState(() => Date.now());
     useEffect(() => {
         const timer = window.setInterval(() => {
@@ -215,7 +188,7 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
                 return value > TIMESTAMP_MS_THRESHOLD ? value : value * 1000;
             }
         }
-        return parseFilenameTimestampMs(log.filePath) || parseFilenameTimestampMs(log.fightName) || parseFilenameTimestampMs(details.fightName);
+        return parseFilenameTimestampMs(log.filePath) || parseFilenameTimestampMs(log.fightName);
     };
     const formattedTime = () => {
         const ts = resolveTimestampMs();
@@ -248,9 +221,8 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
     const borderlandLabel = () => {
         // Prefer pre-computed label from main process (includes nearest landmark).
         if (log.fightLabel) return log.fightLabel;
-        // Fallback: build from whatever zone/details are available.
-        const zone = details.fightName || log.fightName || details.mapName || details.map
-            || details.location || details.zoneName || details.zone || '';
+        // Fallback: the native encounter's zone, else the log record's.
+        const zone = cardData.zone;
         if (zone) {
             return buildFightLabelV2({ zone, avgPosition: computeFightAvgPosition(details) });
         }
@@ -309,379 +281,16 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
     const lacksAxilogData = Object.keys(details).length > 0
         ? !detailsHaveAxilogData(details)
         : Boolean(log.parseSource) && log.parseSource !== 'axilog';
-    const formatDurationFromMs = (ms: number) => {
-        const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-        const hours = Math.floor(totalSeconds / 3600);
-        const minutes = Math.floor((totalSeconds % 3600) / 60);
-        const seconds = totalSeconds % 60;
-        if (hours > 0) {
-            return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-        }
-        return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    };
-    const resolveEncounterDuration = () => {
-        // Check all available sources: useLogDetails cache and log top-level
-        const direct = [details.encounterDuration, log.encounterDuration]
-            .find((value) => typeof value === 'string' && value.trim().length > 0);
-        if (direct) {
-            const text = String(direct).trim();
-            // Normalize "Xm Ys" → "MM:SS"
-            const minuteSecondMatch = text.match(/(\d+)\s*m(?:in)?\s*(\d+)\s*s/i);
-            if (minuteSecondMatch) {
-                const minutes = Number(minuteSecondMatch[1]);
-                const seconds = Number(minuteSecondMatch[2]);
-                if (Number.isFinite(minutes) && Number.isFinite(seconds)) {
-                    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-                }
-            }
-            return text;
-        }
+    const encounterDurationLabel = cardData.durationLabel;
 
-        const rawDuration = [details.duration, log.duration]
-            .find((value) => typeof value === 'string' && value.trim().length > 0);
-        if (rawDuration) {
-            const text = String(rawDuration).trim();
-            const minuteSecondMatch = text.match(/(\d+)\s*m(?:in)?\s*(\d+)\s*s/i);
-            if (minuteSecondMatch) {
-                const minutes = Number(minuteSecondMatch[1]);
-                const seconds = Number(minuteSecondMatch[2]);
-                if (Number.isFinite(minutes) && Number.isFinite(seconds)) {
-                    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-                }
-            }
-            return text;
-        }
-
-        const durationMs = Number(details.durationMS ?? log.durationMS);
-        if (Number.isFinite(durationMs) && durationMs > 0) {
-            return formatDurationFromMs(durationMs);
-        }
-
-        return null;
-    };
-    const encounterDurationLabel = resolveEncounterDuration();
-
-    // --- Stats Calculation ---
-    let totalDps = 0;
-    let totalDmg = 0;
-    let totalDowns = 0;
-    let totalDeaths = 0;
-    let totalDmgTaken = 0;
-
-    let totalMiss = 0;
-    let totalBlock = 0;
-    let totalEvade = 0;
-    let totalDodge = 0;
-
-    let squadDps = 0;
-    let squadDmg = 0;
-    let squadDowns = 0;
-    let squadDeaths = 0;
-    let squadCC = 0;
-    let squadResurrects = 0;
-
-    let totalCCTaken = 0;
-    let totalCCMissed = 0;
-    let totalCCBlocked = 0;
-
-    let totalStripsTaken = 0;
-    let totalStripsMissed = 0;
-    let totalStripsBlocked = 0;
-    let enemyDowns = 0;
-    let enemyDeaths = 0;
-    let enemyCount = 0;
-    let enemyDps = 0;
-
-    const buildClassCounts = (list: Player[]) => {
-        const counts: Record<string, number> = {};
-        list.forEach((p: any) => {
-            const prof = p.profession || 'Unknown';
-            counts[prof] = (counts[prof] || 0) + 1;
-        });
-        return Object.entries(counts)
-            .filter(([, count]) => count > 0)
-            .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
-            .map(([profession, count]) => ({ profession, count }));
-    };
-
-    let squadClassCounts: Array<{ profession: string; count: number }> = [];
-    let enemyClassCounts: Array<{ profession: string; count: number }> = [];
-    type TeamSummaryStats = {
-        teamId: number;
-        color: WvwTeamColor;
-        count: number;
-        dmg: number;
-        dps: number;
-        downs: number;
-        kills: number;
-    };
-    type TeamClassSummary = {
-        teamId: number;
-        color: WvwTeamColor;
-        classes: Array<{ profession: string; count: number }>;
-    };
-    let enemyTeamSummaryStats: TeamSummaryStats[] = [];
-    let enemyTeamClassSummaries: TeamClassSummary[] = [];
-
-    if (shouldComputeDetails) {
-        applyStabilityGeneration(players, { durationMS: details.durationMS, buffMap: details.buffMap });
-        players.forEach((p: any) => {
-            const isSquad = !p.notInSquad;
-            totalDps += getPlayerDps(p);
-            totalDmg += getPlayerDamage(p);
-            if (isSquad) {
-                squadDps += getPlayerDps(p);
-                squadDmg += getPlayerDamage(p);
-                squadCC += getPlayerOutgoingCrowdControl(p, method);
-                squadResurrects += getPlayerResurrects(p);
-            }
-            totalDowns += getPlayerDownsTaken(p);
-            totalDeaths += getPlayerDeaths(p);
-            totalDmgTaken += getPlayerDamageTaken(p);
-            if (isSquad) {
-                squadDowns += getPlayerDownsTaken(p);
-                squadDeaths += getPlayerDeaths(p);
-            }
-            totalMiss += getPlayerMissed(p);
-            totalBlock += getPlayerBlocked(p);
-            totalEvade += getPlayerEvaded(p);
-            totalDodge += getPlayerDodges(p);
-
-            const pStats = getIncomingDisruptions(p, method);
-            totalCCTaken += pStats.cc.total;
-            totalCCMissed += pStats.cc.missed;
-            totalCCBlocked += pStats.cc.blocked;
-
-            totalStripsTaken += pStats.strips.total;
-            totalStripsMissed += pStats.strips.missed;
-            totalStripsBlocked += pStats.strips.blocked;
-        });
-
-        // Calculate Enemy (Target) Stats - how many times WE downed/killed them
-        // We aggregate from player statsTargets, which records what each player did to targets
-        targets.forEach((t: any) => {
-            if (!t.isFake) enemyCount++;
-        });
-        if (enemyCount === 0) {
-            enemyCount = pugPrimaries.length;
-        }
-
-        // Aggregate downed/killed from statsTargets
-        players.forEach((p: any) => {
-            if (p.notInSquad) return; // Only count squad contributions
-            enemyDowns += getTargetStatTotal(p, 'downed');
-            enemyDeaths += getTargetStatTotal(p, 'killed');
-        });
-
-        // Calculate enemy DPS (damage they dealt to us per second)
-        const durationSec = (details.durationMS || 0) / 1000 || 1;
-        enemyDps = Math.round(totalDmgTaken / durationSec);
-
-        squadClassCounts = buildClassCounts(squadPrimaries);
-        enemyClassCounts = (() => {
-            const fromPlayers: Record<string, number> = {};
-            pugPrimaries.forEach((p: any) => {
-                const prof = String(p?.profession || '').trim();
-                if (prof) fromPlayers[prof] = (fromPlayers[prof] || 0) + 1;
-            });
-
-            const fromTargets: Record<string, number> = {};
-            const seenEnemyIdsInFight = new Set<string>();
-            targets.forEach((t: any) => {
-                if (t?.isFake) return;
-                if (t?.enemyPlayer === false) return;
-                const rawName = t?.name || 'Unknown';
-                const rawId = t?.instanceID ?? t?.instid ?? t?.id ?? rawName;
-                const nameText = String(rawName);
-                const nameInstanceMatch = nameText.match(/\bpl-(\d+)\b/i);
-                let idKey = '';
-                if (nameInstanceMatch?.[1]) {
-                    idKey = `pl-${nameInstanceMatch[1]}`;
-                } else if (rawId !== undefined && rawId !== null && rawId !== '' && Number(rawId) > 0) {
-                    // Include name with id because some logs reuse ids across multiple targets.
-                    idKey = `id-${String(rawId)}-${nameText}`;
-                } else {
-                    idKey = nameText;
-                }
-                if (seenEnemyIdsInFight.has(idKey)) return;
-                seenEnemyIdsInFight.add(idKey);
-
-                // Group by PROFESSION, never by `name` -- a WvW target's name
-                // is the player's rank title ("Gold Invader"), not a class.
-                const label = resolveEnemyClassLabel(t);
-                fromTargets[label] = (fromTargets[label] || 0) + 1;
-            });
-
-            const playerTotal = Object.values(fromPlayers).reduce((sum, count) => sum + count, 0);
-            const targetTotal = Object.values(fromTargets).reduce((sum, count) => sum + count, 0);
-            const minExpectedFromPlayers = Math.max(3, Math.floor(enemyCount * 0.6));
-            const usePlayerCounts = playerTotal > 0 && (enemyCount === 0 || playerTotal >= minExpectedFromPlayers || targetTotal === 0);
-            const counts = usePlayerCounts ? fromPlayers : fromTargets;
-
-            return Object.entries(counts)
-                .filter(([, count]) => count > 0)
-                .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
-                .map(([profession, count]) => ({ profession, count }));
-        })();
-
-        const allyTeamIds = new Set<number>();
-        squadPlayers.forEach((player: any) => {
-            const teamId = normalizeTeamId(player);
-            if (teamId !== null) allyTeamIds.add(teamId);
-        });
-
-        const enemyTeamCountMap = new Map<number, number>();
-        const enemyTeamDmgMap = new Map<number, number>();
-        const enemyTeamDmgFallbackMap = new Map<number, number>();
-        const enemyTeamDownsMap = new Map<number, number>();
-        const enemyTeamKillsMap = new Map<number, number>();
-        const enemyTeamClassMap = new Map<number, Record<string, number>>();
-
-        const targetIndexTeamId = new Map<number, number>();
-        const seenTargetIdsByTeam = new Map<number, Set<string>>();
-        // Mirrors computeEnemyTeamBreakdown in discord.ts: one untagged enemy
-        // makes the per-team split incomplete, so fall back to the combined box.
-        let hasUntaggedEnemy = false;
-        targets.forEach((target: any, index: number) => {
-            if (target?.isFake) return;
-            if (target?.enemyPlayer === false) return;
-            const teamId = normalizeTeamId(target);
-            if (teamId === null) {
-                hasUntaggedEnemy = true;
-                return;
-            }
-            if (allyTeamIds.has(teamId)) return;
-            targetIndexTeamId.set(index, teamId);
-
-            const rawName = String(target?.name || `target-${index}`);
-            const rawId = target?.instanceID ?? target?.instid ?? target?.id ?? rawName;
-            const uniqueKey = String(rawId ?? rawName);
-            if (!seenTargetIdsByTeam.has(teamId)) {
-                seenTargetIdsByTeam.set(teamId, new Set());
-            }
-            const seen = seenTargetIdsByTeam.get(teamId)!;
-            if (!seen.has(uniqueKey)) {
-                seen.add(uniqueKey);
-                enemyTeamCountMap.set(teamId, (enemyTeamCountMap.get(teamId) || 0) + 1);
-            }
-            const targetDamage = Number(target?.dpsAll?.[0]?.damage || 0);
-            if (targetDamage > 0) {
-                enemyTeamDmgMap.set(teamId, (enemyTeamDmgMap.get(teamId) || 0) + targetDamage);
-            }
-
-            const profession = resolveTargetProfession(target);
-            if (profession) {
-                if (!enemyTeamClassMap.has(teamId)) {
-                    enemyTeamClassMap.set(teamId, {});
-                }
-                const classes = enemyTeamClassMap.get(teamId)!;
-                classes[profession] = (classes[profession] || 0) + 1;
-            }
-        });
-
-        nonSquadPlayers.forEach((player: any) => {
-            const teamId = normalizeTeamId(player);
-            if (teamId === null || allyTeamIds.has(teamId)) return;
-            if (!enemyTeamCountMap.has(teamId)) {
-                enemyTeamCountMap.set(teamId, 0);
-            }
-            enemyTeamCountMap.set(teamId, (enemyTeamCountMap.get(teamId) || 0) + 1);
-            const playerDamage = getPlayerDamage(player);
-            if (playerDamage > 0) {
-                enemyTeamDmgFallbackMap.set(teamId, (enemyTeamDmgFallbackMap.get(teamId) || 0) + playerDamage);
-            }
-            const profession = String(player?.profession || '').trim();
-            if (profession) {
-                if (!enemyTeamClassMap.has(teamId)) {
-                    enemyTeamClassMap.set(teamId, {});
-                }
-                const classes = enemyTeamClassMap.get(teamId)!;
-                if (classes[profession] === undefined) {
-                    classes[profession] = 1;
-                }
-            }
-        });
-        enemyTeamDmgFallbackMap.forEach((fallbackDamage, teamId) => {
-            const targetDamage = enemyTeamDmgMap.get(teamId) || 0;
-            if (targetDamage <= 0 && fallbackDamage > 0) {
-                enemyTeamDmgMap.set(teamId, fallbackDamage);
-            }
-        });
-
-        squadPlayers.forEach((player: any) => {
-            if (!Array.isArray(player?.statsTargets)) return;
-            player.statsTargets.forEach((targetStats: any, index: number) => {
-                if (!Array.isArray(targetStats) || targetStats.length === 0) return;
-                const teamId = targetIndexTeamId.get(index);
-                if (teamId === undefined) return;
-                const phase = targetStats[0] || {};
-                enemyTeamDownsMap.set(teamId, (enemyTeamDownsMap.get(teamId) || 0) + (phase.downed || 0));
-                enemyTeamKillsMap.set(teamId, (enemyTeamKillsMap.get(teamId) || 0) + (phase.killed || 0));
-            });
-        });
-
-        const wvwTeamMap = teamMapFromLog(details);
-        enemyTeamSummaryStats = Array.from(new Set<number>([
-            ...enemyTeamCountMap.keys(),
-            ...enemyTeamDmgMap.keys(),
-            ...enemyTeamDownsMap.keys(),
-            ...enemyTeamKillsMap.keys()
-        ]))
-            .map((teamId) => {
-                const dmg = enemyTeamDmgMap.get(teamId) || 0;
-                return {
-                    teamId,
-                    color: getWvwTeamColor(teamId, wvwTeamMap),
-                    count: enemyTeamCountMap.get(teamId) || 0,
-                    dmg,
-                    dps: Math.round(dmg / durationSec),
-                    downs: enemyTeamDownsMap.get(teamId) || 0,
-                    kills: enemyTeamKillsMap.get(teamId) || 0
-                };
-            })
-            .sort((a, b) => WVW_TEAM_COLOR_ORDER.indexOf(a.color) - WVW_TEAM_COLOR_ORDER.indexOf(b.color));
-        if (hasUntaggedEnemy) enemyTeamSummaryStats = [];
-
-        enemyTeamClassSummaries = enemyTeamSummaryStats.map((entry) => {
-            const classCounts = enemyTeamClassMap.get(entry.teamId) || {};
-            const classes = Object.entries(classCounts)
-                .filter(([, count]) => count > 0)
-                .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
-                .map(([profession, count]) => ({ profession, count }));
-            return { teamId: entry.teamId, color: entry.color, classes };
-        });
-    }
-
-    // Resolves against the native replay block as well as `statsAll`: an axilog
-    // parse populates no distance scalars in `statsAll`.
-    const resolveDistanceToTag = createDistanceToTagResolver(details);
-    const getDistanceToTag = (p: any) => resolveDistanceToTag(p) ?? 0;
-    // Derived once per log (not per player) and skipped entirely when the stat
-    // is disabled -- `deriveReviveLogSummary` walks the whole roster's
-    // rotation/replay data. `reviveSummary.hasData` is false when this log
-    // lacks that data -- the Revives column must be omitted entirely then,
-    // never rendered as a fabricated 0.
-    const reviveSummary = settings.showResurrects ? deriveReviveLogSummary(details) : EMPTY_REVIVE_SUMMARY;
-    // `reviveSummary.players` is keyed by identity, so a relog/build-swap
-    // duplicate `players[]` entry would otherwise re-render the SAME merged
-    // total under a second row. Credit only the first roster entry seen for
-    // each key.
-    const revivesCanonicalEntryByKey = new Map<string, any>();
-    allPlayers.forEach((entry: any) => {
-        if (entry?.notInSquad) return;
-        const key = reviveePlayerKey(entry);
-        if (!revivesCanonicalEntryByKey.has(key)) revivesCanonicalEntryByKey.set(key, entry);
-    });
-    const getRevivesCompleted = (p: any) => {
-        const key = reviveePlayerKey(p);
-        if (revivesCanonicalEntryByKey.get(key) !== p) return 0;
-        const counts = reviveSummary.players.get(key);
-        return counts ? counts.handRevives + counts.utilityRevives : 0;
-    };
-    const getBreakbarDamage = (p: any) => p.dpsAll?.[0]?.breakbarDamage || 0;
-    const getDamageTaken = (p: any) => p.defenses?.[0]?.damageTaken || 0;
-    const getDeaths = (p: any) => p.defenses?.[0]?.deadCount || 0;
-    const getDodges = (p: any) => getPlayerDodges(p);
+    // --- Stats (shaped by buildLogCardData) ---
+    const {
+        totalDmgTaken, totalMiss, totalBlock, totalEvade, totalDodge,
+        squadDps, squadDmg, squadDowns, squadDeaths,
+        totalCCTaken, totalCCMissed, totalCCBlocked, totalStripsTaken, totalStripsMissed, totalStripsBlocked,
+        enemyDowns, enemyDeaths, enemyCount, enemyDps,
+    } = cardData.totals;
+    const { squadClassCounts, enemyClassCounts, enemyTeamSummaryStats, enemyTeamClassSummaries } = cardData;
 
     const clampTopRows = (value: number) => Math.min(10, Math.max(1, Math.floor(value)));
     const maxTopRows = clampTopRows(settings.maxTopListRows ?? 5);
@@ -789,12 +398,10 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
     };
 
     // Helper for rendering top lists
-    const TopList = ({ title, sortFn, valFn, fmtVal, fullHeight }: { title: string, sortFn: (a: any, b: any) => number, valFn: (p: any) => any, fmtVal: (v: any) => string, fullHeight?: boolean }) => {
-        const top = [...squadPlayers].sort(sortFn).slice(0, maxTopRows);
-        const hasData = top.some(p => {
-            const val = valFn(p);
-            return val > 0 || (typeof val === 'string' && val !== '0');
-        });
+    const TopList = ({ title, fmtVal, fullHeight }: { title: string, fmtVal: (v: any) => string, fullHeight?: boolean }) => {
+        const top = (cardData.topLists[title] ?? []).slice(0, maxTopRows);
+        const valFn = (p: { value: number }) => p.value;
+        const hasData = top.some(p => valFn(p) > 0);
 
         return (
             <div className={`axi-panel axi-panel--tile ${fullHeight ? 'h-full' : ''}`}>
@@ -803,7 +410,7 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
                     <div className={`font-mono space-y-1 axi-ink-dim ${fullHeight ? 'text-base' : 'text-[10px]'}`}>
                         {top.map((p, i) => {
                             const val = valFn(p);
-                            if (val <= 0 && (typeof val !== 'string' || val === '0')) return null;
+                            if (val <= 0) return null;
                             return (
                                 <div key={`${p.account}-${i}`} className="flex justify-between gap-2 border-b axi-edge-rule last:border-0 pb-0.5">
                                     <span className="flex-1 min-w-0 flex items-center gap-2">
@@ -826,7 +433,7 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
                                             </span>
                                         )}
                                         <span className="truncate">
-                                            {p.name || p.character_name || p.account}
+                                            {p.name || p.account}
                                         </span>
                                     </span>
                                     <span className="text-right shrink-0 font-bold axi-ink-meta">{fmtVal(val)}</span>
@@ -845,137 +452,99 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
         {
             enabled: settings.showDamage,
             title: "Damage",
-            sortFn: (a: any, b: any) => (b.dpsAll?.[0]?.damage || 0) - (a.dpsAll?.[0]?.damage || 0),
-            valFn: (p: any) => p.dpsAll?.[0]?.damage || 0,
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showDownContribution,
             title: "Down Contribution",
-            sortFn: (a: any, b: any) => getPlayerDownContribution(b) - getPlayerDownContribution(a),
-            valFn: (p: any) => getPlayerDownContribution(p),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showHealing,
             title: "Healing",
-            sortFn: (a: any, b: any) => getPlayerSquadHealing(b) - getPlayerSquadHealing(a),
-            valFn: (p: any) => getPlayerSquadHealing(p),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showBarrier,
             title: "Barrier",
-            sortFn: (a: any, b: any) => getPlayerSquadBarrier(b) - getPlayerSquadBarrier(a),
-            valFn: (p: any) => getPlayerSquadBarrier(p),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showCleanses,
             title: "Cleanses",
-            sortFn: (a: any, b: any) => ((b.support?.[0]?.condiCleanse || 0) + (b.support?.[0]?.condiCleanseSelf || 0)) - ((a.support?.[0]?.condiCleanse || 0) + (a.support?.[0]?.condiCleanseSelf || 0)),
-            valFn: (p: any) => (p.support?.[0]?.condiCleanse || 0) + (p.support?.[0]?.condiCleanseSelf || 0),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showBoonStrips,
             title: "Strips",
-            sortFn: (a: any, b: any) => (b.support?.[0]?.boonStrips || 0) - (a.support?.[0]?.boonStrips || 0),
-            valFn: (p: any) => p.support?.[0]?.boonStrips || 0,
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showCC,
             title: "CC",
-            sortFn: (a: any, b: any) => getPlayerOutgoingCrowdControl(b, method) - getPlayerOutgoingCrowdControl(a, method),
-            valFn: (p: any) => getPlayerOutgoingCrowdControl(p, method),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showStability,
             title: "Stability",
-            sortFn: (a: any, b: any) => (b.stabGeneration || 0) - (a.stabGeneration || 0),
-            valFn: (p: any) => p.stabGeneration || 0,
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             // hasData false means this log lacks the rotation/replay data the
             // derivation needs -- omit the column rather than render a
             // fabricated 0 for every player.
-            enabled: settings.showResurrects && reviveSummary.hasData,
+            enabled: settings.showResurrects && cardData.reviveHasData,
             title: "Revives",
-            sortFn: (a: any, b: any) => getRevivesCompleted(b) - getRevivesCompleted(a),
-            valFn: (p: any) => getRevivesCompleted(p),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showDistanceToTag,
             title: "Distance to Tag",
-            sortFn: (a: any, b: any) => getDistanceToTag(a) - getDistanceToTag(b),
-            valFn: (p: any) => getDistanceToTag(p),
             fmtVal: (v: number) => v.toFixed(1)
         },
         {
             enabled: settings.showKills,
             title: "Kills",
-            sortFn: (a: any, b: any) => getTargetStatTotal(b, 'killed') - getTargetStatTotal(a, 'killed'),
-            valFn: (p: any) => getTargetStatTotal(p, 'killed'),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showDowns,
             title: "Downs",
-            sortFn: (a: any, b: any) => getTargetStatTotal(b, 'downed') - getTargetStatTotal(a, 'downed'),
-            valFn: (p: any) => getTargetStatTotal(p, 'downed'),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showBreakbarDamage,
             title: "Breakbar Damage",
-            sortFn: (a: any, b: any) => getBreakbarDamage(b) - getBreakbarDamage(a),
-            valFn: (p: any) => getBreakbarDamage(p),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showDamageTaken,
             title: "Damage Taken",
-            sortFn: (a: any, b: any) => getDamageTaken(b) - getDamageTaken(a),
-            valFn: (p: any) => getDamageTaken(p),
             fmtVal: (v: number) => v.toLocaleString()
         },
         {
             enabled: settings.showDeaths,
             title: "Deaths",
-            sortFn: (a: any, b: any) => getDeaths(b) - getDeaths(a),
-            valFn: (p: any) => getDeaths(p),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showDodges,
             title: "Dodges",
-            sortFn: (a: any, b: any) => getDodges(b) - getDodges(a),
-            valFn: (p: any) => getDodges(p),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showBlocks,
             title: "Blocks",
-            sortFn: (a: any, b: any) => getPlayerBlocked(b) - getPlayerBlocked(a),
-            valFn: (p: any) => getPlayerBlocked(p),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showEvades,
             title: "Evades",
-            sortFn: (a: any, b: any) => getPlayerEvaded(b) - getPlayerEvaded(a),
-            valFn: (p: any) => getPlayerEvaded(p),
             fmtVal: (v: number) => v.toString()
         },
         {
             enabled: settings.showInvulns,
             title: "Invulns",
-            sortFn: (a: any, b: any) => getPlayerInvulned(b) - getPlayerInvulned(a),
-            valFn: (p: any) => getPlayerInvulned(p),
             fmtVal: (v: number) => v.toString()
         }
     ];
@@ -1231,8 +800,6 @@ const ExpandableLogCardBase = forwardRef<HTMLDivElement, ExpandableLogCardProps>
                                         <TopList
                                             key={item.title}
                                             title={item.title}
-                                            sortFn={item.sortFn}
-                                            valFn={item.valFn}
                                             fmtVal={item.fmtVal}
                                         />
                                     ))}
