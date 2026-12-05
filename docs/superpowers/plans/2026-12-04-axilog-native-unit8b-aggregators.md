@@ -62,3 +62,18 @@ Same as unit 8a: oracle equality or a reviewed allowlist entry naming the right 
 
 ### Task 5: `attendance.ts`, corpus check, report, viewer
 - [ ] Record why `attendance.ts` needs no change; `scripts/corpus-oracle/checks/unit8b.ts`; cutover-report entry; `npm run build:viewer`.
+
+---
+
+## Execution notes (2026-12-04)
+
+- Tasks 1-3 shipped as planned; the commander entry is deep-equal to the frozen EI copy with no
+  allowlist entry at all.
+- Task 4 shipped five slices: incoming damage per second, squad composition, replay DPS samples and
+  damage spikes, the damage-modifier catalog (carrying `catalogs.damage_mods` and
+  `damage_mods.personal`), and the detailed-roster gate plus the dead EI boon-table projection; and
+  the fight duration reads `encounter.duration_ms`. The one allowlist entry is same-second spike
+  order.
+- Not done: `fightName` labels and the boon-table `durationMS` fallback (shim fields); the private
+  fight-outcome copies in `computeFightDiffMode`/`computeTimelineAndMapData` (outside this scope).
+- `attendance.ts` confirmed unchanged (reads the published rollup only).
