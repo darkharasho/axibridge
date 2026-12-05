@@ -6,6 +6,7 @@ import {
     extractRotationTimelineFrame, mergeRotationTimelineFrame, finalizeRotationTimeline,
 } from '../computeRotationTimeline';
 import { computeStatsSync } from '../incrementalAggregation';
+import { eiRotationToNative } from '../../../test/nativeSkillStubs';
 
 describe('createRotationTimelineAccumulator', () => {
     it('starts empty and unrecorded', () => {
@@ -20,7 +21,13 @@ describe('createRotationTimelineAccumulator', () => {
 const FIXTURE = resolve(__dirname, '../../../../test-fixtures/ei/20260130-193742.json');
 const loadFixture = () => JSON.parse(readFileSync(FIXTURE, 'utf8'));
 
-const makeLog = (details: any) => ({ filePath: '/logs/fight-1.zevtc', details });
+// Fixtures stay in the EI vocabulary they were written in (the committed EI
+// JSON included); since unit 7 the ingest reads only `details.native`, so each
+// is restated through `eiRotationToNative` and the EI fields are NOT passed on.
+const makeLog = (details: any) => ({
+    filePath: '/logs/fight-1.zevtc',
+    details: { fightName: details.fightName, native: eiRotationToNative(details) },
+});
 
 describe('ingestLogRotationTimeline + decodeRotation', () => {
     it('round-trips every cast in the fixture', () => {
@@ -188,6 +195,32 @@ describe('ingestLogRotationTimeline + decodeRotation', () => {
         expect(fight.palette[0].name).toBe('Real');
     });
 
+    it('skips a squad player whose casts were never collected (casts absent)', () => {
+        const details = {
+            durationMS: 10000, fightName: 'Test', skillMap: { s1: { name: 'Cast' } },
+            players: [
+                { account: 'a.1', name: 'A', profession: 'Guardian', group: 1, activeTimes: [9000] },
+                { account: 'b.1', name: 'B', profession: 'Ranger', group: 2, activeTimes: [9000],
+                  rotation: [{ id: 1, skills: [{ castTime: 10, duration: 5, timeGained: 0 }] }] },
+            ],
+        };
+        const acc = createRotationTimelineAccumulator();
+        ingestLogRotationTimeline(makeLog(details), acc);
+        expect(acc.fights[0].players.map((p) => p.key)).toEqual(['b.1|Ranger']);
+        expect(acc.fights[0].players[0].group).toBe(2);
+    });
+
+    it('keys a negative arcdps id (u32 in native) by its signed id', () => {
+        const details = {
+            durationMS: 10000, fightName: 'Test', skillMap: { 's-2': { name: 'Weapon Swap' } },
+            players: [{ account: 'a.1', name: 'A', profession: 'Guardian', group: 1, activeTimes: [9000],
+                rotation: [{ id: -2, skills: [{ castTime: 10, duration: 0, timeGained: 0 }] }] }],
+        };
+        const acc = createRotationTimelineAccumulator();
+        ingestLogRotationTimeline(makeLog(details), acc);
+        expect(acc.fights[0].palette).toEqual([expect.objectContaining({ id: -2, name: 'Weapon Swap' })]);
+    });
+
     it('skips non-squad players and fights with no rotation at all', () => {
         const details = {
             durationMS: 10000, fightName: 'Test', skillMap: { s1: { name: 'Cast' } },
@@ -312,7 +345,9 @@ describe('rotation timeline slice-sidecar round-trip', () => {
 describe('rotation in the aggregator', () => {
     it('publishes rotationTimelineDrilldown from a real log', () => {
         const details = loadFixture();
-        const { stats } = computeStatsSync({ logs: [makeLog(details)] });
+        // The aggregator's other sections still read EI, so this log carries both.
+        const log = { filePath: '/logs/fight-1.zevtc', details: { ...details, native: eiRotationToNative(details) } };
+        const { stats } = computeStatsSync({ logs: [log] });
         const drilldown = (stats as any).rotationTimelineDrilldown;
         expect(drilldown?.recorded).toBe(true);
         expect(drilldown.fights).toHaveLength(1);

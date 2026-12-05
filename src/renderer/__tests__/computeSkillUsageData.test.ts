@@ -1,59 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { GENERIC_SKILL_ICON } from '@axiapps/bridge-metrics';
 import { computeSkillUsageData } from '../stats/computeSkillUsageData';
+import { eiRotationToNative } from '../../test/nativeSkillStubs';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
-/**
- * The cases below are written in the EI vocabulary they were born in
- * (`players[].rotation`, `skillMap`, `activeTimes`, `durationMS`); since
- * unit 7 the compute reads only `details.native`, so `toNative` restates each
- * fixture as the native container: squad / friendly_player entities,
- * `blocks.rotation.by_entity[id].casts` (one cast per old `skills[]` entry,
- * absent when the old player had no `rotation`), `blocks.replay` active_ms,
- * `encounter.duration_ms`, and `catalogs.skills` keyed by the UNSIGNED id with
- * native spellings (`auto_attack`, `is_*_proc`, omitted when false).
- */
-const toNative = (ei: any) => {
-    const players: any[] = ei.players ?? [];
-    const skills: Record<string, any> = {};
-    for (const [k, v] of Object.entries<any>(ei.skillMap ?? {})) {
-        const id = Number(k.slice(1));
-        const entry: any = { name: v.name };
-        if (v.icon) entry.icon = v.icon;
-        if (typeof v.autoAttack === 'boolean') entry.auto_attack = v.autoAttack;
-        if (v.isTraitProc) entry.is_trait_proc = true;
-        if (v.isGearProc) entry.is_gear_proc = true;
-        if (v.isUnconditionalProc) entry.is_unconditional_proc = true;
-        skills[String(id < 0 ? id + 2 ** 32 : id)] = entry;
-    }
-    const rotation: Record<string, any> = {};
-    const replay: Record<string, any> = {};
-    players.forEach((p, id) => {
-        replay[id] = { active_ms: Array.isArray(p.activeTimes) ? p.activeTimes[0] : 0 };
-        if (!p.rotation) return;
-        rotation[id] = {
-            casts: p.rotation.flatMap((r: any) => (r.skills ?? []).map((sk: any) => ({
-                skill_id: r.id === undefined ? 0 : (r.id < 0 ? r.id + 2 ** 32 : r.id),
-                cast_time_ms: sk.time ?? 0, duration_ms: 0, time_gained_ms: 0, quickness: 0,
-            }))),
-        };
-    });
-    return {
-        fightName: ei.fightName,
-        native: {
-            axilog: { schema: '1.0' },
-            encounter: ei.durationMS === undefined ? {} : { duration_ms: ei.durationMS },
-            entities: players.map((p, id) => ({
-                id, account: p.account, character: p.name, role: p.notInSquad ? 'friendly_player' : 'squad',
-                elite_spec: p.profession,
-            })),
-            catalogs: { skills },
-            blocks: { rotation: { by_entity: rotation }, replay: { by_entity: replay } },
-            coverage: {},
-        },
-    };
-};
+// The cases below are written in the EI vocabulary they were born in; since
+// unit 7 the compute reads only `details.native`, so each fixture is restated
+// through `eiRotationToNative` (see there for the mapping).
+const toNative = (ei: any) => ({ fightName: ei.fightName, native: eiRotationToNative(ei) });
 
 const makeLog = (overrides: Record<string, any> = {}) => ({
     id: 'log-1',

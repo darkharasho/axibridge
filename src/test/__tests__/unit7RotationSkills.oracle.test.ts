@@ -7,6 +7,8 @@ import { type DivergenceAllowlist } from '../axilogOracle';
 import { shimmedOracleFixture } from '../shimmedOracle';
 import { computeSkillUsageData } from '../../renderer/stats/computeSkillUsageData';
 import { computeSkillUsageDataEi } from '../legacy/computeSkillUsageDataEi';
+import { createRotationTimelineAccumulator, ingestLogRotationTimeline, decodeRotation } from '../../renderer/stats/computeRotationTimeline';
+import { ingestLogRotationTimelineEi } from '../legacy/computeRotationTimelineEi';
 
 const ALLOWLIST: DivergenceAllowlist = {
     'skillUsage.autoAttack': {
@@ -15,7 +17,9 @@ const ALLOWLIST: DivergenceAllowlist = {
     },
     'skillUsage.mergedIcon': {
         reason: 'Native is right. A canonical-merged row took the art of whichever id EI pushed first; '
-            + 'native uses the canonical id, else the lowest same-name id with art, else generic. s78312 only.',
+            + 'native uses the canonical id, else the lowest same-name id with art, else generic. s78312 only. '
+            + 'Applies to computeSkillUsageData skill options and the computeRotationTimeline palette (and so '
+            + 'its decoded casts) alike.',
     },
     'skillUsage.order': {
         reason: 'Neither is wrong. players[] follows EI player order vs entity order, and equal-total '
@@ -76,13 +80,13 @@ describe('unit 7 oracle — skill usage', () => {
 });
 
 describe('unit 7 sentinels — skill usage', () => {
-    const { native } = shimmedOracleFixture();
+    const { ei, native } = shimmedOracleFixture();
 
-    it('pushes the record but no players when the cast gate never ran', () => {
+    it('pushes the record but no players when the cast gate never ran (EI rotation still present)', () => {
         const byEntity = Object.fromEntries(Object.entries<any>(native.blocks.rotation.by_entity)
             .map(([id, row]) => [id, { aftercast: row.aftercast }]));
         const n = { ...native, blocks: { ...native.blocks, rotation: { by_entity: byEntity } } };
-        const out = computeSkillUsageData([{ filePath: 'f', details: { native: n } }]);
+        const out = computeSkillUsageData([{ filePath: 'f', details: { ...ei, native: n } }]);
         expect(out.logRecords).toHaveLength(1);
         expect(out.players).toEqual([]);
         expect(out.skillOptions).toEqual([]);
@@ -94,5 +98,53 @@ describe('unit 7 sentinels — skill usage', () => {
             skillMap: { s1: { name: 'X' } },
         } }]);
         expect(out.players).toEqual([]);
+    });
+});
+
+describe('unit 7 oracle — rotation timeline', () => {
+    const { ei, native } = shimmedOracleFixture();
+    const run = (fn: any, details: any) => { const acc = createRotationTimelineAccumulator(); fn({ filePath: 'f', details }, acc); return acc; };
+    const next = run(ingestLogRotationTimeline, { ...ei, native });
+    const prev = run(ingestLogRotationTimelineEi, ei);
+    const decoded = (acc: any, keepIcon: (skillId: number) => boolean = () => true) =>
+        Object.fromEntries(acc.fights[0].players.map((p: any) => [p.key, {
+            group: p.group, displayName: p.displayName, profession: p.profession, activeMs: p.activeMs,
+            casts: decodeRotation(acc.fights[0], p).map((c) => (keepIcon(c.skillId) ? c : { ...c, icon: undefined })),
+        }]));
+
+    it('decodes to the same casts for every player (palette and player order allowlisted)', () => {
+        // Icons compared everywhere except the allowlisted merged row s78312
+        // (skillUsage.mergedIcon): EI's palette took that row's art from
+        // whichever member id a player cast first.
+        expect(ALLOWLIST['skillUsage.mergedIcon']).toBeDefined();
+        const notMerged = (id: number) => id !== 78312;
+        expect(decoded(next, notMerged)).toEqual(decoded(prev, notMerged));
+        expect(next.fights[0].players).toHaveLength(37);
+        const casts = next.fights[0].players.flatMap((p: any) => decodeRotation(next.fights[0], p));
+        expect(casts).toHaveLength(1715);
+        expect(casts.filter((c) => c.interrupted)).toHaveLength(142);
+    });
+
+    it('matches the fight header and the palette as a set', () => {
+        const { palette: np, players: _a, ...nh } = next.fights[0];
+        const { palette: pp, players: _b, ...ph } = prev.fights[0];
+        expect(nh).toEqual(ph);
+        const byId = (p: any[]) => Object.fromEntries(p.map((s) => [s.id, s]));
+        expect(Object.keys(byId(np)).sort()).toEqual(Object.keys(byId(pp)).sort());
+        const iconDiff = np.filter((s: any) => s.icon !== byId(pp)[s.id].icon || s.name !== byId(pp)[s.id].name).map((s: any) => s.id);
+        expect(iconDiff).toEqual([78312]);
+    });
+});
+
+describe('unit 7 sentinels — rotation timeline', () => {
+    const { ei, native } = shimmedOracleFixture();
+
+    it('omits the fight and stays unrecorded when no entity carries casts (EI rotation still present)', () => {
+        const byEntity = Object.fromEntries(Object.entries<any>(native.blocks.rotation.by_entity)
+            .map(([id, row]) => [id, { aftercast: row.aftercast }]));
+        const acc = createRotationTimelineAccumulator();
+        ingestLogRotationTimeline({ filePath: 'f', details: { ...ei, native: { ...native, blocks: { ...native.blocks, rotation: { by_entity: byEntity } } } } }, acc);
+        expect(acc.fights).toEqual([]);
+        expect(acc.recorded).toBe(false);
     });
 });
