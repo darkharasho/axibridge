@@ -70,12 +70,20 @@ import {
 import { squadEntities, getEntityProfession, hasEntityCommanderTag } from '@axiapps/bridge-metrics/nativeRoster';
 import { getEntityDamageSeries, getEntityDamageTakenSeries, getEntityDamageTakenTotal } from '@axiapps/bridge-metrics/nativeDamage';
 import { getDamageModCatalog, getPersonalDamageMods } from '@axiapps/bridge-metrics/nativePlayerTotals';
+import { getEncounterDurationMs } from '@axiapps/bridge-metrics/nativeEncounter';
 import { collectBoonSourceSkills } from '@axiapps/bridge-metrics/nativeBoons';
 import { resolveMapFromDetails, computeFightAvgPosition, buildFightLabelV2 } from '../../shared/mapUtils';
 import { findNearestLandmark } from '../../shared/wvwLandmarks';
 import { TRACKED_REPLAY_STATE_IDS } from '../../shared/replayBuffs';
 import { resolveSquadRoleCommanderAccount } from './utils/squadRoleCommander';
 import type { ReplayFightPayload, ReplayDpsSample, ReplayKillEvent, DamageSpikeEvent, RallyEvent, TargetFocusSample, CcTakenEvent, ReplayTickRate } from './map/replayTypes';
+
+/**
+ * Fight duration from native `encounter.duration_ms` (unit 8b). EI's
+ * `durationMS` has been the parse shim's projection of the same field since
+ * unit 2.
+ */
+const fightDurationMs = (details: any): number => Math.max(0, Number(getEncounterDurationMs(details) ?? 0));
 
 /** Replay member key: account, else character — EI's `account || name`. */
 function memberKey(entity: any): string {
@@ -229,7 +237,7 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
     const fightId = String(log?.id || log?.filePath || `fight-${fightIndex}`);
     const label = buildFightLabelV2({
         zone: String(zone),
-        durationMs: Number(details?.durationMS) || 0,
+        durationMs: fightDurationMs(details),
         avgPosition,
     });
 
@@ -264,7 +272,7 @@ export function buildReplayFightPayload(log: any, fightIndex: number, opts?: { p
         // share near-identical upload times, which picked the wrong "newest".
         timestampMs: resolveFightTimestamp(details, log)
             || Number(log?.uploadTime ? log.uploadTime * 1000 : log?.timestampMs ?? 0),
-        durationMs: Number(details?.durationMS) || 0,
+        durationMs: fightDurationMs(details),
         mapKey,
         mapImageUrl: arena?.image_url ?? null,
         mapSize: arena ? replayCanvas(arena) : null,
@@ -2171,7 +2179,7 @@ export class IncrementalAggregator {
                 label: `F${idx + 1}`,
                 timestamp: resolveFightTimestamp(details, log),
                 mapName: resolveMapName(details, log),
-                duration: formatDurationMs(Number(details?.durationMS || 0)),
+                duration: formatDurationMs(fightDurationMs(details)),
                 parties: partyRows,
                 ...(roleCommanderAccount ? { roleCommanderAccount } : {}),
             }
