@@ -35,6 +35,7 @@
         "preview": "vite preview",
         "dev:web": "vite --config vite.web.config.ts --host 127.0.0.1 --port 4173",
         "fixture:json": "bash scripts/generate-json-fixture.sh",
+        "oracle:corpus": "node scripts/corpus-oracle/run.mjs",
         "audit:boons": "node scripts/boon-validate.js",
         "audit:metrics": "node scripts/metrics-audit.mjs --all",
         "audit:conditions": "node scripts/conditions-audit.mjs --all",
