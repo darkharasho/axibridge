@@ -33,6 +33,20 @@ describe('pairedAxlogPath', () => {
         expect(pairedAxlogPath(path.join(arc, '20261118-200601.zevtc'), always)).toBeNull();
     });
 
+    it('finds the `.axlog` in the `axlog` folder beside `zevtc` (axidps 1.2.5+)', () => {
+        const logs = path.join('docs', 'Guild Wars 2', 'axidps', 'logs');
+        const zevtc = path.join(logs, 'zevtc', '20261118-200601_axidps.zevtc');
+        const own = path.join(logs, 'axlog', '20261118-200601.axlog');
+        expect(pairedAxlogPath(zevtc, (p) => p === own)).toBe(own);
+        const second = path.join(logs, 'zevtc', '20261118-200601_axidps_2.zevtc');
+        const secondOwn = path.join(logs, 'axlog', '20261118-200601_axidps_2.axlog');
+        expect(pairedAxlogPath(second, (p) => p === secondOwn)).toBe(secondOwn);
+        // Beside the `.zevtc` still counts; arcdps's own logs still never pair.
+        const beside = path.join(logs, 'zevtc', '20261118-200601.axlog');
+        expect(pairedAxlogPath(zevtc, (p) => p === beside)).toBe(beside);
+        expect(pairedAxlogPath(path.join(logs, 'zevtc', '20261118-200601.zevtc'), always)).toBeNull();
+    });
+
     it('returns null when the pair is missing on disk', () => {
         expect(pairedAxlogPath(at('20261118-200601_axidps.zevtc'), () => false)).toBeNull();
     });
