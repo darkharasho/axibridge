@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axidpsLogFolders } from '../axidpsFolders';
+import { axidpsArcdpsFolders, axidpsLogFolders, isAxidpsZevtc } from '../axidpsFolders';
 
 const existsOnly = (...paths: string[]) => {
     const set = new Set(paths);
@@ -60,5 +60,42 @@ describe('axidpsLogFolders', () => {
         const docs = '/docs/Guild Wars 2/axidps/logs';
         const logDir = '/docs/Guild Wars 2/axidps/logs/sub';
         expect(axidpsLogFolders(logDir, '/docs', existsOnly(docs))).toEqual([]);
+    });
+});
+
+describe('axidpsArcdpsFolders', () => {
+    it('watches the arcdps sibling of a Windows axidps folder', () => {
+        const logDir = 'C:\\Users\\player\\Documents\\Guild Wars 2\\axidps\\logs\\';
+        const arcdps = 'C:\\Users\\player\\Documents\\Guild Wars 2\\addons\\arcdps\\arcdps.cbtlogs';
+        expect(axidpsArcdpsFolders(logDir, 'D:\\Docs', existsOnly(arcdps))).toEqual([arcdps]);
+    });
+
+    it('watches the arcdps sibling of a Linux axidps folder, case ignored', () => {
+        const logDir = '/pfx/Documents/Guild Wars 2/AxiDPS/logs/';
+        const arcdps = '/pfx/Documents/Guild Wars 2/addons/arcdps/arcdps.cbtlogs';
+        expect(axidpsArcdpsFolders(logDir, '/home/me/Documents', existsOnly(arcdps))).toEqual([arcdps]);
+    });
+
+    it('adds the Documents arcdps folder only for an axidps logDirectory', () => {
+        const docsArc = '/docs/Guild Wars 2/addons/arcdps/arcdps.cbtlogs';
+        expect(axidpsArcdpsFolders('/elsewhere/Guild Wars 2/axidps/logs', '/docs', existsOnly(docsArc))).toEqual([docsArc]);
+        expect(axidpsArcdpsFolders('/somewhere/else', '/docs', () => true)).toEqual([]);
+        expect(axidpsArcdpsFolders(docsArc, '/docs', () => true)).toEqual([]);
+    });
+
+    it('drops missing folders and de-duplicates', () => {
+        expect(axidpsArcdpsFolders('/docs/Guild Wars 2/axidps/logs', '/docs', () => false)).toEqual([]);
+        expect(axidpsArcdpsFolders('/docs/Guild Wars 2/axidps/logs', '/docs', () => true))
+            .toEqual(['/docs/Guild Wars 2/addons/arcdps/arcdps.cbtlogs']);
+    });
+});
+
+describe('isAxidpsZevtc', () => {
+    it('accepts axidps names only', () => {
+        expect(isAxidpsZevtc('/x/20261205-180532_axidps.zevtc')).toBe(true);
+        expect(isAxidpsZevtc('C:\\x\\20261205-180532_axidps_2.ZEVTC')).toBe(true);
+        expect(isAxidpsZevtc('/x/20261205-180532.zevtc')).toBe(false);
+        expect(isAxidpsZevtc('/x/20261205-180532.axlog')).toBe(false);
+        expect(isAxidpsZevtc('/x/20261205-180532_axidps.evtc')).toBe(false);
     });
 });

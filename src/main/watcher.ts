@@ -10,6 +10,8 @@ export interface LogWatcherOptions {
     stabilityMs?: number;
     /** Levels of subdirectory to descend; matches the log picker's scan. */
     maxDepth?: number;
+    /** Only logs this accepts are reported, e.g. axidps's own in arcdps's folder. */
+    accept?: (filePath: string) => boolean;
 }
 
 const isLogFile = (filePath: string) => {
@@ -64,15 +66,17 @@ export class LogWatcher extends EventEmitter {
     private root = '';
     private readonly stabilityMs: number;
     private readonly maxDepth: number;
+    private readonly accept: (filePath: string) => boolean;
     // A path is pending from its first event until it settles or vanishes;
     // the value is null while a stat is in flight.
     private readonly pending = new Map<string, NodeJS.Timeout | null>();
     private readonly emitted = new Set<string>();
 
-    constructor({ stabilityMs = LOG_WRITE_STABILITY_MS, maxDepth = DEFAULT_LOG_SCAN_DEPTH }: LogWatcherOptions = {}) {
+    constructor({ stabilityMs = LOG_WRITE_STABILITY_MS, maxDepth = DEFAULT_LOG_SCAN_DEPTH, accept = () => true }: LogWatcherOptions = {}) {
         super();
         this.stabilityMs = stabilityMs;
         this.maxDepth = maxDepth;
+        this.accept = accept;
     }
 
     public start(logDirectory: string): void {
@@ -184,7 +188,7 @@ export class LogWatcher extends EventEmitter {
     }
 
     private onCandidate(filePath: string): void {
-        if (!isLogFile(filePath) || this.emitted.has(filePath) || this.pending.has(filePath)) return;
+        if (!isLogFile(filePath) || !this.accept(filePath) || this.emitted.has(filePath) || this.pending.has(filePath)) return;
         const subdirectories = path.relative(this.root, filePath).split(path.sep).length - 1;
         if (subdirectories > this.maxDepth) return;
         this.pending.set(filePath, null);
