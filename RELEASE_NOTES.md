@@ -1,5 +1,12 @@
 # Release Notes
 
+Version v3.35.0 — December 5, 2026
+
+## Fixes
+- New AxiDPS fights show up again when AxiBridge watches AxiDPS's log folder (`Guild Wars 2\axidps\logs`). AxiDPS 1.2.2 to 1.2.6 saved the fight log in arcdps's folder and only the `.axlog` in its own, so AxiBridge never saw the fight. It now also watches arcdps's folder next to it for AxiDPS's logs, and leaves arcdps's own logs there alone.
+- Ready for AxiDPS 1.2.7, which keeps everything in `axidps\logs`: fight logs in its `zevtc` folder and `.axlog` files in its `axlog` folder. Point AxiBridge at `axidps\logs` and it finds both.
+- Older `.zevtc` logs from arcdps and AxiDPS still work the same way.
+
 Version v3.34.0 — December 5, 2026
 
 ## Fixes
