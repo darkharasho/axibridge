@@ -72,6 +72,19 @@ describe('LogWatcher', () => {
         expect(detected).toEqual([]);
     });
 
+    it('reports only logs `accept` lets through', async () => {
+        watcher.stop();
+        watcher = new LogWatcher({ stabilityMs: STABILITY_MS, maxDepth: 2, accept: (p) => p.endsWith('_axidps.zevtc') });
+        watcher.on('log-detected', (filePath: string) => detected.push(filePath));
+        watcher.start(root);
+        await settle(50);
+        fs.writeFileSync(path.join(root, '20261205-180000.zevtc'), 'arcdps');
+        const ours = path.join(root, '20261205-180000_axidps.zevtc');
+        fs.writeFileSync(ours, 'axidps');
+        await settle();
+        expect(detected).toEqual([ours]);
+    });
+
     it('reports a log written into a folder created after start', async () => {
         watcher.start(root);
         await settle(50);

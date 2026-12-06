@@ -11,7 +11,7 @@ import { buildFightLabelV2, computeFightAvgPosition } from '../shared/mapUtils';
 import { getEncounterEiFightName } from '@axiapps/bridge-metrics/nativeEncounter';
 import { DEFAULT_DISRUPTION_METHOD, DisruptionMethod } from '../shared/metricsSettings';
 import { LogWatcher } from './watcher'
-import { axidpsLogFolders } from './axidpsFolders'
+import { axidpsArcdpsFolders, axidpsLogFolders, isAxidpsZevtc } from './axidpsFolders'
 import { readFightIdentity } from './fightIdentity'
 import { FightDedupe, duplicateRowUpdate, liveGraceMs } from './fightDedupe'
 import { Uploader, UploadResult } from './uploader'
@@ -1566,7 +1566,17 @@ const onLiveLogDetected = async (filePath: string) => {
     await processLogFile(filePath, { live: true });
 };
 
-/** Watch `logDirectory` plus axidps's own log folders (see `axidpsLogFolders`). */
+/**
+ * Folders watched besides `logDirectory`: axidps's own log folders (see
+ * `axidpsLogFolders`) and, when `logDirectory` is axidps's folder, arcdps's
+ * folder for axidps's `.zevtc` only (see `axidpsArcdpsFolders`).
+ */
+const extraLogFolders = (logDirectory: string, documentsDir: string | null) => [
+    ...axidpsLogFolders(logDirectory, documentsDir).map((folder) => ({ folder, accept: undefined })),
+    ...axidpsArcdpsFolders(logDirectory, documentsDir).map((folder) => ({ folder, accept: isAxidpsZevtc })),
+];
+
+/** Watch `logDirectory` plus the folders from `extraLogFolders`. */
 const startLogWatching = (logDirectory: string) => {
     // Only a new log folder invalidates logs waiting out their grace period;
     // a restart because axidps's folder appeared keeps them.
@@ -1591,9 +1601,10 @@ const startLogWatching = (logDirectory: string) => {
     } catch (error: any) {
         console.warn('[Main] No Documents folder for the axidps log folder:', error?.message || error);
     }
-    const currentFolders = axidpsLogFolders(logDirectory, documentsDir);
-    for (const folder of currentFolders) {
-        const axidpsWatcher = new LogWatcher();
+    const extra = extraLogFolders(logDirectory, documentsDir);
+    const currentFolders = extra.map(({ folder }) => folder);
+    for (const { folder, accept } of extra) {
+        const axidpsWatcher = new LogWatcher({ accept });
         axidpsWatcher.on('log-detected', onLiveLogDetected);
         axidpsWatcher.start(folder);
         axidpsWatchers.push(axidpsWatcher);
@@ -1607,7 +1618,7 @@ const startLogWatching = (logDirectory: string) => {
         } catch {
             docs = null;
         }
-        const next = axidpsLogFolders(logDirectory, docs);
+        const next = extraLogFolders(logDirectory, docs).map(({ folder }) => folder);
         if (next.length === currentFolders.length && next.every((f, i) => f === currentFolders[i])) return;
         console.log('[Main] axidps log folders changed, restarting log watching');
         startLogWatching(logDirectory);
