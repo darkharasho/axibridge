@@ -174,6 +174,46 @@ describe('RotationSection', () => {
         expect(screen.getByText('Interrupted')).toBeTruthy();
     });
 
+    // Casts 1 and 2 were cut short: the player cancelled 1, an enemy's
+    // Full Counter (palette slot 2) interrupted 2.
+    const splitFight: RotationFightData = {
+        ...fight,
+        palette: [...fight.palette, { id: 9001, name: 'Full Counter' }],
+        players: [{ ...fight.players[0], interrupted: [1, 2], interruptedBy: [-1, 2] }],
+    };
+
+    it('counts cancelled and enemy-interrupted casts separately when the log says which', () => {
+        render(<RotationSection fights={[splitFight]} recorded selectedFightId="f1" />);
+        expect(screen.getByText('Cancelled: 1')).toBeTruthy();
+        expect(screen.getByText('Interrupted by enemies: 1')).toBeTruthy();
+        expect(screen.queryByText(/^Interrupted: /)).toBeNull();
+        expect(screen.getByText('Cancelled by the player')).toBeTruthy();
+        expect(screen.getByText('Interrupted by an enemy')).toBeTruthy();
+        expect(screen.queryByText('Interrupted / cancelled')).toBeNull();
+    });
+
+    it('marks each cut-short cast with who cut it short', () => {
+        const { container } = render(<RotationSection fights={[splitFight]} recorded selectedFightId="f1" />);
+        expect(container.querySelectorAll('[data-outcome="cancelled"]')).toHaveLength(1);
+        const enemy = container.querySelector('[data-outcome="interrupted"]') as HTMLElement;
+        expect(enemy.getAttribute('aria-label')).toMatch(/interrupted by Full Counter$/);
+    });
+
+    it('names the enemy skill in the sheet, and says cancelled for a self-cancel', () => {
+        const { container } = render(<RotationSection fights={[splitFight]} recorded selectedFightId="f1" />);
+        openCast(container, 2);
+        expect(screen.getByTestId('rotation-cast-outcome').textContent).toBe('Interrupted by Full Counter');
+        openCast(container, 1);
+        expect(screen.getByTestId('rotation-cast-outcome').textContent).toBe('Cancelled');
+    });
+
+    it('keeps the combined count for a log that cannot tell them apart', () => {
+        render(<RotationSection fights={[fight]} recorded selectedFightId="f1" />);
+        expect(screen.getByText('Interrupted: 1')).toBeTruthy();
+        expect(screen.queryByText(/^Cancelled: /)).toBeNull();
+        expect(screen.getByText('Interrupted / cancelled')).toBeTruthy();
+    });
+
     it('shows an em dash for the gap before the very first cast', () => {
         const { container } = render(
             <RotationSection fights={[fight]} recorded selectedFightId="f1" />);

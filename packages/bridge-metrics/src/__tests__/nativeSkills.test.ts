@@ -86,7 +86,9 @@ describe('nativeSkills oracle', () => {
     it('reports auto_attack where EI never did (absent -> present)', () => {
         expect(eiIds.filter((id) => typeof ei.skillMap[`s${id}`].autoAttack === 'boolean')).toHaveLength(0);
         expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === true)).toHaveLength(69);
-        expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === false)).toHaveLength(294);
+        // 303 since axilog 1.27.0: EI's skillMap also names skills enemy players cast
+        // (targets[].rotation), 9 more on this fixture, none of them auto attacks.
+        expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === false)).toHaveLength(303);
         expect(getSkillInfo(details, 71892).autoAttack).toBe(true);
     });
 
