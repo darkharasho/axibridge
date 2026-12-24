@@ -1,5 +1,13 @@
 # Release Notes
 
+Version v3.36.0 — December 23, 2026
+
+## Rotation
+- Rotation now tells a cast the player cancelled apart from one an enemy interrupted. Above a player's track, the single "Interrupted" count is now "Cancelled" (dodged, moved, swapped or cast something else) and "Interrupted by enemies".
+- Cancelled casts have an amber border and enemy-interrupted ones a red border, and the legend says which is which. Clicking an interrupted cast names the enemy skill that stopped it, for example "Interrupted by Full Counter".
+- Fights parsed by an older AxiBridge keep the single "Interrupted" count, since those logs can't say who cut a cast short.
+- Older `.zevtc` logs from arcdps and AxiDPS still work the same way.
+
 Version v3.35.0 — December 5, 2026
 
 ## Fixes
