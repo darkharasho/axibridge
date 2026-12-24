@@ -1,5 +1,11 @@
 # Release Notes
 
+Version v3.37.0 — December 24, 2026
+
+## Stats
+- Cleanses and boon strips done by pets, spirits and other minions now count for the player who owns them, the same as Elite Insights 3.32 and later. A Druid's Frost Spirit and bear add to the Druid's cleanses, so classes with minions show higher cleanse numbers than before.
+- A minion cleansing its own owner counts as that player's self-cleanse.
+
 Version v3.36.0 — December 23, 2026
 
 ## Rotation
