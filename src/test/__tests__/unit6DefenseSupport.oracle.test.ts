@@ -19,13 +19,13 @@ const ALLOWLIST: DivergenceAllowlist = {
     },
     'healEffectiveness.variantNames': {
         reason: 'Native is right, and consistent with unit 4. resolveSkillMeta appends catalogs.skills[id].variant_label; '
-            + '73014 Harrier\'s Toss and 72089 Path to Victory gain " (Primal Burst)". EI cannot distinguish the variants.',
+            + '73014 Harrier\'s Toss and 72089 Path to Victory gain " (Primal Burst)", and sigil procs their sigil. EI cannot distinguish the variants.',
     },
 };
 
 const strip = (rows: any[]) => rows.map(({ icon: _i, ...r }) => ({
     ...r,
-    skillName: r.skillName.replace(/ \(Primal Burst\)$/, ''),
+    skillName: r.skillName.replace(/ \((Primal Burst|Sigil of [A-Z][a-z]+)\)$/, ''),
 }));
 
 describe('unit 6 oracle — heal effectiveness', () => {
