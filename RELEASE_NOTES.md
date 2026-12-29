@@ -1,5 +1,13 @@
 # Release Notes
 
+Version v3.37.1 — December 28, 2026
+
+## Fixes
+- Sigil of Fire hits no longer show up as the engineer's Flame Blast. When an engineer was in the fight, everyone's sigil hits were filed under the engineer skill, so several fights together gave two "Flame Blast" rows with the damage split between them. The sigil now has one row, "Flame Blast (Sigil of Fire)".
+- The same goes for other sigils that share a skill's name, such as Sigil of Air (Lightning Strike) and Sigil of Geomancy (Ring of Earth).
+
+NOTE: Fights you've already parsed keep the old rows until you re-parse them.
+
 Version v3.37.0 — December 24, 2026
 
 ## Stats
