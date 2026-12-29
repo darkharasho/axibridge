@@ -31,7 +31,7 @@ const ALLOWLIST: DivergenceAllowlist = {
     },
     'skillUsage.order': {
         reason: 'Neither is wrong. players[] follows EI player order vs entity order, and equal-total '
-            + 'skillOptions follow insertion order (283/312 are in ties). Compared keyed.',
+            + 'skillOptions follow insertion order (most of the 313 are in ties). Compared keyed.',
     },
 };
 
@@ -52,7 +52,7 @@ describe('unit 7 oracle — skill usage', () => {
 
     it('matches EI on every skill option except the two allowlisted fields', () => {
         expect(optionsById(next.skillOptions, ['autoAttack', 'icon'])).toEqual(optionsById(prev.skillOptions, ['autoAttack', 'icon']));
-        expect(next.skillOptions).toHaveLength(312);
+        expect(next.skillOptions).toHaveLength(313);
         const totals = next.skillOptions.map((o) => o.total);
         expect(totals).toEqual([...totals].sort((a, b) => b - a));
         expect(next.skillOptions.reduce((s, o) => s + o.total, 0)).toBe(1715);
@@ -186,7 +186,7 @@ const AGG_ALLOWLIST: DivergenceAllowlist = {
     'breakdown.mergedIcon': {
         reason: 'Native is right; same rule as skillUsage.mergedIcon. EI took a merged row\'s art from the first id '
             + 'pushed, so s78312 showed generic art for one player and real art for another in one log. '
-            + '7/948 player-breakdown and 4/216 healing-breakdown entries, all on canonical-merged rows.',
+            + '2/948 player-breakdown entries (axilog 1.29.0) and 4/216 healing-breakdown entries, all on canonical-merged rows.',
     },
 };
 
@@ -227,7 +227,8 @@ describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables input
             const p = prev.playerSkillBreakdownMap.get(key)!.skills.get(sk)!;
             if (s.icon !== p.icon) diffs += 1;
         }));
-        expect(diffs).toBe(7);
+        // 7 before axilog 1.29.0; the other 5 were the Sigil of Fire merged into the engineer's Flame Blast.
+        expect(diffs).toBe(2);
     });
 
     it('everything else the aggregator produces is untouched', () => {

@@ -131,7 +131,7 @@ describe('unit 8c oracle — target-mode skill hits (allowlisted)', () => {
             if (next.skillDamageMap[k].hits !== prev.skillDamageMap[k].hits) differs += 1;
             expect(next.skillDamageMap[k].hits).toBeLessThanOrEqual(prev.skillDamageMap[k].hits);
         }
-        expect(differs).toBe(168);
+        expect(differs).toBe(169);
     });
 });
 
