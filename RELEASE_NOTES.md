@@ -1,5 +1,14 @@
 # Release Notes
 
+Version v3.38.0 — December 30, 2026
+
+## Above 90% Health
+- New table under Offense showing how much each squadmate gets done while above 90% health: hits, damage, the share of their total for each, and how much of the fight they spent up there. Handy for judging runes, relics and traits that only work while you're healthy.
+- Uptime leaves out time spent downed, dead or disconnected, so a death doesn't drag the number down.
+- It goes by the player's own health, not the target's, and doesn't include pet or minion hits.
+
+NOTE: Fights you've already parsed are parsed again when they're next loaded, as long as the log file is still there. Web reports you've already published won't have the table's numbers until you publish them again.
+
 Version v3.37.1 — December 28, 2026
 
 ## Fixes
