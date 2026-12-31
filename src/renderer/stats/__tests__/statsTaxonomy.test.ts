@@ -16,7 +16,7 @@ const EXPECTED_SECTION_IDS = [
     'map-distribution', 'top-players', 'top-skills-outgoing', 'top-skills-incoming',
     // offense
     'offense-detailed', 'cc-timeline', 'damage-breakdown', 'all-damage', 'spike-damage',
-    'damage-modifiers', 'conditions-outgoing',
+    'damage-modifiers', 'above-90-health', 'conditions-outgoing',
     // defense
     'defense-detailed', 'revive-detail', 'incoming-strike-damage', 'incoming-damage-modifiers',
     'enemy-attention',

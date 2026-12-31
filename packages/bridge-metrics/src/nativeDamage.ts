@@ -135,6 +135,33 @@ export const getEntityTargetDamageSeries = (
 export const getEntityDamageTotal = (details: any, entityId: number): number =>
     Number(damageOf(details, entityId)?.total ?? 0);
 
+export interface NativeAbove90Hits {
+    hits: number;
+    damage: number;
+    hitsAbove90: number;
+    damageAbove90: number;
+}
+
+/**
+ * An entity's connected hits, and the part of them landed while the ATTACKER's
+ * own health was above 90% (arcdps's per-hit `is_ninety` flag; axilog's
+ * `types.d.ts` says "target", which is wrong -- see its `hit_stats.rs`).
+ *
+ * Power (strikes + life leech) and condition hits are summed. Both halves are
+ * actor-only, so pet and minion hits are in neither. `null` when
+ * `blocks.hit_stats` has no row for the entity.
+ */
+export const getEntityAbove90Hits = (details: any, entityId: number): NativeAbove90Hits | null => {
+    const row = nativeOf(details)?.blocks?.hit_stats?.by_entity?.[String(entityId)];
+    if (!row) return null;
+    return {
+        hits: Number(row.connected_count ?? 0),
+        damage: Number(row.connected_damage ?? 0),
+        hitsAbove90: Number(row.above90_power_count ?? 0) + Number(row.above90_condition_count ?? 0),
+        damageAbove90: Number(row.above90_power_damage ?? 0) + Number(row.above90_condition_damage ?? 0),
+    };
+};
+
 export const getEntityDownContribution = (details: any, entityId: number): number =>
     Number(
         nativeOf(details)?.blocks?.contribution?.by_entity?.[String(entityId)]

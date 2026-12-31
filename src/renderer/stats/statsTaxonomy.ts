@@ -67,6 +67,7 @@ export const STATS_CATEGORIES: readonly StatsCategory[] = [
             { id: 'all-damage', label: 'All Damage', icon: Flame, description: 'Total damage view including all sources.', keywords: ['total damage'] },
             { id: 'spike-damage', label: 'Spike Damage', icon: Zap, description: 'Burst windows — who contributes when it matters.', keywords: ['burst', 'spike'] },
             { id: 'damage-modifiers', label: 'Damage Modifiers', icon: Flame, description: 'Outgoing damage modifier uptimes and contributions.', keywords: ['modifiers', 'multipliers'] },
+            { id: 'above-90-health', label: 'Above 90% Health', icon: HeartPulse, description: 'Hits and damage each player dealt while above 90% health, and how long they stayed there.', keywords: ['90%', 'over 90', 'health threshold', 'scholar', 'thesis', 'hp uptime'] },
             { id: 'conditions-outgoing', label: 'Conditions', icon: Skull, description: 'Outgoing condition applications per player.', keywords: ['condi', 'burning', 'torment', 'confusion', 'immobilize'] },
         ],
     },
