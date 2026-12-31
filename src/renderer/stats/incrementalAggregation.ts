@@ -33,6 +33,7 @@ import { ingestLogCommanderStats, mergeCommanderStatsInto } from './computeComma
 import { ingestLogFightDiffMode } from './computeFightDiffMode';
 import { ingestLogTagDistanceDeaths } from './computeTagDistanceDeaths';
 import { ingestLogDistanceToTag, finalizeDistanceToTag, type DistanceToTagResult } from './computeDistanceToTag';
+import { ingestLogAbove90, finalizeAbove90, type Above90Ingest } from './computeAbove90';
 import { ingestLogEnemyAttention, finalizeEnemyAttention, type EnemyAttentionIngest, type EnemyAttentionResult } from './computeEnemyAttention';
 import { ingestLogIncomingSkillsByPlayer, finalizeIncomingSkillsByPlayer, type IncomingSkillsByPlayerIngest } from './computeIncomingSkillsByPlayer';
 import { finalizePinPressure, type PinPressureResult } from './computePinPressure';
@@ -507,6 +508,12 @@ interface StoredEnemyAttentionIngest {
     ingest: EnemyAttentionIngest;
 }
 
+// Stored per-valid-log slices from ingestLogAbove90, unmeasurable logs included.
+interface StoredAbove90Ingest {
+    timestamp: number;
+    ingest: Above90Ingest;
+}
+
 // Stored per-valid-log slices from ingestLogIncomingSkillsByPlayer. Kept for
 // every log for the same reason as above: `castsMeasurable: false` is the fact
 // that a fight could not say which skills were aimed at whom.
@@ -716,6 +723,7 @@ export class IncrementalAggregator {
     private tagDistanceDeathsResults: StoredTagDistanceDeaths[] = [];
     private distanceToTagContribs: StoredDistanceToTagContrib[] = [];
     private enemyAttentionIngests: StoredEnemyAttentionIngest[] = [];
+    private above90Ingests: StoredAbove90Ingest[] = [];
     private incomingSkillsByPlayerIngests: StoredIncomingSkillsByPlayerIngest[] = [];
     private onTagReviewContribs: StoredOnTagReviewContrib[] = [];
     private incomingDamageEntries: StoredIncomingDamageEntry[] = [];
@@ -919,6 +927,9 @@ export class IncrementalAggregator {
             ingest: ingestLogEnemyAttention(log, idx),
         });
 
+        // Hits, damage and time above 90% health
+        this.above90Ingests.push({ timestamp, ingest: ingestLogAbove90(log) });
+
         // Incoming skills by player (damage taken + casts aimed, per skill)
         this.incomingSkillsByPlayerIngests.push({
             timestamp,
@@ -1093,6 +1104,7 @@ export class IncrementalAggregator {
             tagDistanceDeathsResults: this.tagDistanceDeathsResults,
             distanceToTagContribs: this.distanceToTagContribs,
             enemyAttentionIngests: this.enemyAttentionIngests,
+            above90Ingests: this.above90Ingests,
             incomingSkillsByPlayerIngests: this.incomingSkillsByPlayerIngests,
             onTagReviewContribs: this.onTagReviewContribs,
             incomingDamageEntries: this.incomingDamageEntries,
@@ -1183,6 +1195,7 @@ export class IncrementalAggregator {
         appendIndexed(this.tagDistanceDeathsResults, frame.tagDistanceDeathsResults);
         appendIndexed(this.distanceToTagContribs, frame.distanceToTagContribs);
         appendIndexed(this.enemyAttentionIngests, frame.enemyAttentionIngests);
+        appendIndexed(this.above90Ingests, frame.above90Ingests);
         appendIndexed(this.incomingSkillsByPlayerIngests, frame.incomingSkillsByPlayerIngests);
         appendIndexed(this.onTagReviewContribs, frame.onTagReviewContribs);
         appendIndexed(this.incomingDamageEntries, frame.incomingDamageEntries);
@@ -1362,6 +1375,8 @@ export class IncrementalAggregator {
             .map(s => s.ingest)
             .filter(Boolean);
         const enemyAttention: EnemyAttentionResult = finalizeEnemyAttention(enemyAttentionSlices);
+
+        const above90 = finalizeAbove90(this.above90Ingests.map(s => s.ingest).filter(Boolean));
 
         const incomingSkillsByPlayer = finalizeIncomingSkillsByPlayer(
             this.incomingSkillsByPlayerIngests.map(s => s.ingest).filter(Boolean)
@@ -1984,6 +1999,7 @@ export class IncrementalAggregator {
             tagDistanceDeaths,
             distanceToTag,
             enemyAttention,
+            above90,
             incomingSkillsByPlayer,
             pinPressure,
             onTagReview,

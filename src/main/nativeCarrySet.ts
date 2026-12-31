@@ -97,12 +97,17 @@
  * else unit 8a's per-player totals read was already carried, except
  * `blocks.self_effects` (47.9 KB), which unit 7 left behind: it is the only
  * source of the conditions a squad player HELD (incoming non-damaging
- * condition uptime). `blocks.hit_stats` is not carried.
+ * condition uptime). `blocks.hit_stats` had no reader
+ * yet (carried since the Above 90% Health table, below).
  *
  * Unit 8b (aggregators) adds `catalogs.damage_mods` (18.3 KB on the fixture)
  * and `blocks.damage_mods.personal` (the spec -> modifier classification):
  * the damage-modifier names and the personal/shared split the modifier
  * tables read, which EI supplied as `damageModMap` / `personalDamageMods`.
+ *
+ * The Above 90% Health table adds `blocks.hit_stats` (18.9 KB on
+ * `wvw-small.anon.zevtc`): it is the only native source of the hits and damage
+ * dealt while the attacker's own health was above 90%.
  *
  * When a unit migrates, add its path and re-measure.
  */
@@ -133,6 +138,7 @@ export const CARRIED_PATHS = [
     'blocks.damage_mods.personal',
     'catalogs.damage_mods',
     'blocks.self_effects',
+    'blocks.hit_stats',
     'squad',
     'revives',
 ] as const;

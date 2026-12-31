@@ -89,6 +89,8 @@ import { SquadDamageComparisonSection } from './stats/sections/SquadDamageCompar
 import { SquadKillPressureSection } from './stats/sections/SquadKillPressureSection';
 import { SquadTagDistanceDeathsSection } from './stats/sections/SquadTagDistanceDeathsSection';
 import { SquadDistanceToTagSection } from './stats/sections/SquadDistanceToTagSection';
+import { Above90Section } from './stats/sections/Above90Section';
+import { EMPTY_ABOVE_90, type Above90Result } from './stats/computeAbove90';
 import { EnemyAttentionSection } from './stats/sections/EnemyAttentionSection';
 import { EMPTY_ENEMY_ATTENTION, type EnemyAttentionResult } from './stats/computeEnemyAttention';
 import { IncomingSkillsByPlayerSection } from './stats/sections/IncomingSkillsByPlayerSection';
@@ -215,6 +217,7 @@ const ORDERED_SECTION_IDS = [
     'stab-performance',
     'offense-detailed',
     'damage-modifiers',
+    'above-90-health',
     'player-breakdown',
     'damage-breakdown',
     'spike-damage',
@@ -874,6 +877,11 @@ export const StatsView = memo(function StatsView({ logs, onBack: _onBack, mvpWei
     const enemyAttentionResult: EnemyAttentionResult = useMemo(() => {
         const v = (safeStats as any)?.enemyAttention;
         return v && Array.isArray(v.rows) ? v : EMPTY_ENEMY_ATTENTION;
+    }, [safeStats]);
+
+    const above90Result: Above90Result = useMemo(() => {
+        const v = (safeStats as any)?.above90;
+        return v && Array.isArray(v.rows) ? v : EMPTY_ABOVE_90;
     }, [safeStats]);
 
     const incomingSkillsByPlayerResult: IncomingSkillsByPlayerResult = useMemo(() => {
@@ -4489,6 +4497,7 @@ type SpikeFight = {
                                 setActiveMod={setActiveDamageMod}
                                 incoming={false}
                             /> },
+                            { id: 'above-90-health', element: <Above90Section result={above90Result} /> },
                             { id: 'conditions-outgoing', element: <ConditionsSection
                                 conditionSummary={conditionSummary}
                                 conditionPlayers={conditionPlayers}

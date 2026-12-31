@@ -12,6 +12,7 @@ import {
     getEntityDamageSeries,
     getEntityDamageTakenSeries,
     getEntityDownContribution,
+    getEntityAbove90Hits,
 } from '@axiapps/bridge-metrics/nativeDamage';
 import { listBoonIds, getBuffMeta, getEntityBuffUptime } from '@axiapps/bridge-metrics/nativeBoons';
 import { squadEntities } from '@axiapps/bridge-metrics/nativeRoster';
@@ -224,7 +225,7 @@ describe('carry-set — unit 7 (rotation & skills)', () => {
 });
 
 describe('carry-set — unit 8a (player aggregation)', () => {
-    it('declares blocks.minions, catalogs.minions, damage_mods.by_entity and self_effects, and not hit_stats', () => {
+    it('declares blocks.minions, catalogs.minions, damage_mods.by_entity and self_effects', () => {
         expect(CARRIED_PATHS).toContain('blocks.minions');
         expect(CARRIED_PATHS).toContain('catalogs.minions');
         expect(CARRIED_PATHS).toContain('blocks.damage_mods.by_entity');
@@ -232,7 +233,6 @@ describe('carry-set — unit 8a (player aggregation)', () => {
         expect(CARRIED_PATHS).not.toContain('blocks.damage_mods');
         expect(CARRIED_PATHS).toContain('blocks.damage_mods.personal');
         expect(CARRIED_PATHS).toContain('catalogs.damage_mods');
-        expect(CARRIED_PATHS).not.toContain('blocks.hit_stats');
     });
 
     it('carries damage_mods.by_entity and (unit 8b) damage_mods.personal', () => {
@@ -410,6 +410,9 @@ describe.runIf(binding && fs.existsSync(COMMITTED_FIXTURE))(
             // just non-emptiness: every reader must give the same answer on the carry
             // set as on the full report the oracle uses.
             const full: any = { native: binding.parseFile(COMMITTED_FIXTURE, { everything: true }) };
+            // Above 90% Health — blocks.hit_stats.
+            expect(squad.some((e: any) => (getEntityAbove90Hits(details, e.id)?.hitsAbove90 ?? 0) > 0)).toBe(true);
+            for (const e of squad) expect(getEntityAbove90Hits(details, e.id)).toEqual(getEntityAbove90Hits(full, e.id));
             for (const e of squad) {
                 expect(getEntityCcApplied(details, e.id)).toEqual(getEntityCcApplied(full, e.id));
                 expect(getEntityStripsTaken(details, e.id)).toEqual(getEntityStripsTaken(full, e.id));

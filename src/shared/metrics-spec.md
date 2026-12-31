@@ -1089,6 +1089,27 @@ Defense Detailed includes a derived metric:
   sum `players[*].minions[*].totalDamageTakenDist[0][*].totalDamage`, with
   fallback to `damageTaken` when `totalDamage` is absent.
 
+## Above 90% Health
+
+Per squad member: hits and damage dealt while the player's OWN health was above
+90%, and the share of the fight spent there. It reports how often a "while above
+90% health" effect's condition was met, not whether the player had one equipped
+or what it added.
+
+- Hits / damage: `blocks.hit_stats.by_entity[id]`, power plus condition
+  (`above90_power_*` + `above90_condition_*`) over `connected_count` /
+  `connected_damage`. The flag is arcdps's per-hit `is_ninety` (source health).
+  Pet and minion hits are in neither half, and hits on NPCs are in both, so the
+  totals differ from Offense Detailed.
+- Uptime: `blocks.series.by_entity[id].health_percents`, a step function, over
+  the player's presence (`blocks.replay.by_entity[id].start_ms`..`end_ms`) minus
+  `down`, `dead` and `dc` intervals.
+- Percentages pool across fights (sum over sum); they are never averaged.
+- A fight without `blocks.hit_stats` is excluded and counted as unmeasured. A
+  player without a health series keeps their hits and shows no uptime.
+
+Implementation: `src/renderer/stats/computeAbove90.ts`.
+
 ## Spike Damage
 
 Spike Damage has four modes:
