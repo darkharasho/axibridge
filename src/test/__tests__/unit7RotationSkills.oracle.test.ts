@@ -24,9 +24,14 @@ const ALLOWLIST: DivergenceAllowlist = {
             + 'Applies to computeSkillUsageData skill options and the computeRotationTimeline palette (and so '
             + 'its decoded casts) alike.',
     },
+    'rotation.interruptSource': {
+        reason: 'Native knows more. axilog 1.27 names the opposing skill that interrupted a cut-short cast, '
+            + 'so native casts say cancelled vs interrupted (EI says neither) and the palette also holds those '
+            + 'interrupting skills, which no player cast. Compared with both folded back to EI\'s view.',
+    },
     'skillUsage.order': {
         reason: 'Neither is wrong. players[] follows EI player order vs entity order, and equal-total '
-            + 'skillOptions follow insertion order (283/312 are in ties). Compared keyed.',
+            + 'skillOptions follow insertion order (most of the 313 are in ties). Compared keyed.',
     },
 };
 
@@ -47,7 +52,7 @@ describe('unit 7 oracle — skill usage', () => {
 
     it('matches EI on every skill option except the two allowlisted fields', () => {
         expect(optionsById(next.skillOptions, ['autoAttack', 'icon'])).toEqual(optionsById(prev.skillOptions, ['autoAttack', 'icon']));
-        expect(next.skillOptions).toHaveLength(312);
+        expect(next.skillOptions).toHaveLength(313);
         const totals = next.skillOptions.map((o) => o.total);
         expect(totals).toEqual([...totals].sort((a, b) => b - a));
         expect(next.skillOptions.reduce((s, o) => s + o.total, 0)).toBe(1715);
@@ -112,7 +117,12 @@ describe('unit 7 oracle — rotation timeline', () => {
     const decoded = (acc: any, keepIcon: (skillId: number) => boolean = () => true) =>
         Object.fromEntries(acc.fights[0].players.map((p: any) => [p.key, {
             group: p.group, displayName: p.displayName, profession: p.profession, activeMs: p.activeMs,
-            casts: decodeRotation(acc.fights[0], p).map((c) => (keepIcon(c.skillId) ? c : { ...c, icon: undefined })),
+            casts: decodeRotation(acc.fights[0], p).map((c) => {
+                // rotation.interruptSource: fold the split back to EI's "cut short".
+                const { interruptedBy: _by, ...rest } = c;
+                const eiView = { ...rest, outcome: c.interrupted ? 'cut-short' : 'completed' };
+                return keepIcon(c.skillId) ? eiView : { ...eiView, icon: undefined };
+            }),
         }]));
 
     it('decodes to the same casts for every player (palette and player order allowlisted)', () => {
@@ -126,6 +136,11 @@ describe('unit 7 oracle — rotation timeline', () => {
         const casts = next.fights[0].players.flatMap((p: any) => decodeRotation(next.fights[0], p));
         expect(casts).toHaveLength(1715);
         expect(casts.filter((c) => c.interrupted)).toHaveLength(142);
+        expect(ALLOWLIST['rotation.interruptSource']).toBeDefined();
+        const interrupted = casts.filter((c) => c.outcome === 'interrupted');
+        expect(interrupted.length).toBeGreaterThan(0);
+        expect(interrupted.every((c) => c.interruptedBy?.name && c.interruptedBy.name !== 'Unknown Skill')).toBe(true);
+        expect(casts.filter((c) => c.outcome === 'cancelled')).toHaveLength(142 - interrupted.length);
     });
 
     it('matches the fight header and the palette as a set', () => {
@@ -133,8 +148,13 @@ describe('unit 7 oracle — rotation timeline', () => {
         const { palette: pp, players: _b, ...ph } = prev.fights[0];
         expect(nh).toEqual(ph);
         const byId = (p: any[]) => Object.fromEntries(p.map((s) => [s.id, s]));
-        expect(Object.keys(byId(np)).sort()).toEqual(Object.keys(byId(pp)).sort());
-        const iconDiff = np.filter((s: any) => s.icon !== byId(pp)[s.id].icon || s.name !== byId(pp)[s.id].name).map((s: any) => s.id);
+        // rotation.interruptSource: native's palette also names interrupting
+        // skills no player cast; compare only the slots a cast points at.
+        const castSlots = new Set(next.fights[0].players.flatMap((p: any) => p.skill));
+        const castPalette = np.filter((_s: any, slot: number) => castSlots.has(slot));
+        expect(castPalette.length).toBeLessThan(np.length);
+        expect(Object.keys(byId(castPalette)).sort()).toEqual(Object.keys(byId(pp)).sort());
+        const iconDiff = castPalette.filter((s: any) => s.icon !== byId(pp)[s.id].icon || s.name !== byId(pp)[s.id].name).map((s: any) => s.id);
         expect(iconDiff).toEqual([78312]);
     });
 });
@@ -166,7 +186,7 @@ const AGG_ALLOWLIST: DivergenceAllowlist = {
     'breakdown.mergedIcon': {
         reason: 'Native is right; same rule as skillUsage.mergedIcon. EI took a merged row\'s art from the first id '
             + 'pushed, so s78312 showed generic art for one player and real art for another in one log. '
-            + '7/948 player-breakdown and 4/216 healing-breakdown entries, all on canonical-merged rows.',
+            + '2/948 player-breakdown entries (axilog 1.29.0) and 4/216 healing-breakdown entries, all on canonical-merged rows.',
     },
 };
 
@@ -207,7 +227,8 @@ describe.each(['target', 'total'])('unit 7 oracle — computeSpecialTables input
             const p = prev.playerSkillBreakdownMap.get(key)!.skills.get(sk)!;
             if (s.icon !== p.icon) diffs += 1;
         }));
-        expect(diffs).toBe(7);
+        // 7 before axilog 1.29.0; the other 5 were the Sigil of Fire merged into the engineer's Flame Blast.
+        expect(diffs).toBe(2);
     });
 
     it('everything else the aggregator produces is untouched', () => {

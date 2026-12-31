@@ -40,7 +40,26 @@ export interface NativeSkillInfo {
     known: boolean;
 }
 
-export interface NativeCast { skillId: number; castTimeMs: number; durationMs: number; timeGainedMs: number; quickness: number }
+export interface NativeCast {
+    skillId: number; castTimeMs: number; durationMs: number; timeGainedMs: number; quickness: number;
+    /** Signed id of the enemy skill that interrupted this cast. Only set by
+     *  axilog >= 1.27.0, and only on a cast an enemy cut short; see
+     *  `castsRecordInterruptSource`. */
+    interruptedBy?: number;
+}
+
+/**
+ * Whether this log's casts say who cut them short. axilog 1.27.0 started
+ * writing `interrupted_by` on casts an enemy interrupted; before that a
+ * cut-short cast without it could be either kind, so readers must not call it
+ * a self-cancel.
+ */
+export const castsRecordInterruptSource = (details: any): boolean => {
+    const [major, minor] = String(details?.native?.axilog?.version ?? '')
+        .split('.').map((part) => Number.parseInt(part, 10));
+    if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+    return major > 1 || (major === 1 && minor >= 27);
+};
 
 const catalogOf = (details: any): Record<string, any> | null => details?.native?.catalogs?.skills ?? null;
 
@@ -111,6 +130,7 @@ export const getEntityCasts = (details: any, entityId: number): NativeCast[] | n
         durationMs: Number(c?.duration_ms ?? 0),
         timeGainedMs: Number(c?.time_gained_ms ?? 0),
         quickness: Number(c?.quickness ?? 0),
+        ...(c?.interrupted_by != null ? { interruptedBy: toSignedSkillId(Number(c.interrupted_by)) } : {}),
     }));
 };
 

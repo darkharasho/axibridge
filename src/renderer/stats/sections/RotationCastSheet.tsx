@@ -1,7 +1,22 @@
 import React from 'react';
 import { SectionExpandButton } from '../ui/SectionExpandButton';
 
-import type { DecodedCast } from '../computeRotationTimeline';
+import type { CastOutcome, DecodedCast } from '../computeRotationTimeline';
+
+const OUTCOME_TEXT: Record<CastOutcome, string> = {
+    completed: 'Completed',
+    cancelled: 'Cancelled',
+    interrupted: 'Interrupted',
+    'cut-short': 'Interrupted',
+};
+
+/** Matches the box borders in `RotationTrack`. */
+const OUTCOME_COLOR: Record<CastOutcome, string | undefined> = {
+    completed: undefined,
+    cancelled: 'var(--axi-warn)',
+    interrupted: 'var(--axi-danger)',
+    'cut-short': 'var(--axi-danger)',
+};
 
 /** `m:ss.mmm`, with a leading `-` for a cast that began before the log did.
  *  Duplicated from `RotationTrack` deliberately: hoisting it into a shared
@@ -82,8 +97,10 @@ export const RotationCastSheet: React.FC<RotationCastSheetProps> = ({
             <div className="flex flex-wrap gap-x-6 mt-2.5">
                 <Field label="Cast at">{mmssMillis(cast.castTime)}</Field>
                 <Field label="Duration">{cast.duration} ms</Field>
-                <Field label="Outcome" color={cast.interrupted ? 'var(--axi-danger)' : undefined}>
-                    {cast.interrupted ? 'Interrupted' : 'Completed'}
+                <Field label="Outcome" color={OUTCOME_COLOR[cast.outcome]} testId="rotation-cast-outcome">
+                    {cast.outcome === 'interrupted'
+                        ? `Interrupted by ${cast.interruptedBy?.name ?? 'an enemy'}`
+                        : OUTCOME_TEXT[cast.outcome]}
                 </Field>
                 <Field label="Gap since prev" testId="rotation-cast-gap">
                     {gapMs === null ? '—' : `${gapMs} ms`}

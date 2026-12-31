@@ -79,21 +79,33 @@ describe('nativeSkills oracle', () => {
 
     it('canonicalizes exactly like the shimmed EI skillMap (515/515)', () => {
         for (const id of eiIds) expect(canonicalNativeSkillId(details, id)).toBe(canonicalSkillId(labelledEi, id));
-        expect(canonicalNativeSkillId(details, 9284)).toBe(5931);
         expect(canonicalNativeSkillId(details, 62813)).toBe(62813);
+    });
+
+    it('keeps a sigil proc apart from the skill it is named after (axilog 1.29.0)', () => {
+        // Sigil of Fire hits are logged as "Flame Blast", also the engineer's flamethrower skill.
+        expect(native.catalogs.skills['5931'].name).toBe('Flame Blast');
+        expect(native.catalogs.skills['9284'].name).toBe('Flame Blast');
+        expect(canonicalNativeSkillId(details, 9284)).toBe(9284);
+        expect(canonicalNativeSkillId(details, 5931)).toBe(5931);
+        expect(getSkillInfo(details, 9284).name).toBe('Flame Blast (Sigil of Fire)');
+        expect(getSkillInfo(details, 9284).icon).toBe(native.catalogs.skills['9284'].icon);
     });
 
     it('reports auto_attack where EI never did (absent -> present)', () => {
         expect(eiIds.filter((id) => typeof ei.skillMap[`s${id}`].autoAttack === 'boolean')).toHaveLength(0);
         expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === true)).toHaveLength(69);
-        expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === false)).toHaveLength(294);
+        // 303 since axilog 1.27.0: EI's skillMap also names skills enemy players cast
+        // (targets[].rotation), 9 more on this fixture, none of them auto attacks.
+        expect(eiIds.filter((id) => getSkillInfo(details, id).autoAttack === false)).toHaveLength(303);
         expect(getSkillInfo(details, 71892).autoAttack).toBe(true);
     });
 
     it('counts squad casts by canonical signed id', () => {
         const total = new Map<number, number>();
         for (const e of squadEntities(native)) for (const [id, n] of getEntityCastCounts(details, e.id)!) total.set(id, (total.get(id) ?? 0) + n);
-        expect(total.size).toBe(312);
+        // 313 since axilog 1.29.0: the Sigil of Fire no longer merges into the engineer's Flame Blast.
+        expect(total.size).toBe(313);
         expect([...total.values()].reduce((a, b) => a + b, 0)).toBe(1715);
         expect(total.get(-2)).toBe(134);
         expect(total.has(4294967294)).toBe(false);

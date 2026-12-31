@@ -236,6 +236,54 @@ describe('ingestLogRotationTimeline + decodeRotation', () => {
     });
 });
 
+describe('cancelled vs interrupted casts', () => {
+    // One completed cast, one the player cancelled (cut short, no enemy
+    // interrupt), one an enemy interrupted with Full Counter.
+    const details = {
+        durationMS: 10000, fightName: 'Test',
+        skillMap: { s1: { name: 'Cast' }, s9001: { name: 'Full Counter', icon: 'fc.png' } },
+        players: [{
+            account: 'a.1', name: 'A', profession: 'Guardian', group: 1, activeTimes: [9000],
+            rotation: [{ id: 1, skills: [
+                { castTime: 100, duration: 500, timeGained: 0 },
+                { castTime: 1000, duration: 300, timeGained: -300 },
+                { castTime: 2000, duration: 200, timeGained: -200, interruptedBy: 9001 },
+            ] }],
+        }],
+    };
+    const ingest = (version: string) => {
+        const log = makeLog(details);
+        (log.details.native as any).axilog = { version };
+        const acc = createRotationTimelineAccumulator();
+        ingestLogRotationTimeline(log, acc);
+        const fight = acc.fights[0];
+        return { fight, casts: decodeRotation(fight, fight.players[0]) };
+    };
+
+    it('tells a self-cancel from an enemy interrupt and names the enemy skill', () => {
+        const { casts } = ingest('1.27.0');
+        expect(casts.map((c) => c.outcome)).toEqual(['completed', 'cancelled', 'interrupted']);
+        expect(casts.map((c) => c.interrupted)).toEqual([false, true, true]);
+        expect(casts[2].interruptedBy).toEqual({ name: 'Full Counter', icon: 'fc.png' });
+        expect(casts[1].interruptedBy).toBeUndefined();
+    });
+
+    it('keeps the enemy skill out of the player\'s own skill list', () => {
+        const { fight } = ingest('1.27.0');
+        // The palette holds it for the name, but no cast points at it.
+        const castSlots = new Set(fight.players[0].skill);
+        const fc = fight.palette.findIndex((s) => s.name === 'Full Counter');
+        expect(fc).toBeGreaterThanOrEqual(0);
+        expect(castSlots.has(fc)).toBe(false);
+    });
+
+    it('cannot split casts parsed by an axilog that did not record interrupt sources', () => {
+        const { casts } = ingest('1.26.0');
+        expect(casts.map((c) => c.outcome)).toEqual(['completed', 'cut-short', 'cut-short']);
+        expect(casts[2].interruptedBy).toBeUndefined();
+    });
+});
+
 const fightStub = (id: string, timestampMs: number): any => ({
     id, label: id, durationMs: 1000, palette: [], players: [], timestampMs,
 });

@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { DecodedCast, RotationFightData } from '../computeRotationTimeline';
+import type { CastOutcome, DecodedCast, RotationFightData } from '../computeRotationTimeline';
 
 /**
  * `m:ss.mmm`, with a leading `-` for a cast that began before the log did
@@ -50,6 +50,8 @@ export interface RotationTrackProps {
     /** Index into `casts`, or null when nothing is selected. */
     selectedIndex: number | null;
     onSelectCast: (index: number) => void;
+    /** Whether this player's casts say who cut them short; picks the legend. */
+    splitInterrupts?: boolean;
 }
 
 interface CastBox {
@@ -64,6 +66,8 @@ interface CastBox {
     duration: number;
     castTime: number;
     interrupted: boolean;
+    outcome: CastOutcome;
+    interruptedByName?: string;
     prelog: boolean;
     leftPct: number;
     widthPct: number;
@@ -106,6 +110,8 @@ const buildRows = (
                 duration: cast.duration,
                 castTime: cast.castTime,
                 interrupted: cast.interrupted,
+                outcome: cast.outcome,
+                interruptedByName: cast.interruptedBy?.name,
                 prelog,
                 leftPct,
                 widthPct,
@@ -116,36 +122,52 @@ const buildRows = (
     return rows;
 };
 
+type BoxState = { outcome: CastOutcome; prelog: boolean };
+
 /**
- * Border for the three box states a cast can render in. The legend derives its
- * swatches from this same function (see `LEGEND_STATES`), so the track and the
+ * Border for each state a cast box can render in. The legend derives its
+ * swatches from this same function (see `legendStates`), so the track and the
  * legend cannot drift apart.
  */
-const boxBorder = (box: { interrupted: boolean; prelog: boolean }): string => {
-    if (box.interrupted) return '1px solid var(--axi-danger)';
+const boxBorder = (box: BoxState): string => {
+    if (box.outcome === 'cancelled') return '1px solid var(--axi-warn)';
+    if (box.outcome === 'interrupted' || box.outcome === 'cut-short') return '1px solid var(--axi-danger)';
     // Dashed, not solid: a solid brand-primary border reads as "selected" —
     // see spec `docs/superpowers/specs/2026-09-27-rotation-timeline-design.md:226-228`.
     if (box.prelog) return '1px dashed var(--axi-accent)';
     return 'var(--axi-border-control) solid var(--axi-ink-line)';
 };
 
-/** The legend's rows, as the state flags `boxBorder` switches on. Adding a
- *  fourth state to `boxBorder` without adding it here leaves it unexplained,
- *  but it can no longer be explained *wrongly*. */
-const LEGEND_STATES: { label: string; state: { interrupted: boolean; prelog: boolean } }[] = [
-    { label: 'Cast', state: { interrupted: false, prelog: false } },
-    { label: 'Interrupted / cancelled', state: { interrupted: true, prelog: false } },
-    { label: 'Began before the log started', state: { interrupted: false, prelog: true } },
+/** The legend's rows, as the states `boxBorder` switches on. Adding a state
+ *  to `boxBorder` without adding it here leaves it unexplained, but it can no
+ *  longer be explained *wrongly*. A log that can't tell a self-cancel from an
+ *  enemy interrupt gets the combined row instead of the two split ones. */
+const legendStates = (split: boolean): { label: string; state: BoxState }[] => [
+    { label: 'Cast', state: { outcome: 'completed', prelog: false } },
+    ...(split
+        ? [
+            { label: 'Cancelled by the player', state: { outcome: 'cancelled', prelog: false } as BoxState },
+            { label: 'Interrupted by an enemy', state: { outcome: 'interrupted', prelog: false } as BoxState },
+        ]
+        : [{ label: 'Interrupted / cancelled', state: { outcome: 'cut-short', prelog: false } as BoxState }]),
+    { label: 'Began before the log started', state: { outcome: 'completed', prelog: true } },
 ];
+
+const outcomeLabel = (box: { outcome: CastOutcome; interruptedByName?: string }): string => {
+    if (box.outcome === 'cancelled') return ', cancelled';
+    if (box.outcome === 'interrupted') return `, interrupted by ${box.interruptedByName ?? 'an enemy'}`;
+    if (box.outcome === 'cut-short') return ', interrupted';
+    return '';
+};
 
 /**
  * Explains the three border states inline, mirroring the descriptive-text
  * convention `CcTimelineSection` uses under its header (piped, muted
  * captions) rather than introducing a new legend widget for one section.
  */
-const RotationLegend: React.FC = () => (
+const RotationLegend: React.FC<{ split: boolean }> = ({ split }) => (
     <div className="flex flex-wrap items-center gap-3.5 text-[11px] mb-2" style={{ color: 'var(--axi-text-dim)' }}>
-        {LEGEND_STATES.map(({ label, state }) => (
+        {legendStates(split).map(({ label, state }) => (
             <span key={label} className="flex items-center gap-1">
                 <span
                     className="inline-block w-3.5 h-3"
@@ -158,7 +180,7 @@ const RotationLegend: React.FC = () => (
 );
 
 export const RotationTrack: React.FC<RotationTrackProps> = ({
-    fight, wrapMs, casts, selectedIndex, onSelectCast,
+    fight, wrapMs, casts, selectedIndex, onSelectCast, splitInterrupts = false,
 }) => {
     const rows = useMemo(() => buildRows(fight, casts, wrapMs), [fight, casts, wrapMs]);
 
@@ -180,7 +202,7 @@ export const RotationTrack: React.FC<RotationTrackProps> = ({
 
     return (
         <div className="flex flex-col gap-1.5">
-            <RotationLegend />
+            <RotationLegend split={splitInterrupts} />
             {rows.map((row, rowIndex) => (
                 <div key={rowIndex} className="flex items-stretch gap-2">
                     {/* Once the track is the full width of a phone, a reader has
@@ -216,9 +238,10 @@ export const RotationTrack: React.FC<RotationTrackProps> = ({
                                 type="button"
                                 onClick={() => onSelectCast(box.castIndex)}
                                 aria-pressed={selected}
-                                aria-label={`${box.name}, cast at ${mmssMillis(box.castTime)}, ${box.duration} milliseconds${box.interrupted ? ', interrupted' : ''}`}
+                                aria-label={`${box.name}, cast at ${mmssMillis(box.castTime)}, ${box.duration} milliseconds${outcomeLabel(box)}`}
                                 data-cast=""
                                 data-interrupted={box.interrupted ? 'true' : undefined}
+                                data-outcome={box.outcome === 'completed' ? undefined : box.outcome}
                                 data-prelog={box.prelog ? 'true' : undefined}
                                 className={`absolute top-[3px] bottom-[3px] flex items-center gap-1 overflow-hidden px-1 text-[11px] leading-none appearance-none text-left rotation-cast ${showName ? 'justify-start' : 'justify-center'}`}
                                 title={`${box.name} · ${mmssMillis(box.castTime)} · ${box.duration}ms`}

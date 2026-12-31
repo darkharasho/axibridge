@@ -155,6 +155,9 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
         ? (selectedPlayer.skill.length / (selectedPlayer.activeMs / 60000)).toFixed(1)
         : '—';
     const distinctSkills = selectedPlayer ? new Set(selectedPlayer.skill).size : 0;
+    // Absent on logs parsed before axilog said who cut a cast short.
+    const splitInterrupts = Array.isArray(selectedPlayer?.interruptedBy);
+    const cancelledCount = selectedPlayer?.interruptedBy?.filter((slot) => slot < 0).length ?? 0;
 
     return (
         <div {...expandedPaneProps(isExpanded, expandedSectionClosing, { pad: '16px' })}>
@@ -238,7 +241,18 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                                 <span>Casts: {selectedPlayer.skill.length}</span>
                                 <span>Active: {(selectedPlayer.activeMs / 1000).toFixed(1)}s</span>
                                 <span>Casts/min: {castsPerMin}</span>
-                                <span>Interrupted: {selectedPlayer.interrupted.length}</span>
+                                {splitInterrupts ? (
+                                    <>
+                                        <span title="Casts the player cut short themselves: dodging, moving, swapping or casting something else">
+                                            Cancelled: {cancelledCount}
+                                        </span>
+                                        <span title="Casts an enemy stopped with crowd control">
+                                            Interrupted by enemies: {selectedPlayer.interrupted.length - cancelledCount}
+                                        </span>
+                                    </>
+                                ) : (
+                                    <span>Interrupted: {selectedPlayer.interrupted.length}</span>
+                                )}
                                 <span>Distinct skills: {distinctSkills}</span>
                             </div>
                             <RotationTrack
@@ -246,6 +260,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                                 wrapMs={wrapMs}
                                 casts={casts}
                                 selectedIndex={selectedCastIndex}
+                                splitInterrupts={splitInterrupts}
                                 onSelectCast={(index) => setSelectedCastIndex(
                                     (prev) => (prev === index ? null : index))}
                             />

@@ -46,6 +46,7 @@ export const eiRotationToNative = (ei: any): any => {
                 duration_ms: Number(sk?.duration ?? 0),
                 time_gained_ms: Number(sk?.timeGained ?? 0),
                 quickness: Number(sk?.quickness ?? 0),
+                ...(sk?.interruptedBy != null ? { interrupted_by: unsigned(Number(sk.interruptedBy)) } : {}),
             }))),
         };
     });

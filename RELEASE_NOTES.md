@@ -1,5 +1,27 @@
 # Release Notes
 
+Version v3.37.1 — December 28, 2026
+
+## Fixes
+- Sigil of Fire hits no longer show up as the engineer's Flame Blast. When an engineer was in the fight, everyone's sigil hits were filed under the engineer skill, so several fights together gave two "Flame Blast" rows with the damage split between them. The sigil now has one row, "Flame Blast (Sigil of Fire)".
+- The same goes for other sigils that share a skill's name, such as Sigil of Air (Lightning Strike) and Sigil of Geomancy (Ring of Earth).
+
+NOTE: Fights you've already parsed keep the old rows until you re-parse them.
+
+Version v3.37.0 — December 24, 2026
+
+## Stats
+- Cleanses and boon strips done by pets, spirits and other minions now count for the player who owns them, the same as Elite Insights 3.32 and later. A Druid's Frost Spirit and bear add to the Druid's cleanses, so classes with minions show higher cleanse numbers than before.
+- A minion cleansing its own owner counts as that player's self-cleanse.
+
+Version v3.36.0 — December 23, 2026
+
+## Rotation
+- Rotation now tells a cast the player cancelled apart from one an enemy interrupted. Above a player's track, the single "Interrupted" count is now "Cancelled" (dodged, moved, swapped or cast something else) and "Interrupted by enemies".
+- Cancelled casts have an amber border and enemy-interrupted ones a red border, and the legend says which is which. Clicking an interrupted cast names the enemy skill that stopped it, for example "Interrupted by Full Counter".
+- Fights parsed by an older AxiBridge keep the single "Interrupted" count, since those logs can't say who cut a cast short.
+- Older `.zevtc` logs from arcdps and AxiDPS still work the same way.
+
 Version v3.35.0 — December 5, 2026
 
 ## Fixes

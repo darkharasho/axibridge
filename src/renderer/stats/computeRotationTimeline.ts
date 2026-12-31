@@ -19,6 +19,7 @@ import {
     getEntityActiveMs,
     getEntityCasts,
     getEntityProfession,
+    castsRecordInterruptSource,
     getSkillInfo,
     squadEntities,
 } from '@axiapps/bridge-metrics';
@@ -54,8 +55,16 @@ export interface RotationPlayerData {
     dt: number[];
     /** Cast durations, ms. */
     dur: number[];
-    /** Sparse ascending indices into the arrays above. */
+    /** Sparse ascending indices into the arrays above: casts cut short
+     *  before they fired. */
     interrupted: number[];
+    /**
+     * Parallel to `interrupted`: the palette slot of the enemy skill that
+     * interrupted that cast, or -1 when the player cancelled it themselves.
+     * Absent when the log can't tell the two apart (parsed by an older axilog,
+     * or a frame saved before this existed).
+     */
+    interruptedBy?: number[];
 }
 
 export interface RotationFightData {
@@ -100,6 +109,13 @@ const SPECIAL_SKILL_NAMES: Record<number, string> = {
 /** Shown when no curated name exists. A raw id is never user-facing. */
 const UNKNOWN_SKILL_NAME = 'Unknown Skill';
 
+/**
+ * How a cast ended. `cancelled`: the player cut it short themselves (dodged,
+ * moved, swapped, cast something else). `interrupted`: an enemy stopped it.
+ * `cut-short`: one of those two, but the log can't say which.
+ */
+export type CastOutcome = 'completed' | 'cancelled' | 'interrupted' | 'cut-short';
+
 export interface DecodedCast {
     skillId: number;
     name: string;
@@ -107,7 +123,11 @@ export interface DecodedCast {
     /** Absolute ms from fight start. Negative means it began before the log did. */
     castTime: number;
     duration: number;
+    /** Cut short before it fired, by anyone: `outcome` says who. */
     interrupted: boolean;
+    outcome: CastOutcome;
+    /** The enemy skill that interrupted it, when `outcome` is `interrupted`. */
+    interruptedBy?: { name: string; icon?: string | number };
 }
 
 export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumulator): void {
@@ -145,6 +165,7 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
     };
 
     const players: RotationPlayerData[] = [];
+    const knowsInterrupter = castsRecordInterruptSource(details);
 
     members.forEach((entity) => {
         const casts = getEntityCasts(details, entity.id);
@@ -160,6 +181,7 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
                 // (duration 0, time gained 0), where `0 === -0` would
                 // otherwise false-positive.
                 interrupted: c.timeGainedMs === -c.durationMs && c.durationMs > 0,
+                interruptedBy: c.interruptedBy,
             }));
         if (flat.length === 0) return;
         // Native casts are already time-ordered; the stable sort is a no-op
@@ -170,13 +192,19 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
         const dt: number[] = [];
         const dur: number[] = [];
         const interrupted: number[] = [];
+        const interruptedBy: number[] = [];
         let prev = 0;
         flat.forEach((cast, i) => {
             skill.push(cast.slot);
             dt.push(i === 0 ? cast.castTime : cast.castTime - prev);
             prev = cast.castTime;
             dur.push(cast.duration);
-            if (cast.interrupted) interrupted.push(i);
+            if (cast.interrupted) {
+                interrupted.push(i);
+                // Allocated after the player's own casts, so an enemy skill
+                // never takes a low slot from one of theirs.
+                interruptedBy.push(cast.interruptedBy ? slotFor(cast.interruptedBy) : -1);
+            }
         });
 
         const account = String(entity?.account || entity?.character || 'Unknown');
@@ -188,6 +216,7 @@ export function ingestLogRotationTimeline(log: any, acc: RotationTimelineAccumul
             group: Number(entity?.subgroup || 0),
             activeMs: getEntityActiveMs(details, entity.id, 0),
             skill, dt, dur, interrupted,
+            ...(knowsInterrupter ? { interruptedBy } : {}),
         });
     });
 
@@ -219,20 +248,35 @@ export function decodeRotation(
     fight: RotationFightData, player: RotationPlayerData,
 ): DecodedCast[] {
     if (!fight || !player) return [];
-    const interrupted = new Set(player.interrupted || []);
+    // cast index -> palette slot of the interrupter, or -1 for a self-cancel.
+    const interrupted = new Map<number, number | undefined>();
+    (player.interrupted || []).forEach((castIndex, k) => {
+        interrupted.set(castIndex, player.interruptedBy?.[k]);
+    });
     const out: DecodedCast[] = [];
     let t = 0;
     for (let i = 0; i < player.skill.length; i++) {
         t = i === 0 ? player.dt[i] : t + player.dt[i];
         const entry = fight.palette[player.skill[i]];
-        out.push({
+        const cutShort = interrupted.has(i);
+        const by = interrupted.get(i);
+        const enemy = by !== undefined && by >= 0 ? fight.palette[by] : undefined;
+        let outcome: CastOutcome = 'completed';
+        if (cutShort) outcome = by === undefined ? 'cut-short' : by >= 0 ? 'interrupted' : 'cancelled';
+        const cast: DecodedCast = {
             skillId: entry?.id ?? 0,
             name: entry?.name || UNKNOWN_SKILL_NAME,
             icon: entry?.icon,
             castTime: t,
             duration: player.dur[i],
-            interrupted: interrupted.has(i),
-        });
+            interrupted: cutShort,
+            outcome,
+        };
+        if (outcome === 'interrupted') {
+            cast.interruptedBy = { name: enemy?.name || UNKNOWN_SKILL_NAME };
+            if (enemy?.icon !== undefined) cast.interruptedBy.icon = enemy.icon;
+        }
+        out.push(cast);
     }
     return out;
 }
